@@ -1,0 +1,1098 @@
+import { currentCat } from '../core/catCare'
+import { formatHeartCountdown, MAX_HEARTS } from '../core/stamina'
+import { PuzzleEngine } from '../core/puzzleEngine'
+import { key, type Level, type MergeEdge, type MoveResult, type Piece, type Point, type Save } from '../core/types'
+import { breeds } from '../data/cats'
+import { levels } from '../data/levels'
+import { catFace } from './catArt'
+import { box, guideHand, heart, groupPath, icon, inside, kitten, label, oval, sparkle, spotlight, type Ctx, type Pose, type Rect } from './drawUtils'
+import { enamel, paper, raised, toolArt } from './storybook'
+import { macaron, theme as t } from './theme'
+
+export const WIN_CELEBRATION_MS = 700
+
+type Modal = 'original' | 'reward' | 'ad' | 'watching' | 'magnetAd' | 'magnetWatching' | 'hintIntro' | 'timeout' | 'settings'
+interface Drag { group: Piece[]; start: Point; offset: Point; since: number }
+interface Slide { group: Piece[]; offset: Point; lift: number }
+interface Transition { slides: Slide[]; edges: MergeEdge[]; movedIds: Set<number>; start: number; duration: number }
+interface Ripple { x: number; y: number; start: number; duration: number }
+interface Shake { start: number; duration: number; amp: number }
+
+const settingsButton = {x:10,y:16,w:36,h:36}
+const restartButton = {x:84,y:482,w:222,h:44}
+const rewardBack = {x:15,y:12,w:44,h:44}
+const multiButton = {x:24,y:566,w:165,h:54}
+const nextButton = {x:201,y:566,w:165,h:54}
+const shareButton = {x:108,y:642,w:174,h:50}
+const tools = [
+  {action:'hint', title:'提示', top:'#E3F5D5', bottom:'#BCE3A0', rim:'#7FB36B', ink:'#35543A'},
+  {action:'original', title:'原图', top:'#D4EBFA', bottom:'#A8D3F0', rim:'#6BA0C7', ink:'#2B4A63'},
+  {action:'magnet', title:'磁铁', top:'#FFF7D6', bottom:'#F9C5B0', rim:'#D98E80', ink:'#583F4B'}
+]
+const primary = {x:64,y:549,w:262,h:46}
+const close = {x:302,y:249,w:42,h:42}
+const timeoutBack = {x:84,y:544,w:222,h:42}
+const extendButton = {x:64,y:408,w:262,h:48}
+const settingsHearts = {x:24,y:116,w:126,h:34}
+const settingsClose = {x:326,y:120,w:42,h:42}
+const musicSwitch = {x:204,y:318,w:94,h:40}
+const sfxSwitch = {x:204,y:398,w:94,h:40}
+const settingsHomeBtn = {x:32,y:544,w:158,h:52}
+const settingsRestartBtn = {x:200,y:544,w:158,h:52}
+const settingsResumeBtn = {x:112,y:616,w:166,h:52}
+const number = (v: number) => String(v).padStart(2,'0')
+const zero = {x:0, y:0}
+const progress = (elapsed: number, duration: number) => Math.max(0, Math.min(1, elapsed / duration))
+
+// 拖起碎片弹性缩放弹出：0 -> +0.072 -> +0.045。
+function liftPop(elapsed: number) {
+  const p = progress(elapsed, 160)
+  if (p < 0.55) return 0.072 * Math.sin((p / 0.55) * Math.PI * 0.5)
+  const k = (p - 0.55) / 0.45
+  return 0.072 - 0.027 * (0.5 - 0.5 * Math.cos(k * Math.PI))
+}
+
+// 合体新连体块 Q 弹果冻弹跳：1.0 -> 1.08 -> 0.97 -> 1.0。
+function mergeJelly(p: number) {
+  if (p <= 0 || p >= 1) return 0
+  if (p < 0.34) return 0.08 * Math.sin((p / 0.34) * Math.PI * 0.5)
+  if (p < 0.70) {
+    const k = (p - 0.34) / 0.36
+    return 0.08 - 0.11 * (0.5 - 0.5 * Math.cos(k * Math.PI))
+  }
+  const k = (p - 0.70) / 0.30
+  return -0.03 * (0.5 + 0.5 * Math.cos(k * Math.PI))
+}
+
+// 通用弹簧进场（如贺卡 0.78 -> 1.03 -> 1.0、横幅 0.6 -> 1.07 -> 1.0）。
+function springScale(p: number, start: number, peak: number) {
+  if (p <= 0) return start
+  if (p >= 1) return 1
+  if (p < 0.58) {
+    const k = p / 0.58
+    return start + (peak - start) * Math.sin(k * Math.PI * 0.5)
+  }
+  const k = (p - 0.58) / 0.42
+  return peak - (peak - 1) * (0.5 - 0.5 * Math.cos(k * Math.PI))
+}
+
+export class PuzzleScene {
+  readonly engine: PuzzleEngine
+  board!: Pose
+  height = 844
+  selected?: Piece
+  private pending?: {piece: Piece; start: Point}
+  image?: HTMLImageElement
+  imageFailed = false
+  drag?: Drag
+  transition?: Transition
+  modal?: Modal
+  winTime?: number
+  rewardOpenedAt?: number
+  prize = 0
+  multiClaimedAt?: number
+  itemAwarded = false
+  remainingMs: number
+  get remainingSec() { return Math.ceil(this.remainingMs/1000) }
+  extraSnack?: string
+  rewardNote = ''
+  timeoutLoss = ''
+  combo = 0
+  private ripples: Ripple[] = []
+  private shake?: Shake
+  private readonly outlines = new WeakMap<Piece[], Point[]>()
+  private demo?: {piece: Piece; target: Point}
+  private demoStart?: number
+
+  constructor(readonly level: Level, readonly save: Save) {
+    this.remainingMs = level.timeLimitSec * 1000
+    this.engine = new PuzzleEngine(level)
+    if (this.showDragGuide) this.demo = this.findDemo()
+    if (level.id===2 && !save.tutorials.hintIntroDone) this.modal='hintIntro'
+    this.layout(this.height)
+  }
+  get showDragGuide() {
+    return this.level.id===1 && !this.save.tutorials.puzzleDone && this.engine.steps===0 && !this.modal
+  }
+  private findDemo() {
+    const pieces=this.engine.pieces
+    // 开局全是单块。用原图邻居的实际位置反推落格，锚点留在原处即可立刻合体。
+    for (const piece of pieces) for (const anchor of pieces) {
+      const dx=piece.origX-anchor.origX, dy=piece.origY-anchor.origY
+      if (Math.abs(dx)+Math.abs(dy)!==1) continue
+      const target={x:anchor.curX+dx,y:anchor.curY+dy}
+      const occupant=this.engine.pieceAt(target.x,target.y)
+      if (occupant && occupant!==piece) return {piece,target}
+    }
+    // 若没有可用邻位，零边盘中至少有一块能直接换回原位。
+    const piece=pieces.find(p=>p.origX!==p.curX || p.origY!==p.curY)!
+    return {piece,target:{x:piece.origX,y:piece.origY}}
+  }
+  layout(height: number) {
+    this.height = height
+    // 顶栏下方留足呼吸空白（board.y=94），拼图区净高 height-196（844 下为 364×648），底栏上方再留 ~24px 舒适间距。
+    const cellH=(height-196)/this.level.rows
+    const width=Math.min(364, cellH*this.level.cols/1.30)
+    this.board = {x:(390-width)/2, y:94, cellW:width/this.level.cols, cellH}
+    this.pending = this.drag = this.selected = this.transition = undefined
+    this.ripples = []
+    this.shake = undefined
+  }
+  cancelGesture() {
+    // 超时或切后台时丢弃尚未提交的手势，迟到的抬手不能改变棋盘。
+    this.pending = this.drag = this.selected = undefined
+  }
+  startWin(now: number) {
+    this.transition = undefined
+    this.winTime = now
+    this.rewardOpenedAt = undefined
+    // 最后一块落位瞬间触发柔和庆祝微震。
+    this.shake = { start: now, duration: 240, amp: 3.2 }
+  }
+  animating(now: number) {
+    if (this.modal === 'reward' || this.modal === 'hintIntro' || (this.showDragGuide && this.image)) return true
+    if (this.modal) return false
+    return !!this.transition
+      || !!this.selected
+      || (!!this.drag && now - this.drag.since < 180)
+      || this.winTime !== undefined
+      || this.ripples.some(r => now < r.start + r.duration)
+      || (!!this.shake && now < this.shake.start + this.shake.duration)
+  }
+  private toolRect(index: number): Rect {
+    // 舒展底栏三按钮高 48px，与棋盘及屏底均留足舒适间距。
+    return {x:15+index*122,y:this.height-72,w:116,h:48}
+  }
+  private cells(group: Piece[]) {
+    let cells = this.outlines.get(group)
+    if (!cells) {
+      // 使用原图坐标缓存轮廓；整组拖动只改变画布平移，无需重建路径。
+      cells = group.map(p => ({x:p.origX, y:p.origY}))
+      this.outlines.set(group, cells)
+    }
+    return cells
+  }
+  press(p: Point, now: number) {
+    if (!this.image || this.modal || this.winTime !== undefined || this.sliding(now)) return
+    const {x,y,cellW,cellH} = this.board
+    const piece = this.engine.pieceAt(Math.floor((p.x-x)/cellW), Math.floor((p.y-y)/cellH))
+    if (piece) this.pending = {piece, start:p}
+  }
+  moveFinger(p: Point, now: number, threshold: number) {
+    const pending = this.pending
+    // 越过阈值即锁定为拖拽，回到起点也不会误当作第二次点选。
+    if (pending && Math.hypot(p.x-pending.start.x,p.y-pending.start.y) >= threshold) {
+      this.drag = {group:this.engine.groupOf(pending.piece.id)!, start:pending.start, offset:zero, since:now}
+      this.pending = this.selected = this.transition = undefined
+    }
+    const d = this.drag
+    if (!d) return
+    // 连续位移跟手，整数落点另由引擎取整，两者共享整组合法边界。
+    const {cols,rows} = this.level
+    const min = this.engine.clampOffset(d.group,-cols,-rows), max = this.engine.clampOffset(d.group,cols,rows)
+    const {cellW,cellH} = this.board
+    d.offset = {x:Math.max(min.x*cellW, Math.min(max.x*cellW,p.x-d.start.x)),
+      y:Math.max(min.y*cellH, Math.min(max.y*cellH,p.y-d.start.y))}
+  }
+  release(cancel: boolean): MoveResult | undefined {
+    const target = this.pending?.piece
+    this.pending = undefined
+    if (this.drag) {
+      const {group,offset} = this.drag
+      return this.engine.moveGroup(group[0].id, cancel ? 0 : offset.x/this.board.cellW,
+        cancel ? 0 : offset.y/this.board.cellH)
+    }
+    if (cancel || !target) return
+    const anchor = this.selected
+    if (!anchor) {
+      this.selected = target
+      return
+    }
+    this.selected = undefined
+    // 保存实际点中的成员作为锚点；引擎按整组边界夹紧目标位移。
+    if (!this.engine.groupOf(anchor.id)!.includes(target))
+      return this.engine.moveGroup(anchor.id,target.curX-anchor.curX,target.curY-anchor.curY)
+  }
+  sliding(now: number) {
+    return !!this.transition && now < this.transition.start + this.transition.duration
+  }
+  animate(result: MoveResult, now: number) {
+    const drag = this.drag
+    const moves = new Map(result.moves.map(m => [m.id,m]))
+    const slides: Slide[] = []
+    const heldLift = drag ? liftPop(now - drag.since) : 0
+    for (const group of this.engine.groups) {
+      const parts = new Map<string, Slide>()
+      for (const p of group) {
+        const m = moves.get(p.id), held = !!drag?.group.includes(p)
+        const dx = m ? (m.from.x-m.to.x)*this.board.cellW : 0
+        const dy = m ? (m.from.y-m.to.y)*this.board.cellH : 0
+        // 新连体可能由不同方向飞来。按起点位移分批，原来连着且同行的格子保持无缝。
+        const k = key(dx,dy) + (held ? 'held' : '')
+        let slide = parts.get(k)
+        if (!slide) {
+          slide = {group:[], offset:{x:dx+(held?drag!.offset.x:0), y:dy+(held?drag!.offset.y:0)},
+            lift:held ? heldLift : 0}
+          parts.set(k,slide)
+        }
+        slide.group.push(p)
+      }
+      slides.push(...parts.values())
+    }
+    // 抬起的组最后绘制，补位的碎片从它下方滑过。
+    slides.sort((a,b) => a.lift-b.lift)
+    const movedIds = new Set(result.moves.map(m => m.id))
+    const duration = result.moved ? 210 : 150
+    this.transition = {slides, edges:result.newlyMergedEdges, movedIds, start:now, duration}
+    this.drag = undefined
+
+    if (!result.moved) return
+
+    const {x, y, cellW, cellH} = this.board
+    const mergedCount = result.newlyMergedEdges.length
+    if (mergedCount > 0) {
+      this.combo += 1
+    } else {
+      this.combo = 0
+      // 落位暖白水波纹，优先定位于主移动块或落点中心。
+      const focus = drag?.group.length ? drag.group : result.moves.slice(0, 1).map(m => this.engine.pieces[m.id])
+      if (focus.length) {
+        const rx = x + focus.reduce((s, p) => s + p.curX + 0.5, 0) * cellW / focus.length
+        const ry = y + focus.reduce((s, p) => s + p.curY + 0.5, 0) * cellH / focus.length
+        this.ripples.push({ x: rx, y: ry, start: now + 110, duration: 270 })
+      }
+    }
+  }
+  private get firstAdoption() { return this.level.id===1 && this.save.cats.length===0 }
+  actionAt(p: Point): string | undefined {
+    if (this.modal==='hintIntro') return 'dismiss-hint-intro'
+    if (this.modal === 'original') return 'close'
+    if (this.modal==='reward') {
+      if (inside(p,rewardBack)) return 'reward-levels'
+      // 与绘制共用短屏缩放和居中原点，按钮进场后即可命中。
+      const scale=this.rewardScale
+      const local={x:(p.x-195)/scale+195,y:(p.y-this.height/2)/scale+370}
+      if (inside(local,nextButton)) return this.firstAdoption?'adoption':'next'
+      if (inside(local,multiButton) && this.prize && this.multiClaimedAt===undefined) return 'multi'
+      if (inside(local,shareButton)) return 'share'
+      return
+    }
+    // 弹窗在安全区垂直居中，命中与绘制使用相同的局部坐标。
+    if (this.modal) p = {x:p.x,y:p.y-(this.height-844)/2}
+    if (this.modal === 'watching' || this.modal === 'magnetWatching') return
+    if (this.modal === 'settings') {
+      if (inside(p,settingsClose) || inside(p,settingsResumeBtn)) return 'close'
+      if (inside(p,settingsHearts)) return 'settings-stamina'
+      if (inside(p,musicSwitch)) return 'toggle-music'
+      if (inside(p,sfxSwitch)) return 'toggle-sfx'
+      if (inside(p,settingsHomeBtn)) return 'levels'
+      if (inside(p,settingsRestartBtn)) return 'settings-restart'
+      return
+    }
+    if (this.modal) {
+      if ((this.modal === 'ad' || this.modal === 'magnetAd') && inside(p,close)) return 'close'
+      if (this.modal==='timeout') {
+        if (inside(p,restartButton)) return 'restart'
+        if (inside(p,timeoutBack)) return 'levels'
+        if (inside(p,extendButton)) return 'extend'
+        return
+      }
+      if (inside(p,primary)) {
+        return this.modal==='magnetAd' ? 'watch-magnet' : 'watch'
+      }
+      return
+    }
+    if (this.winTime !== undefined) return
+    if (this.imageFailed && inside(p, this.boardRect())) return 'retry'
+    if (inside(p,settingsButton)) return 'settings'
+    if (this.showDragGuide) return
+    return tools.find((_,i)=>inside(p,this.toolRect(i)))?.action
+  }
+  private boardRect(): Rect {
+    const {x,y,cellW,cellH} = this.board
+    return {x,y,w:cellW*this.level.cols,h:cellH*this.level.rows}
+  }
+  private boardShakeOffset(now: number): Point {
+    const s = this.shake
+    if (!s || now < s.start) return zero
+    const p = progress(now - s.start, s.duration)
+    if (p >= 1) {
+      this.shake = undefined
+      return zero
+    }
+    const damp = (1 - p) * (1 - p)
+    return {
+      x: Math.sin(p * Math.PI * 5.5) * s.amp * damp,
+      y: Math.cos(p * Math.PI * 4.2) * s.amp * 0.6 * damp
+    }
+  }
+  private drawSheenBand(c: Ctx, x: number, y: number, w: number, h: number, p: number, intensity = 0.62) {
+    if (p <= 0 || p >= 1) return
+    const diag = Math.hypot(w, h)
+    const bandW = Math.max(26, Math.min(72, diag * 0.24))
+    const offset = (p * 1.4 - 0.7) * (diag + bandW)
+    c.save()
+    c.translate(x + w / 2, y + h / 2)
+    c.rotate(-Math.PI / 6)
+    const g = c.createLinearGradient(offset - bandW, 0, offset + bandW, 0)
+    g.addColorStop(0, 'rgba(255,249,224,0)')
+    g.addColorStop(0.42, `rgba(255,248,214,${intensity})`)
+    g.addColorStop(0.62, `rgba(255,222,124,${(intensity * 0.72).toFixed(2)})`)
+    g.addColorStop(1, 'rgba(255,249,224,0)')
+    c.fillStyle = g
+    c.fillRect(offset - bandW, -diag, bandW * 2, diag * 2)
+    c.restore()
+  }
+  private paintGroup(c: Ctx, group: Piece[], offset: Point, lift = 0, preview = false, pulse = 0) {
+    const {cellW,cellH,x,y} = this.board, p = group[0]
+    c.save()
+    // 绘图、边框和阴影共用一条外轮廓，凹形和包围空洞的连体也只采样一次原图。
+    c.translate(x+(p.curX-p.origX)*cellW+offset.x, y+(p.curY-p.origY)*cellH+offset.y)
+    if (lift) {
+      const cx = group.reduce((sum,cell)=>sum+cell.origX+.5,0)*cellW/group.length
+      const cy = group.reduce((sum,cell)=>sum+cell.origY+.5,0)*cellH/group.length
+      c.translate(cx,cy); c.scale(1+lift,1+lift); c.translate(-cx,-cy)
+    }
+    // 加宽未合体拼图块外轮廓间隔，形成清晰利落的黑色拼图缝隙；合体连体块内部仍保持 0px 无缝整图。
+    const inset = Math.max(1.5, Math.min(2.0, 1.35 + Math.min(cellW,cellH)/140))
+    groupPath(c,this.cells(group),cellW,cellH,inset)
+    if (preview) {
+      c.fillStyle='rgba(255,243,179,.54)'; c.fill()
+      c.strokeStyle='#FFF7D4'; c.lineWidth=3; c.stroke()
+    } else {
+      if (lift > 0.01) {
+        // 只有浮起的组需要柔和浮空投影，避免在密格棋盘上逐块计算模糊阴影。
+        c.save()
+        c.shadowColor='rgba(20,20,20,.42)'
+        c.shadowOffsetY=2 + lift * 90
+        c.shadowBlur=4 + lift * 135
+        c.fillStyle='#141414'; c.fill(); c.restore()
+      }
+      c.save(); c.clip()
+      const img = this.image!
+      const w = this.level.cols*cellW, h = this.level.rows*cellH
+      const scale = Math.max(w/img.width,h/img.height)
+      // 单格只采样自己的纹理，多格沿外轮廓一次裁切，内部无缝。
+      const sx=(img.width-w/scale)/2, sy=(img.height-h/scale)/2
+      if (group.length === 1) {
+        const u=p.origX*cellW, v=p.origY*cellH
+        c.drawImage(img,sx+u/scale,sy+v/scale,cellW/scale,cellH/scale,u,v,cellW,cellH)
+      } else {
+        c.drawImage(img,sx,sy,w/scale,h/scale,0,0,w,h)
+      }
+      c.restore()
+      c.strokeStyle=pulse ? '#F4AB23' : '#141414'
+      c.lineWidth=pulse ? 2.8+pulse*1.8 : 2.8
+      c.stroke()
+    }
+    c.restore()
+  }
+  private wholeImage(c: Ctx, x: number, y: number, w: number, h: number) {
+    const img=this.image
+    if (!img) return
+    // 原图预览保留完整画幅，按素材实际宽高适配竖版比例。
+    const scale=Math.min(w/img.width,h/img.height)
+    const iw=img.width*scale, ih=img.height*scale
+    c.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih)
+  }
+  private coverImage(c: Ctx, x: number, y: number, w: number, h: number) {
+    const img=this.image
+    if (!img) return
+    // 通关展示与庆祝卡片采用居中 cover 满幅铺满，确保零白边、零露底。
+    const scale=Math.max(w/img.width,h/img.height)
+    const sw=w/scale, sh=h/scale
+    c.drawImage(img,(img.width-sw)/2,(img.height-sh)/2,sw,sh,x,y,w,h)
+  }
+  private drawSunburst(c: Ctx, cx: number, cy: number, radius: number, rays: number, rot: number, alpha: number) {
+    if (alpha <= 0) return
+    c.save()
+    c.translate(cx, cy)
+    c.rotate(rot)
+    c.globalAlpha = alpha
+    for (let i = 0; i < rays; i++) {
+      const a0 = (i / rays) * Math.PI * 2
+      const spread = (Math.PI / rays) * (i % 2 === 0 ? 0.56 : 0.34)
+      c.beginPath()
+      c.moveTo(0, 0)
+      c.arc(0, 0, radius, a0 - spread, a0 + spread)
+      c.closePath()
+      c.fillStyle = i % 2 === 0 ? '#FFE699' : '#FFF5CC'
+      c.fill()
+    }
+    c.restore()
+  }
+  private drawRipples(c: Ctx, now: number) {
+    if (!this.ripples.length) return
+    const alive: Ripple[] = []
+    for (const r of this.ripples) {
+      if (now < r.start) { alive.push(r); continue }
+      const p = progress(now - r.start, r.duration)
+      if (p >= 1) continue
+      alive.push(r)
+      const ease = 1 - (1 - p) ** 2
+      const baseR = Math.min(this.board.cellW, this.board.cellH) * .36
+      c.save()
+      c.globalAlpha = (1 - p) * .55
+      c.beginPath()
+      c.arc(r.x,r.y,baseR+30*ease,0,Math.PI*2)
+      c.strokeStyle='#FFF9E8'; c.lineWidth=2.2*(1-p*.55); c.stroke()
+      c.restore()
+    }
+    this.ripples = alive
+  }
+  private drawBoard(c: Ctx, now: number) {
+    const {x,y,w,h} = this.boardRect(), {cellW,cellH} = this.board
+    if (!this.image) {
+      // 图片回调前保留可辨认的棋盘底纹，加载失败可直接点画面重试。
+      box(c,x,y,w,h,8,'#181818')
+      for (let i=0;i<this.level.cols;i++) for (let j=0;j<this.level.rows;j++)
+        box(c,x+i*cellW+2,y+j*cellH+2,cellW-4,cellH-4,6,'#EAF0DE')
+      label(c,this.imageFailed?'插画加载失败，点此重试':'正在展开插画…',195,y+h/2,16,t.green,true,'center')
+      return
+    }
+    if (this.winTime!==undefined) {
+      c.save()
+      box(c,x,y,w,h,8,'#141414')
+      c.clip()
+      this.coverImage(c,x,y,w,h)
+      c.restore()
+      return
+    }
+    // 棋盘底垫柔和圆角黑色底框（仅覆在 boardRect 范围内，无外框突出），衬托加宽黑缝。
+    box(c,x,y,w,h,8,'#141414')
+    const tr = this.transition
+    const elapsed = tr ? now-tr.start : 0
+    const postDur = tr?.edges.length ? 380 : 180
+    const effect = tr ? progress(elapsed-tr.duration, postDur) : 1
+    if (tr && elapsed<tr.duration) {
+      const remaining = (1-progress(elapsed,tr.duration))**3
+      for (const s of tr.slides) this.paintGroup(c,s.group,{x:s.offset.x*remaining,y:s.offset.y*remaining},s.lift*remaining)
+      // 滑移末段覆盖同位置的合体图，令旧卡片间隙在对齐时渐隐。
+      const blend = progress(elapsed-tr.duration+65,65)
+      if (blend && tr.edges.length) {
+        c.save(); c.globalAlpha=blend
+        for (const group of this.engine.groups) {
+          if (tr.edges.some(e=>group.some(p=>p.id===e.a))) this.paintGroup(c,group,zero)
+        }
+        c.restore()
+      }
+    } else {
+      const glowing = new Set(tr?.edges.map(e=>e.a))
+      for (const group of this.engine.groups) {
+        if (group===this.drag?.group) continue
+        const isMerged = tr ? group.some(p=>glowing.has(p.id)) : false
+        const isMoved = !isMerged && tr ? group.some(p=>tr.movedIds.has(p.id)) : false
+        const bounce = isMerged
+          ? mergeJelly(effect)*.48
+          : isMoved ? 0.032 * Math.sin(effect * Math.PI * 1.5) * (1 - effect) : 0
+        const pulse = this.selected && group.includes(this.selected) ? .55+.45*Math.sin(now/180) : 0
+        this.paintGroup(c,group,zero,bounce,false,pulse)
+      }
+      if (tr && tr.edges.length && effect<1) this.drawSeams(c,tr.edges,effect)
+      if (effect>=1) this.transition=undefined
+    }
+    if (this.drag) {
+      const {group,offset,since} = this.drag
+      const snap = this.engine.clampOffset(group,offset.x/cellW,offset.y/cellH)
+      this.paintGroup(c,group,{x:snap.x*cellW,y:snap.y*cellH},0,true)
+      this.paintGroup(c,group,offset,liftPop(now-since))
+    }
+    this.drawRipples(c, now)
+  }
+  private drawVictoryOverlay(c: Ctx, now: number) {
+    if (this.winTime === undefined || this.modal) return
+    const age=now-this.winTime, r=this.boardRect()
+    this.victoryCannons(c,age,r.y+r.h*.52)
+    this.firework(c,r.x+r.w*.2,r.y+r.h*.22,progress(age,700),0)
+  }
+
+  private drawSeams(c: Ctx, edges: MergeEdge[], phase: number) {
+    const {x,y,cellW,cellH} = this.board
+    c.save(); c.globalAlpha=1-phase; c.lineCap='round'
+    for (const edge of edges) {
+      const a=this.engine.pieces[edge.a], b=this.engine.pieces[edge.b]
+      const vertical=a.curY===b.curY
+      const sx=x+b.curX*cellW, sy=y+b.curY*cellH
+      const vx=vertical?0:cellW, vy=vertical?cellH:0
+      // 柔金细线沿新共边消退，完整插画上仅留下短暂的合缝亮点。
+      c.beginPath(); c.moveTo(sx,sy); c.lineTo(sx+vx,sy+vy)
+      c.strokeStyle='#F6CD83'; c.lineWidth=1.8; c.stroke()
+      sparkle(c,sx+vx*phase,sy+vy*phase,3.4*(1-phase),'#FFF3CA')
+    }
+    c.restore()
+  }
+  private victoryCannons(c: Ctx, age: number, launchY: number) {
+    const p = progress(age - 30, WIN_CELEBRATION_MS - 30)
+    if (p <= 0 || p >= 1) return
+    const fade = p < 0.78 ? 1 : 1 - (p - 0.78) / 0.22
+    c.save()
+    c.globalAlpha = Math.max(0, fade)
+    // 左右双侧礼炮共 56 枚粒子：确定性伪随机轨迹，带重力与自旋翻转。
+    for (let i = 0; i < 56; i++) {
+      const fromRight = i % 2 === 1
+      const side = fromRight ? -1 : 1
+      const originX = fromRight ? 378 : 12
+      const seed = (i * 19 + 7) % 29
+      const vx = side * (95 + ((i * 53) % 235))
+      const vy = -(180 + ((i * 41) % 245))
+      const gravity = 385 + (seed * 6)
+      const px = originX + vx * p
+      const py = launchY + vy * p + 0.5 * gravity * p * p
+      const color = macaron.confetti[i % macaron.confetti.length]
+      const spin = i * 0.9 + p * (6.5 + (i % 5))
+      if (i % 8 === 0) {
+        icon(c, 'paw', px, py, 12, color)
+      } else if (i % 6 === 0) {
+        heart(c, px, py, 6.2, macaron.coralSoft)
+      } else if (i % 5 === 0) {
+        sparkle(c, px, py, 6.5, macaron.starGold)
+      } else {
+        c.save()
+        c.translate(px, py)
+        c.rotate(spin)
+        const flip = 0.28 + 0.72 * Math.abs(Math.cos(spin * 1.4))
+        c.fillStyle = color
+        c.fillRect(-4, -3 * flip, 8, 6 * flip)
+        c.restore()
+      }
+    }
+    c.restore()
+  }
+
+  draw(c: Ctx, now: number, pressed?: string, bounds: Rect = {x:0,y:0,w:390,h:this.height}, ambientOnly = false) {
+    c.save()
+    if (ambientOnly) {
+      // 星光和猫咪都在画框顶沿以上；静止时保留棋盘像素，避免重复采样。
+      c.beginPath(); c.rect(0,0,390,this.board.y-2); c.clip()
+    }
+    paper(c,bounds,this.height,now)
+    const shake = ambientOnly ? zero : this.boardShakeOffset(now)
+    c.save()
+    if (shake.x || shake.y) c.translate(shake.x, shake.y)
+    if (!ambientOnly) this.drawBoard(c,now)
+    c.restore()
+    if (!ambientOnly) {
+      this.drawVictoryOverlay(c, now)
+    }
+    if (this.modal==='reward') {
+      // 暗罩下仅保留已完成的画面，避免旧顶栏和功能坞与结算按钮重叠。
+      this.drawReward(c,bounds,now)
+      c.restore()
+      return
+    }
+    this.hud(c,now)
+    if (!ambientOnly) {
+      raised(c,{x:6,y:this.height-78,w:378,h:60},18,'#FFF7F3','#F5E4EC','#D6B2C1',2.5)
+      box(c,9,this.height-75,372,54,15,'','rgba(255,255,255,.68)',1.2)
+      if (this.showDragGuide) this.dragGuide(c,now)
+      else this.dock(c,pressed)
+      if (this.modal) this.dialog(c,bounds,now)
+    }
+    c.restore()
+  }
+  private dragGuide(c: Ctx, now: number) {
+    const bannerY=this.height-72
+    raised(c,{x:15,y:bannerY,w:360,h:48},14,macaron.lemonLight,macaron.peachLight,'#D9998E',3)
+    box(c,19,bannerY+4,352,40,11,'','rgba(255,255,255,.68)',1.2)
+    icon(c,'paw',38,bannerY+24,15,'rgba(238,108,97,.52)')
+    icon(c,'paw',352,bannerY+24,15,'rgba(180,142,199,.56)')
+    label(c,'拖动图片完成拼图',195,bannerY+24,19.5,macaron.ink,true,'center')
+    if (!this.image || !this.demo) return
+    this.demoStart ??= now
+    const {piece,target}=this.demo, {x,y,cellW,cellH}=this.board
+    const sx=x+(piece.curX+.5)*cellW, sy=y+(piece.curY+.5)*cellH
+    const dx=(target.x-piece.curX)*cellW, dy=(target.y-piece.curY)*cellH
+    const phase=((now-this.demoStart)%1900)/1900
+    const k=progress(phase-.16,.55), u=k*k*(3-2*k)
+    // 二次曲线的中点控制点上提 38px，与切图、指尖使用同一条弧线。
+    const offset={x:dx*u,y:dy*u-76*u*(1-u)}
+    c.save()
+    c.globalAlpha=1-progress(phase-.84,.16)
+    box(c,sx-cellW/2+2,sy-cellH/2+2,cellW-4,cellH-4,7,'rgba(255,234,167,.18)','#FFE1A2',3)
+    box(c,sx+dx-cellW/2+2,sy+dy-cellH/2+2,cellW-4,cellH-4,7,'rgba(255,229,149,.25)','#FFDB83',3+Math.sin(phase*12))
+    c.save(); c.beginPath(); c.moveTo(sx,sy)
+    c.quadraticCurveTo(sx+dx/2,sy+dy/2-38,sx+dx,sy+dy)
+    c.lineCap='round'; c.strokeStyle='rgba(255,244,201,.80)'; c.lineWidth=3.2; c.stroke(); c.restore()
+    c.save(); c.globalAlpha*=.73
+    this.paintGroup(c,this.engine.groupOf(piece.id)!,offset,.035)
+    c.restore()
+    guideHand(c,sx+offset.x,sy+offset.y)
+    c.restore()
+  }
+  private mascotBreed() {
+    const adopted=currentCat(this.save)
+    return breeds.find(b=>b.id===adopted?.breed) ?? breeds[1]
+  }
+  private drawWatercolorBloom(c: Ctx, x: number, y: number, r: number, color: string, alpha: number) {
+    c.save()
+    c.globalAlpha=alpha
+    const g=c.createRadialGradient(x,y,r*.08,x,y,r)
+    g.addColorStop(0,color)
+    g.addColorStop(1,'rgba(255,255,255,0)')
+    c.fillStyle=g
+    c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill()
+    c.restore()
+  }
+  private drawMiniPaw(c: Ctx, x: number, y: number, rx = 10, ry = 7) {
+    c.save(); c.translate(x,y)
+    c.beginPath(); c.ellipse(0,0,rx,ry,0,0,Math.PI*2)
+    c.fillStyle='#FFF9F2'; c.fill()
+    c.strokeStyle='#7A5A63'; c.lineWidth=1.5; c.stroke()
+    oval(c,0,1.2,rx*.34,ry*.36,macaron.coralSoft)
+    oval(c,-rx*.36,-ry*.22,1.9,1.6,macaron.coralSoft)
+    oval(c,0,-ry*.38,1.9,1.6,macaron.coralSoft)
+    oval(c,rx*.36,-ry*.22,1.9,1.6,macaron.coralSoft)
+    c.restore()
+  }
+  private hud(c: Ctx, now: number) {
+    const {level}=this
+    // 左上角紧凑排版：关卡编号（y=8）+ 柔和香芋马卡龙猫耳设置按钮（{x:10,y:16,w:36,h:36}）。
+    label(c,'关卡'+level.id,28,8,11,macaron.inkSoft,true,'center',48)
+    for (const side of [-1,1]) {
+      c.save(); c.translate(28+side*11,19)
+      c.beginPath(); c.moveTo(-4,3); c.quadraticCurveTo(side*2,-4.5,5,2); c.closePath()
+      c.fillStyle=macaron.taro; c.fill(); c.strokeStyle='#9A7FB5'; c.lineWidth=1.1; c.stroke()
+      c.restore()
+    }
+    raised(c,settingsButton,18,macaron.taroLight,'#C4A8DB','#9A7FB5',2)
+    icon(c,'gear',28,34,20,macaron.white)
+    oval(c,28,34,2.8,2.8,'#B89BD0')
+
+    // 图片名称条安全避让右侧抖音胶囊（x=54..256，右端 <= 256，字号自适应不溢出）。
+    const bx=54, by=12, bw=202, bh=26
+    const bannerGrad=c.createLinearGradient(bx,by,bx+bw,by+bh)
+    bannerGrad.addColorStop(0,macaron.peachLight)
+    bannerGrad.addColorStop(.52,'#FFF9F4')
+    bannerGrad.addColorStop(1,macaron.taroLight)
+    box(c,bx,by,bw,bh,13,bannerGrad,'#DFB4C4',1.3)
+    box(c,bx+2,by+1.5,bw-4,bh-3,11.5,'','rgba(255,255,255,.72)',1)
+    icon(c,'paw',bx+14,by+bh/2,11,'rgba(238,108,97,.42)')
+    icon(c,'paw',bx+bw-14,by+bh/2,11,'rgba(176,133,194,.48)')
+    label(c,level.name,bx+bw/2,by+bh/2+.5,15.5,macaron.ink,true,'center',bw-38)
+
+    // 倒计时胶囊紧贴名称条下方居中（y=43..65），配可爱猫耳小闹钟。
+    const urgent=this.remainingSec<30
+    c.save(); c.translate(195,54)
+    const pulse=urgent?1+.023*Math.sin(now/250):1
+    c.scale(pulse,pulse)
+    raised(c,{x:-55,y:-11,w:110,h:22},11,
+      urgent?'#F8B2AB':macaron.lemonLight,
+      urgent?macaron.coral:macaron.peachLight,
+      urgent?'#C44D44':'#DDA99E',2)
+    // 猫耳小闹钟图标
+    for (const side of [-1,1]) {
+      c.beginPath()
+      c.moveTo(-34+side*2,-5); c.lineTo(-34+side*6.8,-9.2); c.lineTo(-34+side*7.2,-2.2); c.closePath()
+      c.fillStyle=urgent?macaron.lemonLight:macaron.peach; c.fill()
+      c.strokeStyle=urgent?'#C44D44':'#C98C82'; c.lineWidth=1; c.stroke()
+    }
+    oval(c,-34,.5,7.2,7.2,macaron.white)
+    c.beginPath(); c.arc(-34,.5,7.2,0,Math.PI*2); c.strokeStyle=urgent?'#D16058':'#D5A299'; c.lineWidth=1.1; c.stroke()
+    c.beginPath(); c.moveTo(-34,-3.6); c.lineTo(-34,.5); c.lineTo(-30.5,2.2)
+    c.strokeStyle=macaron.inkSoft; c.lineWidth=1.6; c.lineCap='round'; c.stroke()
+    c.font='bold 16px monospace'; c.textAlign='center'; c.textBaseline='middle'
+    c.fillStyle=urgent?macaron.white:macaron.ink
+    c.fillText(number(Math.floor(this.remainingSec/60))+':'+number(this.remainingSec%60),12,.5)
+    c.restore()
+  }
+  private dock(c: Ctx, pressed?: string) {
+    tools.forEach((tool,i)=>{
+      const rect=this.toolRect(i)
+      // 按压时表面下沉 2px，底座保持原位，松开仍按原触区判定。
+      const down=pressed===tool.action?2:0, y=rect.y+3+down, w=rect.w, h=42, cx=rect.x+w/2
+      raised(c,{x:rect.x,y,w,h},14,tool.top,tool.bottom,tool.rim,3-down)
+      box(c,rect.x+3.5,y+3.5,w-7,h-7,11,'','rgba(255,255,255,.68)',1.2)
+      c.save(); c.translate(cx-25,y+h/2); c.scale(.74,.74); toolArt(c,tool.action,0,0); c.restore()
+      label(c,tool.title,cx+15,y+h/2+.5,16,tool.ink,true,'center')
+      const badge=tool.action==='hint'?(this.save.hintsLeft?String(this.save.hintsLeft):'广告+2'):
+        tool.action==='magnet'?(this.save.magnetsLeft?String(this.save.magnetsLeft):'广告+1'):''
+      if (badge) {
+        const bw=Math.max(22,badge.length*6.8+11), bx=rect.x+rect.w-bw
+        box(c,bx,y-4,bw,16,8,macaron.coral,'#FFF9F2',1.3)
+        label(c,badge,bx+bw/2,y+4,10,macaron.white,true,'center',bw-5)
+      }
+    })
+  }
+  private framedPrint(c: Ctx, area: Rect) {
+    if (!this.image) return
+    // 原图预览采用干净圆角卡片展示，保留完整画幅无多余木框。
+    const scale=Math.min(area.w/this.image.width,area.h/this.image.height)
+    const w=this.image.width*scale, h=this.image.height*scale
+    const r={x:area.x+(area.w-w)/2,y:area.y+(area.h-h)/2,w,h}
+    c.save()
+    c.shadowColor='rgba(88,63,75,.24)'; c.shadowBlur=16; c.shadowOffsetY=6
+    box(c,r.x,r.y,r.w,r.h,12,'#FFFFFF')
+    c.restore()
+    c.save()
+    box(c,r.x,r.y,r.w,r.h,12,'')
+    c.clip()
+    this.wholeImage(c,r.x,r.y,w,h)
+    c.restore()
+    box(c,r.x,r.y,r.w,r.h,12,'','rgba(255,255,255,.72)',1.4)
+  }
+  private firework(c: Ctx, x: number, y: number, phase: number, seed: number) {
+    // 五色马卡龙水彩烟花尾迹 + 奶油金星光中心。
+    const radius=78*(1-(1-phase)**2)
+    c.save(); c.translate(x,y); c.globalAlpha=1-phase; c.lineCap='round'
+    const c1=macaron.confetti[seed%macaron.confetti.length]
+    const c2=macaron.confetti[(seed+2)%macaron.confetti.length]
+    for (let i=0;i<22;i++) {
+      const angle=i*Math.PI*2/22+seed
+      const length=radius*(i%3===0?.73:1)
+      const dx=Math.cos(angle)*length, dy=Math.sin(angle)*length
+      c.beginPath(); c.moveTo(dx*.63,dy*.63+8*phase*phase); c.lineTo(dx,dy+16*phase*phase)
+      c.strokeStyle=i%3===0?macaron.white:i%2?c1:c2
+      c.lineWidth=i%3===0?1.2:1.9; c.stroke()
+    }
+    sparkle(c,0,0,6.5*(1-phase),macaron.starGold)
+    c.restore()
+  }
+  private get rewardScale() { return Math.min(1,this.height/740) }
+
+  private drawReward(c: Ctx, bounds: Rect, now: number) {
+    const age=Math.max(0,now-(this.rewardOpenedAt??now))
+    const fade=progress(age,220)
+    // 马卡龙水墨暮色半透背景（柔和薰衣草墨紫渐变 + 奶桃/薄荷/天蓝水彩光晕）。
+    const bgAlpha=.52+.32*fade
+    const bg=c.createLinearGradient(bounds.x,bounds.y,bounds.x,bounds.y+bounds.h)
+    bg.addColorStop(0,`rgba(76,56,92,${bgAlpha.toFixed(2)})`)
+    bg.addColorStop(.52,`rgba(94,68,98,${(bgAlpha+.03).toFixed(2)})`)
+    bg.addColorStop(1,`rgba(62,72,102,${(bgAlpha+.05).toFixed(2)})`)
+    c.fillStyle=bg; c.fillRect(bounds.x,bounds.y,bounds.w,bounds.h)
+    const glowBreath=.16+.05*Math.sin(now/1600)
+    this.drawWatercolorBloom(c,bounds.x+bounds.w*.18,bounds.y+bounds.h*.18,165,macaron.peach,glowBreath*fade)
+    this.drawWatercolorBloom(c,bounds.x+bounds.w*.84,bounds.y+bounds.h*.28,155,macaron.taro,glowBreath*fade)
+    this.drawWatercolorBloom(c,bounds.x+bounds.w*.22,bounds.y+bounds.h*.78,165,macaron.sky,glowBreath*fade)
+    this.drawWatercolorBloom(c,bounds.x+bounds.w*.80,bounds.y+bounds.h*.74,155,macaron.mint,glowBreath*fade)
+
+    // 错开每簇马卡龙五色烟花与彩纸/猫爪/爱心/星光粒子周期。
+    for (let i=0;i<6;i++) {
+      const phase=(age/2200+i*.37)%1
+      const x=bounds.x+bounds.w*((i*.618+.19)%1)
+      const y=bounds.y+bounds.h*((i*.371+.12)%1)
+      this.firework(c,x,y,phase,i)
+    }
+    for (let i=0;i<42;i++) {
+      const phase=(age/(3600+i%5*540)+i*.373)%1
+      const x=bounds.x+bounds.w*((i*.618)%1)+10*Math.sin(i+phase*7)
+      const color=macaron.confetti[i%macaron.confetti.length]
+      c.save(); c.translate(x,bounds.y+phase*(bounds.h+28)-14); c.rotate(i+phase*5)
+      if (i%9===0) {
+        icon(c,'paw',0,0,12,color)
+      } else if (i%9===3) {
+        heart(c,0,0,5.2,i%2?macaron.coralSoft:macaron.peachLight)
+      } else if (i%9===6) {
+        sparkle(c,0,0,5.5,i%2?macaron.starGold:macaron.white)
+      } else {
+        c.fillStyle=color; c.fillRect(-2.5,-6,2.5+2.2*Math.abs(Math.cos(phase*8+i)),12)
+      }
+      c.restore()
+    }
+
+    c.save()
+    c.translate(195,this.height/2); c.scale(this.rewardScale,this.rewardScale); c.translate(-195,-370)
+    const pop=springScale(progress(age,440),.55,1.08)
+    c.save(); c.translate(195,91); c.scale(pop,pop)
+    icon(c,'paw',-124,2,16,'rgba(253,227,222,.82)')
+    icon(c,'paw',124,2,16,'rgba(235,217,240,.85)')
+    sparkle(c,-108,-22,8.5,macaron.starGold); sparkle(c,104,-26,11.5,macaron.white)
+    oval(c,-134,-12,2.5,2.5,macaron.white); oval(c,132,-10,2.5,2.5,macaron.lemonLight)
+    c.font='bold 48px "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif'; c.textAlign='center'; c.textBaseline='middle'; c.lineJoin='round'
+    c.lineWidth=9; c.strokeStyle=macaron.inkSoft; c.strokeText('通关成功',0,3.5)
+    c.lineWidth=5.5; c.strokeStyle='#FFF8F6'; c.strokeText('通关成功',0,0)
+    const titleGrad=c.createLinearGradient(-95,-24,95,24)
+    titleGrad.addColorStop(0,macaron.peachLight)
+    titleGrad.addColorStop(.45,macaron.coralSoft)
+    titleGrad.addColorStop(1,macaron.taro)
+    c.fillStyle=titleGrad; c.fillText('通关成功',0,0)
+    c.restore()
+
+    // 无白边满幅圆角完整原画 + 柔和外阴影 + 光泽扫光 + 顶沿欢呼软萌小猫头。
+    c.save(); c.translate(195,322)
+    const zoom=springScale(progress(age,460),.78,1.035)
+    c.scale(zoom,zoom)
+    c.save()
+    c.shadowColor='rgba(44,28,62,.48)'; c.shadowBlur=22; c.shadowOffsetY=10
+    box(c,-111,-167,222,334,12,'rgba(44,28,62,.35)')
+    c.restore()
+    c.save()
+    box(c,-112,-168,224,336,12,'')
+    c.clip()
+    this.coverImage(c,-112,-168,224,336)
+    this.drawSheenBand(c,-112,-168,224,336,Math.min(1,((age+260)%3100)/1150),.38)
+    c.restore()
+    // 顶部欢呼小猫头 + 粉嫩小肉垫 + 马卡龙星光
+    catFace(c,this.mascotBreed(),0,-172,.37,now,'pet')
+    this.drawMiniPaw(c,-26,-162,7.5,5.5)
+    this.drawMiniPaw(c,26,-162,7.5,5.5)
+    sparkle(c,-44,-184,5.5,macaron.starGold)
+    sparkle(c,45,-182,4.5,macaron.white)
+    c.restore()
+
+    // 基础奖与广告追加分别跳涨，余额扣除尚未显示的部分，两个数字同步收尾。
+    const count=(n:number,elapsed:number)=>Math.round(n*(1-(1-progress(elapsed,600))**3))
+    const extra=this.multiClaimedAt===undefined?0:this.prize*4
+    const shown=count(this.prize,age)+count(extra,now-(this.multiClaimedAt??now))
+    if (this.prize) {
+      oval(c,109,526,14.5,14.5,macaron.starGold); oval(c,109,526,12,12,'#F5BD52')
+      icon(c,'fish',109,526,20,macaron.ink)
+      sparkle(c,119,514,4+Math.sin(now/180),macaron.white)
+      label(c,'+'+shown,160,527,29,macaron.white,true,'center',78)
+      if (this.itemAwarded) {
+        box(c,204,512,106,30,15,enamel(c,512,30,macaron.peachLight,macaron.lemonLight),macaron.coralSoft,1.3)
+        label(c,'· '+this.level.item+' ×1',257,527,14,macaron.ink,true,'center',98)
+      }
+      // 原有固定掉落角标独立保留，同名零食也让玩家看清额外的一份。
+      if (this.extraSnack) label(c,'亲密加赠 · '+this.extraSnack+' ×1',195,552,14,macaron.lemonLight,true,'center')
+    } else label(c,'本关首通奖励已领取',195,527,18,macaron.peachLight,true,'center')
+    const active=this.prize>0 && this.multiClaimedAt===undefined
+    const button=(r:Rect,caption:string,top:string,bottom:string,rim:string,ink:string,video=false)=>{
+      raised(c,r,18,top,bottom,rim,5)
+      box(c,r.x+4,r.y+4,r.w-8,r.h-8,14,'','rgba(255,255,255,.68)',1.2)
+      const cy=r.y+r.h/2
+      if (video) {
+        box(c,r.x+15,cy-8,20,16,4,macaron.white)
+        c.beginPath(); c.moveTo(r.x+22,cy-4); c.lineTo(r.x+29,cy); c.lineTo(r.x+22,cy+4)
+        c.closePath(); c.fillStyle='#5E9A5B'; c.fill()
+      }
+      label(c,caption,r.x+r.w/2+(video?10:0),cy,19,ink,true,'center',r.w-(video?45:20))
+    }
+    button(multiButton,this.multiClaimedAt!==undefined?'已五倍领取 ✓':'五倍领取',
+      active?macaron.mintLight:'#E2D7E6',active?'#A8DC94':'#C8BBD0',active?'#6BA668':'#978AA3',
+      active?'#2D5237':macaron.inkSoft,active)
+    button(nextButton,this.firstAdoption?'领养小猫':this.level.id===levels.length?'返回主页':'下一关',
+      macaron.lemonLight,macaron.peach,'#D88D80',macaron.ink)
+    button(shareButton,'分享录屏',macaron.skyLight,macaron.sky,'#70A4CC','#2D4A64')
+    if (this.rewardNote) label(c,this.rewardNote,195,718,14,macaron.lemonLight,false,'center')
+    c.restore()
+    if (this.multiClaimedAt!==undefined) {
+      // 将画作下的奖励飞向固定在安全区内的余额，短屏时也使用实际终点。
+      const startY=this.height/2+156*this.rewardScale
+      for (let i=0;i<7;i++) {
+        const p=progress(now-this.multiClaimedAt-i*38,470)
+        if (p<=0 || p>=1) continue
+        const x=195+(96-195)*p+(i-3)*13*Math.sin(Math.PI*p)
+        const y=startY+(33-startY)*p*p
+        oval(c,x,y,7,7,macaron.starGold); icon(c,'fish',x,y,10,macaron.ink)
+      }
+    }
+    raised(c,rewardBack,22,macaron.peachLight,macaron.taro,'#B28EC1',3)
+    c.save(); c.translate(37,34); c.scale(-1,1); icon(c,'arrow',0,0,22,macaron.ink); c.restore()
+    raised(c,{x:69,y:17,w:94,h:32},16,macaron.lemonLight,macaron.lemon,'#D7BC69',2)
+    icon(c,'fish',88,33,20,macaron.ink)
+    label(c,String(this.save.coins-this.prize-extra+shown),128,33,17,macaron.ink,true,'center',56)
+  }
+  private drawSwitch(c: Ctx, r: Rect, on: boolean) {
+    // 可爱马卡龙猫爪滑块：开启薄荷绿渐变，关闭雾感香芋灰，圆形滑钮带迷你猫爪印。
+    const trackGrad=enamel(c,r.y+3,r.h-6,on?macaron.mint:'#E2D7E6',on?'#89C98E':'#CFC2D8')
+    box(c,r.x,r.y+3,r.w,r.h-6,17,trackGrad,on?'#6EAE77':'#B5A6BF',1.6)
+    box(c,r.x+2,r.y+4.5,r.w-4,r.h-9,15,'','rgba(255,255,255,.45)',1)
+    if (on) sparkle(c,r.x+19,r.y+r.h/2,4.5,'rgba(255,255,255,.88)')
+    else oval(c,r.x+r.w-19,r.y+r.h/2,3.5,3.5,'rgba(255,255,255,.48)')
+    const kx=on?r.x+r.w-20:r.x+20, cy=r.y+r.h/2
+    oval(c,kx,cy+1.8,16.5,16.5,on?'rgba(89,145,98,.36)':'rgba(128,110,138,.26)')
+    oval(c,kx,cy,16,16,macaron.white)
+    box(c,kx-15.5,cy-15.5,31,31,15.5,'',on?'#89C98E':'#C2B3CC',1.4)
+    icon(c,'paw',kx,cy+.5,15,on?macaron.coral:'#B5A6BF')
+    oval(c,kx-6,cy-7,2.2,1.5,'rgba(255,255,255,.92)')
+  }
+  private drawSettings(c: Ctx, now: number) {
+    // 顶部悬浮：左奶桃草莓马卡龙体力胶囊 + 右珊瑚粉圆球关闭按钮。
+    raised(c,settingsHearts,17,macaron.peachLight,macaron.peach,'#DD978E',2.5)
+    heart(c,settingsHearts.x+19,settingsHearts.y+18,14.5,macaron.coral)
+    label(c,String(this.save.stamina.hearts),settingsHearts.x+19,settingsHearts.y+17,14,macaron.white,true,'center')
+    if (this.save.stamina.hearts<MAX_HEARTS) {
+      oval(c,settingsHearts.x+31,settingsHearts.y+27,6.5,6.5,'#7BC481')
+      label(c,'+',settingsHearts.x+31,settingsHearts.y+27,11,macaron.white,true,'center')
+    }
+    label(c,formatHeartCountdown(this.save.stamina,now),settingsHearts.x+80,settingsHearts.y+17.5,13.5,macaron.ink,true,'center',76)
+
+    raised(c,settingsClose,21,'#F9B5AE',macaron.coral,'#C95249',3)
+    oval(c,settingsClose.x+13,settingsClose.y+11,4,2.4,'rgba(255,255,255,.45)')
+    icon(c,'close',settingsClose.x+21,settingsClose.y+21,17,macaron.white)
+
+    // 主卡片顶部猫耳轮廓顶饰（与左上体力胶囊和右上关闭球留足安全间距）。
+    for (const side of [-1,1]) {
+      const ex=195+side*104
+      c.save()
+      c.beginPath()
+      c.moveTo(ex-side*28,184)
+      c.quadraticCurveTo(ex-side*7,153,ex+side*7,156)
+      c.quadraticCurveTo(ex+side*22,161,ex+side*23,184)
+      c.closePath()
+      c.fillStyle=enamel(c,155,30,macaron.peachLight,macaron.peach); c.fill()
+      c.strokeStyle='#D8A6B6'; c.lineWidth=1.8; c.stroke()
+      c.beginPath()
+      c.moveTo(ex-side*16,181)
+      c.quadraticCurveTo(ex-side*3,163,ex+side*5,165)
+      c.quadraticCurveTo(ex+side*13,168,ex+side*13,181)
+      c.closePath()
+      c.fillStyle=macaron.rose; c.fill()
+      c.restore()
+    }
+
+    // 柔和马卡龙水墨渐变主卡片（奶桃粉 -> 奶油白/香芋紫 -> 海盐蓝/薄荷微晕）。
+    const card={x:26,y:178,w:338,h:350}
+    box(c,card.x,card.y+5,card.w,card.h,26,'#C7A4B6')
+    const cardGrad=c.createLinearGradient(card.x,card.y,card.x,card.y+card.h)
+    cardGrad.addColorStop(0,macaron.peachLight)
+    cardGrad.addColorStop(.38,'#FFF8F3')
+    cardGrad.addColorStop(.72,macaron.taroLight)
+    cardGrad.addColorStop(1,macaron.skyLight)
+    box(c,card.x,card.y,card.w,card.h,26,cardGrad)
+
+    // 卡片内部水彩晕染圆斑、淡雅猫爪暗纹与白星光点。
+    c.save()
+    box(c,card.x,card.y,card.w,card.h,26,'')
+    c.clip()
+    this.drawWatercolorBloom(c,card.x+48,card.y+54,110,macaron.peach,.42)
+    this.drawWatercolorBloom(c,card.x+card.w-42,card.y+120,108,macaron.taro,.34)
+    this.drawWatercolorBloom(c,card.x+72,card.y+card.h-42,118,macaron.mint,.36)
+    this.drawWatercolorBloom(c,card.x+card.w-58,card.y+card.h-38,116,macaron.sky,.38)
+    this.drawWatercolorBloom(c,195,card.y+96,95,macaron.lemonLight,.48)
+    for (const [px,py,rot,sz] of [
+      [58,258,-.28,28],[332,262,.32,26],[64,484,.24,26],[326,486,-.26,28]
+    ]) {
+      c.save(); c.translate(px,py); c.rotate(rot)
+      icon(c,'paw',0,0,sz,'rgba(155,118,145,.12)')
+      c.restore()
+    }
+    for (const [sx,sy,sr,gold] of [
+      [54,218,4.2,false],[336,222,4.5,true],[84,274,3.4,true],[306,278,3.6,false],
+      [48,376,3.2,false],[342,372,3.8,true],[108,496,3.5,false],[282,494,4.2,true]
+    ] as const) {
+      sparkle(c,sx,sy,sr,gold?macaron.starGold:macaron.white)
+    }
+    for (const [dx,dy,dr] of [[72,206,2],[318,204,2.2],[152,486,2.2],[238,488,2],[195,500,2.5]]) {
+      oval(c,dx,dy,dr,dr,'rgba(255,255,255,.78)')
+    }
+    c.restore()
+    box(c,card.x,card.y,card.w,card.h,26,'','#D8B0C0',1.8)
+    box(c,card.x+2.5,card.y+2.5,card.w-5,card.h-5,24,'','rgba(255,255,255,.80)',1.4)
+
+    // 扒在卡片顶部边缘探头的软萌 Q 版小猫 + 两只小肉垫。
+    catFace(c,this.mascotBreed(),195,168,.44,now)
+    this.drawMiniPaw(c,166,185,9.5,6.8)
+    this.drawMiniPaw(c,224,185,9.5,6.8)
+
+    // 草莓香芋渐变圆胶囊标题「游戏设置」。
+    const titlePill={x:108,y:206,w:174,h:38}
+    const pillGrad=c.createLinearGradient(titlePill.x,titlePill.y,titlePill.x+titlePill.w,titlePill.y)
+    pillGrad.addColorStop(0,macaron.rose)
+    pillGrad.addColorStop(.5,macaron.peachLight)
+    pillGrad.addColorStop(1,macaron.taroLight)
+    box(c,titlePill.x,titlePill.y,titlePill.w,titlePill.h,19,pillGrad,'#DDA2B2',1.4)
+    box(c,titlePill.x+2,titlePill.y+1.5,titlePill.w-4,titlePill.h-3,17.5,'','rgba(255,255,255,.75)',1)
+    icon(c,'paw',titlePill.x+20,titlePill.y+19,12,'rgba(238,108,97,.45)')
+    icon(c,'paw',titlePill.x+titlePill.w-20,titlePill.y+19,12,'rgba(176,133,194,.52)')
+    label(c,'游戏设置',195,225,21,macaron.ink,true,'center')
+
+    // 独立音乐 / 音效磨砂奶油胶囊行。
+    box(c,50,310,290,56,18,'rgba(255,255,255,.72)','rgba(220,185,205,.55)',1.2)
+    oval(c,86,338,18,18,macaron.peachLight)
+    icon(c,'music',86,338,20,macaron.ink)
+    label(c,'音乐',146,338,19,macaron.ink,true,'center')
+    this.drawSwitch(c,musicSwitch,!this.save.musicMuted)
+
+    box(c,50,390,290,56,18,'rgba(255,255,255,.72)','rgba(186,212,235,.60)',1.2)
+    oval(c,86,418,18,18,macaron.skyLight)
+    icon(c,this.save.sfxMuted?'mute':'sound',86,418,20,macaron.ink)
+    label(c,'音效',146,418,19,macaron.ink,true,'center')
+    this.drawSwitch(c,sfxSwitch,!this.save.sfxMuted)
+
+    // 卡片底部轻盈猫爪装饰点。
+    oval(c,168,484,4,4,macaron.peach)
+    icon(c,'paw',195,484,15,'rgba(213,181,223,.72)')
+    oval(c,222,484,4,4,macaron.mint)
+
+    // 底部三枚马卡龙水彩渐变胶囊按钮：返回首页 / 重新开始(-1❤️) / 继续游戏。
+    const btn=(r:Rect,title:string,top:string,bottom:string,rim:string,ink:string)=>{
+      raised(c,r,16,top,bottom,rim,4)
+      box(c,r.x+4,r.y+4,r.w-8,r.h-8,12.5,'','rgba(255,255,255,.68)',1.2)
+      label(c,title,r.x+r.w/2,r.y+r.h/2,19,ink,true,'center',r.w-18)
+    }
+    btn(settingsHomeBtn,'返回首页',macaron.skyLight,macaron.sky,'#72A4CA','#2D4A63')
+    btn(settingsRestartBtn,'重新开始',macaron.mintLight,macaron.mint,'#7FB06B','#335238')
+    heart(c,settingsRestartBtn.x+settingsRestartBtn.w-8,settingsRestartBtn.y+4,16.5,macaron.white)
+    heart(c,settingsRestartBtn.x+settingsRestartBtn.w-8,settingsRestartBtn.y+4,14.5,macaron.coral)
+    label(c,'-1',settingsRestartBtn.x+settingsRestartBtn.w-8,settingsRestartBtn.y+3,12,macaron.white,true,'center')
+    btn(settingsResumeBtn,'继续游戏',macaron.lemonLight,macaron.peach,'#D68D80',macaron.ink)
+  }
+  private dialog(c: Ctx, bounds: Rect, now: number) {
+    if (this.modal==='hintIntro') {
+      const cy=this.height/2-18
+      spotlight(c,bounds,[this.toolRect(0)],now)
+      // 绸带燕尾与说明卡围绕灯泡排版，底部聚光窗完整露出新的左下「提示」按钮。
+      for (const side of [-1,1]) {
+        c.save(); c.translate(195,cy-132); c.scale(side,1); c.beginPath()
+        c.moveTo(65,-10); c.lineTo(106,-10); c.lineTo(95,4); c.lineTo(106,21); c.lineTo(65,21)
+        c.closePath(); c.fillStyle='#416E55'; c.fill(); c.restore()
+      }
+      raised(c,{x:119,y:cy-157,w:152,h:45},8,'#8BBC99','#4E8668','#365D4D',3)
+      label(c,'提示',195,cy-134,25,'#FFFBE9',true,'center')
+      const glow=c.createRadialGradient(195,cy,12,195,cy,106)
+      glow.addColorStop(0,'rgba(255,225,132,.85)'); glow.addColorStop(1,'rgba(255,225,132,0)')
+      c.fillStyle=glow; c.fillRect(89,cy-106,212,212)
+      this.drawSunburst(c,195,cy,88,14,now/5200,.25)
+      c.save(); c.translate(195,cy); c.scale(3.2,3.2); toolArt(c,'hint',0,0); c.restore()
+      sparkle(c,135,cy-31,8,'#FFF4BB'); sparkle(c,254,cy+22,6,'#FFE1A2')
+      raised(c,{x:43,y:cy+89,w:304,h:58},14,'#FFF9E4','#F6E2BF','#BB925D',3)
+      box(c,49,cy+95,292,46,10,'','#DAC094')
+      label(c,'使用后提示一次正确的拼图位置',195,cy+118,17,t.ink,true,'center')
+      c.save(); c.globalAlpha=.84+.16*Math.sin(now/260)
+      label(c,'点击任意位置继续',195,this.height-96,17,'#FFFFFF',true,'center'); c.restore()
+      return
+    }
+    if (this.modal==='settings') {
+      const scrim=c.createLinearGradient(bounds.x,bounds.y,bounds.x,bounds.y+bounds.h)
+      scrim.addColorStop(0,'rgba(88,63,75,.56)')
+      scrim.addColorStop(.5,'rgba(98,74,96,.60)')
+      scrim.addColorStop(1,'rgba(74,64,92,.62)')
+      c.fillStyle=scrim; c.fillRect(bounds.x,bounds.y,bounds.w,bounds.h)
+      this.drawWatercolorBloom(c,195,this.height*.35,210,macaron.peachLight,.14)
+      this.drawWatercolorBloom(c,195,this.height*.70,210,macaron.taroLight,.12)
+      c.translate(0,(this.height-844)/2)
+      this.drawSettings(c,now)
+      return
+    }
+    c.fillStyle='rgba(76,56,88,.58)'; c.fillRect(bounds.x,bounds.y,bounds.w,bounds.h)
+    if (this.modal==='original') {
+      raised(c,{x:9,y:11,w:372,h:this.height-25},20,'#FFF9F5',macaron.peachLight,'#D5AFC0',4)
+      box(c,14,16,362,this.height-35,16,'','rgba(255,255,255,.68)',1.2)
+      icon(c,'picture',72,40,20,macaron.inkSoft)
+      label(c,this.level.name,195,40,21,macaron.ink,true,'center')
+      this.framedPrint(c,{x:26,y:70,w:338,h:this.height-144})
+      label(c,'轻点任意处收起原图',195,this.height-39,14,macaron.inkSoft,false,'center')
+      return
+    }
+    c.translate(0,(this.height-844)/2)
+    raised(c,{x:28,y:224,w:334,h:397},24,'#FFF9F5',macaron.taroLight,'#CCA9BE',5)
+    box(c,33,229,324,387,20,'','rgba(255,255,255,.68)',1.2)
+    if (this.modal==='timeout') {
+      heart(c,195,274,19,'#BC5450')
+      label(c,'时间到啦',195,319,27,t.ink,true,'center')
+      label(c,this.timeoutLoss+'（剩余 '+this.save.stamina.hearts+' / 5）',195,357,15,t.ink,true,'center',298)
+      label(c,this.rewardNote,195,385,13,t.muted,false,'center')
+      raised(c,extendButton,15,'#78AA85','#467D60','#45694F',3)
+      label(c,'🎬 看广告续时 +2分钟',195,432,17,'#FFF9E7',true,'center')
+      raised(c,restartButton,15,'#FFF3D2','#EACDA3','#B58E68',3)
+      label(c,'重新挑战',195,504,16,t.ink,true,'center')
+      label(c,'返回主页',195,565,16,t.muted,true,'center')
+      return
+    } else if (this.modal==='magnetAd' || this.modal==='magnetWatching') {
+      c.save(); c.translate(195,326); c.scale(2.2,2.2); toolArt(c,'magnet',0,0); c.restore()
+      label(c,this.modal==='magnetWatching'?'正在观看激励视频':'补充磁铁道具',195,400,24,t.ink,true,'center')
+      label(c,'完成一次观看，获得 1 次磁铁（自动拼好 2 块）。',195,460,14,t.muted,false,'center',298)
+      if (this.modal==='magnetAd') icon(c,'close',323,270,18)
+    } else {
+      kitten(c,133,290,1)
+      label(c,this.modal==='watching'?'正在观看激励视频':'补充拼图提示',195,400,24,t.ink,true,'center')
+      label(c,'完成一次观看，即可获得 2 次提示。',195,460,15,t.muted,false,'center')
+      if (this.modal==='ad') icon(c,'close',323,270,18)
+    }
+    const watching=this.modal==='watching' || this.modal==='magnetWatching'
+    raised(c,primary,14,watching?'#ABB59D':'#78AA85',watching?'#91A088':'#467D60','#45694F')
+    const caption=watching?'观看中…':this.modal==='magnetAd'?'观看广告  +1':'观看广告  +2'
+    label(c,caption,195,572,16,'#FFF9E7',true,'center')
+  }
+}

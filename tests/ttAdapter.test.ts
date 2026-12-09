@@ -1,0 +1,291 @@
+import { expect, it, vi } from 'vitest'
+import { audioFiles } from '../src/core/audio'
+import { createTTAdapter, type InnerAudioContext, type MiniGame } from '../src/platform/ttAdapter'
+
+it('宿主安全区宽高不能覆盖屏幕宽高，胶囊下方仍可命中并留出安全间距',()=>{
+  const safeArea = {left:0, top:40, right:390, bottom:813, width:390, height:773}
+  const api: MiniGame={
+    createImage:vi.fn(),
+    createCanvas:()=>({width:0, height:0, getContext:()=>null}),
+    getSystemInfoSync:()=>({windowWidth:390, windowHeight:844, pixelRatio:3, statusBarHeight:40, safeArea}),
+    getMenuButtonBoundingClientRect:()=>({bottom:78}),
+    onTouchStart:vi.fn(), onTouchMove:vi.fn(), onTouchEnd:vi.fn()
+  }
+  expect(createTTAdapter(api).screen()).toEqual({
+    width:390, height:844, dpr:3, left:0, top:86, right:390, bottom:813, safeTop:40
+  })
+  // 胶囊坐标尚未就绪时，仍按 statusBarHeight 预留避让空间，同时保留状态栏 safeTop。
+  api.getMenuButtonBoundingClientRect=()=>({bottom:0})
+  expect(createTTAdapter(api).screen()).toMatchObject({top:90, safeTop:40})
+})
+
+it('以包内相对路径加载宿主图片，同时传播加载错误',async()=>{
+  // 模拟赋 src 即命中缓存的设备，回调必须在赋值前初始化。
+  const image={
+    onload:()=>{}, onerror:()=>{}, path:'',
+    set src(path:string) { this.path=path; if (path.includes('missing')) this.onerror(); else this.onload() }
+  }
+  const api: MiniGame={createImage:()=>image as unknown as HTMLImageElement,
+    createCanvas:()=>({width:0,height:0,getContext:()=>null}),onTouchStart:vi.fn(),onTouchEnd:vi.fn(),onTouchMove:vi.fn()}
+  const adapter=createTTAdapter(api)
+  await expect(adapter.loadImage('puzzles/level-10.jpg')).resolves.toBe(image)
+  expect(image.path).toBe('puzzles/level-10.jpg')
+  await expect(adapter.loadImage('puzzles/missing.jpg')).rejects.toThrow('无法加载插画')
+})
+
+const host=():MiniGame=>({createImage:vi.fn(),createCanvas:()=>({width:0,height:0,getContext:()=>null}),
+  onTouchStart:vi.fn(),onTouchMove:vi.fn(),onTouchEnd:vi.fn()})
+
+it('真实广告位复用实例，完整看完才发奖，异常后可再次观看',async()=>{
+  let close!: (res?:{isEnded?:boolean})=>void, error!: ()=>void
+  const ad={load:vi.fn(async()=>{}),show:vi.fn(async()=>{}),
+    onClose(fn:typeof close){close=fn},onError(fn:typeof error){error=fn}}
+  const createRewardedVideoAd=vi.fn(()=>ad)
+  const adapter=createTTAdapter({...host(),createRewardedVideoAd},'real-slot')
+  for(const receipt of [undefined,{isEnded:false},{isEnded:true}]) {
+    const result=adapter.rewardedVideo()
+    await expect(adapter.rewardedVideo()).resolves.toBe(false)
+    await vi.waitFor(()=>expect(ad.show).toHaveBeenCalled())
+    close(receipt)
+    expect(await result).toBe(receipt?.isEnded===true)
+    ad.show.mockClear()
+  }
+  expect(createRewardedVideoAd).toHaveBeenCalledExactlyOnceWith({adUnitId:'real-slot'})
+  ad.show.mockRejectedValueOnce(Error())
+  expect(await adapter.rewardedVideo()).toBe(false)
+  ad.load.mockRejectedValueOnce(Error())
+  expect(await adapter.rewardedVideo()).toBe(false)
+  const result=adapter.rewardedVideo()
+  error(); expect(await result).toBe(false)
+  expect(await createTTAdapter(host(),'configured').rewardedVideo()).toBe(false)
+})
+
+it('开发包空广告位使用模拟观看，即使宿主提供真实广告能力',async()=>{
+  vi.useFakeTimers()
+  try {
+    const createRewardedVideoAd=vi.fn()
+    const result=createTTAdapter({...host(),createRewardedVideoAd},'').rewardedVideo()
+    await vi.advanceTimersByTimeAsync(1400)
+    expect(await result).toBe(true)
+    expect(createRewardedVideoAd).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('侧边栏区分能力检查、冷启动来源、跳转结果和热启动回执',async()=>{
+  const api=host()
+  const sidebar={launch_from:'homepage',location:'sidebar_card'}
+  api.getLaunchOptionsSync=()=>sidebar
+  api.checkScene=({scene,success})=>{expect(scene).toBe('sidebar');success({isExist:true})}
+  api.navigateToScene=({scene,success})=>{expect(scene).toBe('sidebar');success()}
+  const onShow=api.onShow=vi.fn<NonNullable<MiniGame['onShow']>>()
+  const adapter=createTTAdapter(api)
+  expect(await adapter.sidebarStatus()).toEqual({supported:true,fromSidebar:true})
+  const listener=vi.fn(); adapter.onShow(listener)
+  expect(await adapter.navigateToSidebar()).toBe(true); expect(listener).not.toHaveBeenCalled()
+  const [show]=onShow.mock.calls[0]
+  for(const info of [{launch_from:'homepage'},{location:'sidebar_card'},sidebar]) show(info)
+  expect(listener.mock.calls).toEqual([[{fromSidebar:false}],[{fromSidebar:false}],[{fromSidebar:true}]])
+  api.checkScene=({fail})=>fail()
+  api.navigateToScene=()=>{throw Error()}
+  expect(await adapter.sidebarStatus()).toEqual({supported:false,fromSidebar:true})
+  expect(await adapter.navigateToSidebar()).toBe(false)
+})
+
+it('录屏等待宿主回执、复用管理器，普通和视频分享按对应参数提交',async()=>{
+  let start!:()=>void, stop!:(res:{videoPath?:string})=>void, error!:()=>void
+  const manager={start:vi.fn(),stop:vi.fn(),onStart(fn:typeof start){start=fn},
+    onStop(fn:typeof stop){stop=fn},onError(fn:typeof error){error=fn}}
+  const api=host()
+  api.getGameRecorderManager=vi.fn(()=>manager)
+  api.shareAppMessage=vi.fn(({success})=>success())
+  const adapter=createTTAdapter(api)
+  const a=adapter.startRecord()
+  expect(await adapter.startRecord()).toBe(false)
+  start(); expect(await a).toBe(true)
+  const result=adapter.stopRecord()
+  stop({videoPath:'ttfile://cat.mp4'})
+  expect(await result).toBe('ttfile://cat.mp4')
+  expect(await adapter.share({title:'晒猫',videoPath:await result})).toBe(true)
+  expect(api.shareAppMessage).toHaveBeenCalledWith({title:'晒猫',channel:'video',
+    extra:{videoPath:'ttfile://cat.mp4',videoTopics:['拼好猫','猫咪拼图','抖音小游戏']},success:expect.any(Function),fail:expect.any(Function)})
+  expect(await adapter.share({title:'晒战绩'})).toBe(true)
+  expect(api.shareAppMessage).toHaveBeenLastCalledWith({title:'晒战绩',success:expect.any(Function),fail:expect.any(Function)})
+  api.shareAppMessage=({fail})=>fail()
+  expect(await adapter.share({title:'取消'})).toBe(false)
+  const autoStop=vi.fn(), b=adapter.startRecord(autoStop)
+  start(); expect(await b).toBe(true)
+  stop({videoPath:'timeout.mp4'})
+  expect(autoStop).toHaveBeenCalledWith('timeout.mp4')
+  const c=adapter.startRecord()
+  error(); expect(await c).toBe(false)
+  expect(api.getGameRecorderManager).toHaveBeenCalledOnce()
+})
+
+it('InnerAudioContext 驱动 BGM 单例循环、SFX 自动回收、静音与前后台切换',()=>{
+  type MockAudio = InnerAudioContext & {
+    triggerEnd(): void
+    triggerError(): void
+    play: ReturnType<typeof vi.fn>
+    pause: ReturnType<typeof vi.fn>
+    stop: ReturnType<typeof vi.fn>
+    destroy: ReturnType<typeof vi.fn>
+  }
+  const created: MockAudio[] = []
+  const makeAudio = (): MockAudio => {
+    let ended: (() => void) | undefined
+    let erred: (() => void) | undefined
+    const ctx: MockAudio = {
+      src: '', loop: false, volume: 1,
+      play: vi.fn(), pause: vi.fn(), stop: vi.fn(), destroy: vi.fn(),
+      onEnded(fn) { ended = fn },
+      onError(fn) { erred = fn },
+      triggerEnd() { ended?.() },
+      triggerError() { erred?.() }
+    }
+    created.push(ctx)
+    return ctx
+  }
+  const api = host()
+  const onShow = api.onShow = vi.fn<NonNullable<MiniGame['onShow']>>()
+  const onHide = api.onHide = vi.fn<NonNullable<MiniGame['onHide']>>()
+  api.createInnerAudioContext = vi.fn(makeAudio)
+
+  const adapter = createTTAdapter(api)
+  const hideSpy = vi.fn()
+  adapter.onHide(hideSpy)
+
+  // 首次解锁创建 BGM 单例并循环播放；重复解锁不会重复创建实例。
+  adapter.unlockAudio()
+  adapter.unlockAudio()
+  expect(created).toHaveLength(1)
+  const bgm = created[0]
+  expect(bgm.src).toBe(audioFiles.bgm)
+  expect(bgm.loop).toBe(true)
+  expect(bgm.volume).toBeCloseTo(0.18)
+  expect(bgm.play).toHaveBeenCalledTimes(1)
+
+  // SFX 播放完毕或异常后及时 destroy，且不重复销毁；传入 pitchScale 亦平稳播放不报错。
+  adapter.play('merge', 1.19)
+  adapter.play('click')
+  expect(created).toHaveLength(3)
+  const [, mergeSfx, clickSfx] = created
+  expect(mergeSfx.src).toBe(audioFiles.merge)
+  expect(mergeSfx.loop).toBe(false)
+  expect(mergeSfx.volume).toBeCloseTo(0.68)
+  expect(mergeSfx.play).toHaveBeenCalledTimes(1)
+  mergeSfx.triggerEnd()
+  mergeSfx.triggerEnd()
+  expect(mergeSfx.destroy).toHaveBeenCalledTimes(1)
+  clickSfx.triggerError()
+  expect(clickSfx.destroy).toHaveBeenCalledTimes(1)
+
+  // 切后台暂停 BGM 并通知 onHide；回前台未静音自动恢复。
+  const [hide] = onHide.mock.calls[0]
+  const [show] = onShow.mock.calls[0]
+  hide()
+  expect(hideSpy).toHaveBeenCalledTimes(1)
+  expect(bgm.pause).toHaveBeenCalledTimes(1)
+  adapter.play('drop')
+  expect(created).toHaveLength(3) // 后台状态不新开 SFX
+  show({})
+  expect(bgm.play).toHaveBeenCalledTimes(2)
+
+  // 静音立即暂停 BGM 并销毁在播 SFX，期间切回前台也不会自动开声；取消静音恢复 BGM。
+  adapter.play('buy')
+  expect(created).toHaveLength(4)
+  const buySfx = created[3]
+  adapter.setMuted(true)
+  expect(bgm.pause).toHaveBeenCalledTimes(2)
+  expect(buySfx.stop).toHaveBeenCalledTimes(1)
+  expect(buySfx.destroy).toHaveBeenCalledTimes(1)
+  adapter.play('select')
+  expect(created).toHaveLength(4)
+  hide(); show({})
+  expect(bgm.play).toHaveBeenCalledTimes(2)
+  adapter.setMuted(false)
+  expect(bgm.play).toHaveBeenCalledTimes(3)
+
+  // 宿主缺失 createInnerAudioContext 时安全降级不报错。
+  const legacy = createTTAdapter(host())
+  expect(() => {
+    legacy.unlockAudio()
+    legacy.play('click')
+    legacy.setMuted(true)
+    legacy.setMuted(false)
+  }).not.toThrow()
+})
+
+it('分层震动按 light/medium/heavy 透传给 tt.vibrateShort 且缺省或异常时安全降级',()=>{
+  const api = host()
+  const vibrateShort = api.vibrateShort = vi.fn()
+  const adapter = createTTAdapter(api)
+  adapter.vibrate()
+  adapter.vibrate('light')
+  adapter.vibrate('medium')
+  adapter.vibrate('heavy')
+  expect(vibrateShort.mock.calls).toEqual([
+    [{ type: 'light' }],
+    [{ type: 'light' }],
+    [{ type: 'medium' }],
+    [{ type: 'heavy' }]
+  ])
+  api.vibrateShort = () => { throw new Error('no motor') }
+  expect(() => adapter.vibrate('heavy')).not.toThrow()
+})
+
+it('键盘仅确认时提交，收起、失败与缺失能力安全取消并解绑本次回调',async()=>{
+  const api=host(), adapter=createTTAdapter(api)
+  const options={title:'给小猫取名',value:'团团',maxLength:8}
+  expect(await adapter.promptText(options)).toBeUndefined()
+  const show=api.showKeyboard=vi.fn<NonNullable<MiniGame['showKeyboard']>>()
+  const hide=api.hideKeyboard=vi.fn()
+  const onConfirm=api.onKeyboardConfirm=vi.fn<NonNullable<MiniGame['onKeyboardConfirm']>>()
+  const onComplete=api.onKeyboardComplete=vi.fn<NonNullable<MiniGame['onKeyboardComplete']>>()
+  const offConfirm=api.offKeyboardConfirm=vi.fn(), offComplete=api.offKeyboardComplete=vi.fn()
+  for (const action of ['confirm','cancel','fail']) {
+    const pending=adapter.promptText(options)
+    const confirm=onConfirm.mock.lastCall![0], complete=onComplete.mock.lastCall![0]
+    expect(show.mock.lastCall![0]).toMatchObject({defaultValue:'团团',maxLength:8,multiple:false,confirmType:'done'})
+    if (action==='confirm') confirm({value:'小麦'})
+    if (action==='fail') show.mock.lastCall![0].fail()
+    // 模拟确认后到达的 complete 及取消时仍带草稿值的宿主。
+    complete({value:'草稿'})
+    expect(await pending).toBe(action==='confirm'?'小麦':undefined)
+    expect(offConfirm).toHaveBeenLastCalledWith(confirm)
+    expect(offComplete).toHaveBeenLastCalledWith(complete)
+  }
+  expect(hide).toHaveBeenCalledTimes(3)
+  expect(offConfirm).toHaveBeenCalledTimes(3)
+  expect(offComplete).toHaveBeenCalledTimes(3)
+})
+
+it('1-20 关直读主包，21-100 关按需加载抖音分包并缓存、失败后可重试',async()=>{
+  const api=host()
+  const sources: string[] = []
+  api.createImage = () => {
+    const img: { src?: string; onload?: () => void; onerror?: () => void } = {}
+    Object.defineProperty(img, 'src', {
+      set(v: string) { sources.push(v); queueMicrotask(() => img.onload?.()) }
+    })
+    return img as unknown as HTMLImageElement
+  }
+  let failOnce = true
+  const loadSubpackage = api.loadSubpackage = vi.fn(({ name, success, fail }) => {
+    if (name === 'puzzles5' && failOnce) { failOnce = false; fail?.(new Error('net')); return }
+    success?.()
+  })
+  const adapter = createTTAdapter(api)
+  await adapter.loadImage('puzzles/level-08.jpg')
+  expect(loadSubpackage).not.toHaveBeenCalled()
+  expect(sources.at(-1)).toBe('puzzles/level-08.jpg')
+
+  await adapter.loadImage('puzzles/level-24.jpg')
+  await adapter.loadImage('puzzles/level-39.jpg')
+  expect(loadSubpackage).toHaveBeenCalledTimes(1)
+  expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'puzzles2' }))
+  expect(sources.slice(-2)).toEqual(['subpackages/puzzles2/level-24.jpg', 'subpackages/puzzles2/level-39.jpg'])
+
+  await expect(adapter.loadImage('puzzles/level-100.jpg')).rejects.toThrow()
+  await adapter.loadImage('puzzles/level-100.jpg')
+  expect(sources.at(-1)).toBe('subpackages/puzzles5/level-100.jpg')
+})

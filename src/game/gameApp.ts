@@ -1,0 +1,812 @@
+import { HomeMapScene, MAP_NAV_H, MAP_VIEW_TOP } from '../render/homeMapScene'
+import { claimCheckIn } from '../core/checkIn'
+import { addHeart, consumeHeart, MAX_HEARTS, syncStamina } from '../core/stamina'
+import { claimMultiClearReward, claimShareReward, claimShopAdReward, syncDaily, todayKey } from '../core/douyinGrowth'
+import { ttConfig } from '../platform/ttConfig'
+import { AFFECTION_PERKS, affectionProgress, adoptCat, buyItem, currentCat, feedCat, firstLevelCleared, petCat, playWithCat, renameCat, sanitizeCatName, selectCat, toggleEquip } from '../core/catCare'
+import { breeds, findItem } from '../data/cats'
+import { AdoptionModal } from '../render/adoptionModal'
+import { CatHomeScene, type Tab } from '../render/catHomeScene'
+import type { Sound } from '../core/audio'
+import { readSave, reward, saveKey } from '../core/storage'
+import type { MoveResult, Point, Save } from '../core/types'
+import { levels } from '../data/levels'
+import type { Input, PlatformAdapter, Screen, VibrateStyle } from '../platform/adapter'
+import { type Ctx } from '../render/drawUtils'
+import { PuzzleScene, WIN_CELEBRATION_MS } from '../render/puzzleScene'
+
+export class GameApp {
+  private scene?: PuzzleScene
+  private readonly map: HomeMapScene
+  private height = 844
+  // 图片路径可跨章复用，同时打开图鉴和关卡也只解码一次。
+  private images = new Map<string, HTMLImageElement>()
+  private loading = new Map<string, Promise<HTMLImageElement>>()
+  private home?: CatHomeScene
+  private adoption?: AdoptionModal
+  private sidebarDate?: string
+  private busy = false
+  private hidden = false
+  private clockAt?: number
+  private finishRecording?: () => Promise<string | undefined>
+  private readonly save: Save
+  private readonly ctx: Ctx
+  private screen!: Screen
+  private left = 0
+  private top = 0
+  private scale = 1
+  private requested = false
+  private fullPaint = true
+  private lastPaint = 0
+  private pointer?: number
+  private pressed?: string
+  private mapDrag?: { startY: number; lastX: number; lastY: number; lastAt: number; moved: number; dragging: boolean; velocity: number }
+  private audioUnlocked = false
+
+  constructor(private readonly platform: PlatformAdapter) {
+    const ctx=platform.canvas.getContext('2d')
+    if (!ctx) throw new Error('设备未提供二维画布')
+    this.ctx=ctx
+    this.save=readSave(platform.read(saveKey),levels.length)
+    this.syncAudio()
+    this.map=new HomeMapScene(this.save)
+    this.resize()
+    const launchDate = todayKey()
+    let shown = false
+    platform.onHide(()=>{
+      this.tick(Date.now())
+      this.hidden=true
+      this.clockAt=undefined
+      this.scene?.cancelGesture()
+      this.pressed=undefined
+      this.pointer=undefined
+      this.mapDrag=undefined
+    })
+    platform.onShow(info => {
+      this.hidden=false
+      // 热启动来源优先于较晚完成的冷启动能力查询。
+      shown = true
+      this.refreshDay()
+      this.sidebarDate = info.fromSidebar ? todayKey() : undefined
+      this.repaint()
+    })
+    void platform.sidebarStatus().then(status => {
+      if (!shown && status.fromSidebar) this.sidebarDate = launchDate
+      this.repaint()
+    }).catch(() => { /* 旧宿主仍可正常拼图。 */ })
+    this.scheduleMidnight()
+    // 只提供新快照；即使调试端编辑嵌套对象，也不会取得游戏状态的引用。
+    Object.defineProperty(globalThis,'__PINHAOMAO_DEBUG__',{
+      configurable:true, value:()=>this.snapshot(), writable:false
+    })
+    this.logState('boot')
+    platform.onResize(()=>this.resize())
+    platform.onInput(e=>this.input(e))
+    platform.onWheel?.(deltaY=>{
+      if (this.hidden || !this.canDragMap) return
+      // Web 端鼠标滚轮向上滚动（deltaY < 0）向高关攀爬，向下滚动回到低关。
+      this.map.scrollBy((-deltaY*0.65)/this.scale,this.height)
+      this.loadPage()
+      this.repaint()
+    })
+  }
+  private logState(event: string) {
+    try { console.info('[PINHAOMAO_STATE]', event, JSON.stringify(this.snapshot())) } catch {}
+  }
+  private get fromSidebar() { return this.sidebarDate === todayKey() }
+  private snapshot() {
+    const scene=this.scene, level=scene?.level ?? levels[this.save.unlockedLevel-1], engine=scene?.engine
+    return {
+      mode:this.home?'home':scene?'puzzle':this.map.section,levelId:level.id,grid:{cols:level.cols,rows:level.rows},
+      mergedEdges:engine?.edges.length ?? 0,totalEdges:(level.cols-1)*level.rows+(level.rows-1)*level.cols,
+      steps:engine?.steps ?? 0,remainingSec:scene?.remainingSec ?? 0,coins:this.save.coins,catsCount:this.save.cats.length,
+      hearts:this.save.stamina.hearts,maxHearts:MAX_HEARTS,nextRecoverAt:this.save.stamina.nextRecoverAt,mapPage:this.map.mapPage,
+      scrollY:Math.round(this.map.scrollY),
+      modal:this.adoption?'adoption':this.home?.guideStep?'homeGuide':this.home?.perksOpen?'perks':this.home?null:this.map.panel ?? (this.map.artwork?'artwork':scene?.modal) ?? null,
+      daily:{...this.save.daily},fromSidebar:this.fromSidebar,
+      recording:this.home?.recordSince!==undefined,unlockedLevel:this.save.unlockedLevel,
+      combo:scene?.combo ?? 0
+    }
+  }
+  private updateSave(next: Save) {
+    if (next===this.save) return false
+    // 场景持有同一个存档对象，只在领取成功或日期变化时提交一次。
+    Object.assign(this.save,next)
+    this.persist()
+    return true
+  }
+  private refreshDay() { this.updateSave(syncDaily(this.save,todayKey())) }
+  private scheduleMidnight() {
+    const midnight=new Date()
+    midnight.setHours(24,0,0,0)
+    setTimeout(()=>{
+      this.refreshDay()
+      this.repaint()
+      this.scheduleMidnight()
+    },Math.max(1,midnight.getTime()-Date.now()))
+  }
+  private image(path: string) {
+    const cached=this.images.get(path)
+    if (cached) return Promise.resolve(cached)
+    let request=this.loading.get(path)
+    if (!request) {
+      request=this.platform.loadImage(path).then(image=>{
+        this.images.set(path,image)
+        return image
+      }).finally(()=>this.loading.delete(path))
+      this.loading.set(path,request)
+    }
+    return request
+  }
+  private loadPage() {
+    for (const level of this.map.visibleLevels) {
+      if (!this.images.has(level.image)) void this.image(level.image).then(()=>this.repaint()).catch(()=>{
+        // 缩略图失败保留纸底，下次翻回本页或打开原图时可以重试。
+      })
+    }
+  }
+  private get hasActivePuzzle() { return !!this.scene && this.scene.winTime===undefined }
+  private pausePuzzleClock() {
+    this.clockAt=undefined
+    this.scene?.cancelGesture()
+  }
+  private goMap(id=this.save.unlockedLevel) {
+    this.clockAt=undefined
+    this.home=undefined
+    this.scene=undefined
+    this.mapDrag=undefined
+    this.map.close()
+    this.map.artwork=undefined
+    this.map.section='map'
+    this.syncViewport()
+    this.map.locate(id,this.height)
+    this.loadPage()
+  }
+  private load(scene: PuzzleScene) {
+    scene.imageFailed = false
+    void this.image(scene.level.image).then(image => {
+      // 快速切换时只把图片交给发起请求的场景，迟到的旧图不会覆盖当前关卡。
+      scene.image = image
+    }).catch(() => { scene.imageFailed = true }).finally(() => {
+      if (this.scene === scene) this.repaint()
+    })
+  }
+  private enter(id: number) {
+    this.updateSave(syncStamina(this.save,Date.now()))
+    if (this.save.stamina.hearts===0) {
+      // 保留来源页和目标关，关掉补给窗仍可从超时页续时。
+      this.map.pendingLevel=id
+      this.map.open('stamina')
+      return
+    }
+    this.map.close()
+    this.clockAt=undefined
+    this.scene = new PuzzleScene(levels[id-1], this.save)
+    this.syncViewport(true)
+    this.load(this.scene)
+  }
+  private get usesCompactTop() {
+    // 拼图页顶部右侧留白避让抖音胶囊，无覆层时可将起点上移至 safeTop + 6px 兼顾呼吸留白与空间回收。
+    return !!this.scene && !this.home && !this.adoption && !this.map.panel
+  }
+  private get canDragMap() {
+    return !this.scene && !this.home && !this.adoption && !this.map.panel && !this.map.artwork && !this.busy && this.map.section==='map'
+  }
+  private toLogical(x: number, y: number): Point {
+    return { x: (x - this.left) / this.scale, y: (y - this.top) / this.scale }
+  }
+  private syncViewport(forceLayout = false) {
+    const s = this.screen
+    const top = this.usesCompactTop && typeof s.safeTop === 'number'
+      ? Math.max(0, Math.min(s.top, s.safeTop + 6))
+      : s.top
+    // 竖屏尽量铺满安全区；桌面横屏将完整竖版画框居中，避免把插画取景压成横幅。
+    const w = s.right - s.left, h = s.bottom - top
+    const scale = Math.min(w / 390, h / (w >= h ? 844 : 600))
+    const left = s.left + (w - 390 * scale) / 2
+    const height = h / scale
+    const changed = left !== this.left || top !== this.top || scale !== this.scale || height !== this.height
+    this.left = left
+    this.top = top
+    this.scale = scale
+    this.height = height
+    this.map.setViewport(height)
+    if (this.scene && (forceLayout || changed || this.scene.height !== height)) {
+      this.scene.layout(height)
+    }
+    if (changed || forceLayout) {
+      this.fullPaint = true
+      // 包括首次布局：拿到真实安全区后再请求缩略图，避免预加载默认大屏的额外关卡。
+      if (!this.scene) this.loadPage()
+    }
+  }
+  private resize() {
+    const s=this.screen=this.platform.screen()
+    this.platform.canvas.width=Math.round(s.width*s.dpr)
+    this.platform.canvas.height=Math.round(s.height*s.dpr)
+    this.syncViewport(true)
+    // 尺寸改变后旧指针坐标失效，放弃手势，保留原有棋盘位置。
+    this.pointer=undefined
+    this.pressed=undefined
+    this.mapDrag=undefined
+    this.repaint()
+  }
+  private persist() { this.platform.write(saveKey,JSON.stringify(this.save)) }
+  private finishPuzzleGuide() {
+    if (this.scene?.level.id!==1 || this.save.tutorials.puzzleDone) return
+    this.save.tutorials.puzzleDone=true
+    this.persist()
+  }
+  private syncAudio() {
+    this.save.muted = this.save.musicMuted && this.save.sfxMuted
+    this.platform.setMuted(this.save.muted)
+    this.platform.setAudioMuted?.(this.save.musicMuted, this.save.sfxMuted)
+  }
+  private sound(name: Sound) {
+    if (!this.save.sfxMuted) this.platform.play(name)
+  }
+  private tick(now: number) {
+    const s=this.scene
+    // 保存有效游戏时间的毫秒零头；广告、弹窗、后台没有帧也不会在恢复时补扣。
+    this.updateSave(syncStamina(this.save,now))
+    if (!s || this.map.panel || this.hidden || this.busy || this.home || this.adoption || s.modal ||
+        s.winTime!==undefined || !s.image || s.showDragGuide) {
+      this.clockAt=undefined
+      return
+    }
+    const elapsed=Math.max(0,now-(this.clockAt??now))
+    this.clockAt=now
+    s.remainingMs=Math.max(0,s.remainingMs-elapsed)
+    if (s.remainingMs===0) {
+      s.cancelGesture()
+      s.modal='timeout'
+      // 先切入超时态再结算，后续帧、迟到的松手事件都不能重复扣血。
+      const loss=consumeHeart(this.save,now)
+      this.updateSave(loss.save)
+      s.timeoutLoss=loss.consumed?'挑战失败，扣除 1 颗爱心':'挑战失败，爱心已用完'
+      s.rewardNote=''
+      this.clockAt=undefined
+      this.pressed=undefined
+      this.pointer=undefined
+      this.fullPaint=true
+    }
+  }
+  private haptic(style: VibrateStyle = 'light') { this.platform.vibrate(style) }
+  private repaint(ambient = false) {
+    this.syncViewport()
+    this.tick(Date.now())
+    if (this.hidden) return
+    // 输入与异步结果可接管已排队的环境帧，下沉、拖拽和松手无需等待呼吸动画。
+    if (!ambient) this.fullPaint=true
+    if (this.requested) return
+    this.requested=true
+    this.platform.frame(()=>{
+      this.requested=false
+      const now=Date.now(), s=this.scene, c=this.ctx
+      if (this.hidden) return
+      this.syncViewport()
+      this.tick(now)
+      const full=this.fullPaint
+      if (!full && now-this.lastPaint<80) { this.repaint(true); return }
+      this.fullPaint=false
+      this.lastPaint=now
+      const {width,height,dpr}=this.screen
+      const bounds={x:-this.left/this.scale,y:-this.top/this.scale,w:width/this.scale,h:height/this.scale}
+      c.setTransform(dpr*this.scale,0,0,dpr*this.scale,dpr*this.left,dpr*this.top)
+      if (this.adoption || this.home || this.map.panel || !s) {
+        const mapAnimating = !this.home && !s && !this.adoption && !this.map.panel && this.map.section==='map' && this.map.stepScroll(now,this.height)
+        if (mapAnimating) this.loadPage()
+        // 领养预览独立重画弹层，避免环境动画反复采样背后整盘碎片。
+        if (full || !this.adoption) {
+          if (this.home) this.home.draw(c,this.height,bounds,now,this.pressed)
+          else if (s) s.draw(c,now,undefined,bounds)
+          else this.map.draw(c,this.height,bounds,now,this.images)
+        }
+        if (this.adoption) this.adoption.draw(c,this.height,bounds,now,full)
+        else if (this.map.panel) this.map.drawPanel(c,this.height,bounds,now)
+        this.repaint(!mapAnimating && (!this.home || !!this.home.perksOpen || !!this.adoption))
+        return
+      }
+      if (s.winTime!==undefined && !s.modal && now-s.winTime>=WIN_CELEBRATION_MS) {
+        s.modal='reward'
+        s.rewardOpenedAt=now
+      }
+      s.draw(c,now,this.pressed,bounds,!full)
+      // 结算烟花持续更新，静止棋盘只刷顶栏猫咪和倒计时。
+      if (s.animating(now)) this.repaint()
+      else if (!s.modal) this.repaint(true)
+    })
+  }
+  private actionAt(p: Point, now: number) {
+    // 即使点在弹窗空白处也由顶层消费，不向下触发购买或棋盘交换。
+    if (this.busy) return
+    if (this.adoption) return this.adoption.actionAt(p,this.height)
+    if (this.home) return this.home.actionAt(p,this.height,now)
+    if (this.map.panel || !this.scene) return this.map.actionAt(p,this.height,now)
+    return this.scene.actionAt(p)
+  }
+  private input(e: Input) {
+    this.syncViewport()
+    const p=this.toLogical(e.x,e.y)
+    const s=this.scene, now=Date.now()
+    if (this.hidden) return
+    this.tick(now)
+    if(e.kind==='down') {
+      if (!this.audioUnlocked) {
+        this.audioUnlocked = true
+        this.syncAudio()
+        this.platform.unlockAudio()
+      }
+      if(this.pointer!==undefined) return
+      this.refreshDay()
+      this.pointer=e.id
+      this.pressed=this.actionAt(p,now)
+      this.mapDrag=undefined
+      if (this.canDragMap && p.y>=MAP_VIEW_TOP && p.y<=this.height-MAP_NAV_H) {
+        // 树枝猫爬架区域按下记录起点，移动 >= 8px 即切换为拖动滚动态并取消轻点进关。
+        this.map.stopScroll()
+        this.mapDrag={startY:e.y,lastX:e.x,lastY:e.y,lastAt:now,moved:0,dragging:false,velocity:0}
+      } else if(s && !this.map.panel && !this.busy && !this.home && !this.adoption && !this.pressed && !s.modal && s.winTime===undefined) {
+        s.press(p,now)
+      }
+    } else {
+      // 第二根手指或系统取消事件不会代替主指针提交交换。
+      if (e.id!==this.pointer) return
+      const md=this.mapDrag
+      if (md && this.canDragMap && e.kind!=='cancel') {
+        // 用宿主触点的像素累计路径，折返也算拖动；只有滚动位移和速度需要换算成画布坐标。
+        md.moved+=Math.hypot(e.x-md.lastX,e.y-md.lastY)
+        const dy=(e.y-md.lastY)/this.scale
+        if (!md.dragging && md.moved>=8) {
+          md.dragging=true
+          this.pressed=undefined
+          this.map.scrollBy((e.y-md.startY)/this.scale,this.height)
+          this.loadPage()
+        } else if (md.dragging && dy!==0) {
+          this.map.scrollBy(dy,this.height)
+          this.loadPage()
+        }
+        const dt=now-md.lastAt
+        if (dt>=8 && dy!==0) {
+          const instVel=(dy/dt)*1000
+          md.velocity=md.velocity*.45+instVel*.55
+        } else if (dt>=80 && dy===0) {
+          md.velocity=0
+        }
+        md.lastX=e.x
+        md.lastY=e.y
+        md.lastAt=now
+      }
+      if (s && !this.map.panel && !this.home && !this.adoption && e.kind!=='cancel') {
+        // 用屏幕像素判断轻点，绘图缩放或 DPR 不应改变手势手感。
+        const held = s.drag
+        s.moveFinger(p,now,6/this.scale)
+        if (!held && s.drag) { this.finishPuzzleGuide(); this.sound('lift'); this.haptic('light') }
+      }
+      if (e.kind==='up' || e.kind==='cancel') {
+        const draggedMap=!!md?.dragging
+        if (draggedMap && e.kind==='up' && md && now-md.lastAt<120) {
+          this.map.fling(md.velocity)
+        }
+        this.mapDrag=undefined
+        const prevSelected = s?.selected
+        const result = this.home || this.adoption || this.map.panel ? undefined : s?.release(e.kind==='cancel')
+        if (result) this.finish(result,now)
+        else if (!draggedMap && e.kind==='up' && this.pressed && this.pressed===this.actionAt(p,now)) {
+          this.activate(this.pressed)
+        } else if (!this.home && !this.adoption && e.kind==='up' && s?.selected !== prevSelected) {
+          this.finishPuzzleGuide()
+          this.sound('select')
+          this.haptic('light')
+        }
+        this.pointer=undefined
+        this.pressed=undefined
+      }
+    }
+    this.repaint()
+  }
+  private finish(result: MoveResult, now: number, hint = false) {
+    const s=this.scene
+    if (!s) return
+    s.animate(result,now)
+    if (!result.moved) return
+    this.finishPuzzleGuide()
+    if (hint) this.sound('hint')
+    if (result.newlyMergedEdges.length) {
+      this.sound('merge')
+      if (!result.solved) this.haptic('light')
+    } else if (!hint) {
+      this.sound('drop')
+      this.haptic('light')
+    }
+    if (result.solved) {
+      s.startWin(now)
+      this.recordCelebration()
+      const before=this.save.inventory[s.level.item]??0
+      s.prize=reward(this.save,s.level,levels.length,name=>{s.extraSnack=name})
+      s.itemAwarded=(this.save.inventory[s.level.item]??0)>before
+      this.haptic('heavy')
+      this.sound('win')
+    }
+    // 最后一次提示的扣减和首通奖励一次写入，同步保存两者。
+    if (hint || result.solved) this.persist()
+    this.logState(hint ? 'hint' : result.solved ? 'solved' : 'move')
+  }
+  private recordCelebration() {
+    // 只截取亮相和结算短片；分享、离场和定时停止共用一次宿主停止回调。
+    let autoPath: string | undefined
+    const started=this.platform.startRecord(path=>{autoPath=path}).catch(()=>false)
+    let stopped: Promise<string | undefined> | undefined
+    const finish=()=>{
+      stopped??=started.then(ok=>{
+        if (!ok || autoPath) return autoPath
+        return this.platform.stopRecord()
+      }).catch(()=>undefined)
+      return stopped
+    }
+    this.finishRecording=finish
+    setTimeout(finish,5500)
+  }
+  private activate(action: string) {
+    const s=this.scene, now=Date.now()
+    if (s?.modal==='reward' && !this.home && !this.adoption && action!=='share') void this.finishRecording?.()
+    if (action==='edit-name') {
+      this.sound('click'); this.haptic('light')
+      void this.editName()
+      return
+    }
+    if (['watch','watch-magnet','extend','multi','share','shop-ad','heart-ad','entry-heart-ad','record'].includes(action)) {
+      this.sound('click'); this.haptic('light')
+      void this.growthAction(action)
+      return
+    }
+    if (this.adoption) {
+      const modal=this.adoption
+      if (action==='dismiss') { this.clockAt=undefined; this.adoption=undefined; this.sound('click'); this.haptic('light') }
+      else if (action==='confirm') {
+        if (adoptCat(this.save,modal.profile.id,modal.name,now)) {
+          this.persist()
+          this.sound('adopt'); this.haptic('heavy')
+          this.pausePuzzleClock()
+          this.home ??= new CatHomeScene(this.save,now,this.hasActivePuzzle)
+          this.home.feedback={motion:'adopt',since:now,text:modal.name+' 到家啦！',line:modal.profile.lines[0]}
+          this.adoption=undefined
+        } else { this.sound('click'); this.haptic('light') }
+      } else { modal.choose(action); this.sound('click'); this.haptic('light') }
+      return
+    }
+    if (action==='adoption') { this.pausePuzzleClock(); this.adoption=new AdoptionModal(this.save); this.sound('click'); this.haptic('light'); return }
+    if (action==='sound') {
+      const next = !(this.save.musicMuted && this.save.sfxMuted)
+      this.save.musicMuted = next
+      this.save.sfxMuted = next
+      this.syncAudio()
+      this.persist()
+      this.haptic('light')
+      if (!this.save.sfxMuted) this.sound('click')
+      return
+    }
+    if (action==='toggle-music') {
+      this.save.musicMuted = !this.save.musicMuted
+      this.syncAudio()
+      this.persist()
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='toggle-sfx') {
+      this.save.sfxMuted = !this.save.sfxMuted
+      this.syncAudio()
+      this.persist()
+      this.haptic('light')
+      if (!this.save.sfxMuted) this.sound('click')
+      return
+    }
+    if (this.home) { this.activateHome(this.home,action,now); return }
+    if (action==='home' || action.startsWith('breed-home-')) {
+      this.pausePuzzleClock()
+      const breed=action.slice('breed-home-'.length), cat=this.save.cats.find(c=>c.breed===breed)
+      if (cat && selectCat(this.save,cat.id)) this.persist()
+      if (action!=='home' && !cat && firstLevelCleared(this.save)) {
+        this.adoption=new AdoptionModal(this.save)
+        this.adoption.choose('breed-'+breed)
+      } else if (this.save.cats.length) this.home=new CatHomeScene(this.save,now,this.hasActivePuzzle)
+      else if (firstLevelCleared(this.save)) this.adoption=new AdoptionModal(this.save)
+      else this.map.open('notice','完成第 1 关拼图即可免费领养小猫！')
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='panel-close') { this.map.close(); return }
+    if (action==='pending-start' && this.map.pendingLevel) { this.enter(this.map.pendingLevel); return }
+    if (!s) {
+      this.activateMap(action,now)
+      return
+    }
+    // 离盘或弹窗时丢弃旧锚点，避免下一次输入意外提交交换。
+    s.selected=undefined
+    switch(action) {
+      case 'dismiss-hint-intro':
+        this.save.tutorials.hintIntroDone=true
+        s.modal=undefined
+        this.persist(); this.sound('click'); this.haptic('light')
+        break
+      case 'reward-levels':
+      case 'levels':
+        this.goMap(action==='levels'?s.level.id:this.save.unlockedLevel)
+        this.sound('click'); this.haptic('light')
+        break
+      case 'settings':
+        this.pausePuzzleClock()
+        s.modal='settings'
+        this.sound('click'); this.haptic('light')
+        break
+      case 'settings-stamina':
+        this.map.open('stamina')
+        this.sound('click'); this.haptic('light')
+        break
+      case 'settings-restart': {
+        this.updateSave(syncStamina(this.save,now))
+        const loss=consumeHeart(this.save,now)
+        if (!loss.consumed) {
+          this.map.pendingLevel=s.level.id
+          this.map.open('stamina')
+          this.sound('click'); this.haptic('light')
+          break
+        }
+        this.updateSave(loss.save)
+        this.clockAt=undefined
+        this.scene=new PuzzleScene(levels[s.level.id-1],this.save)
+        this.syncViewport(true)
+        this.load(this.scene)
+        this.sound('click'); this.haptic('medium')
+        break
+      }
+      case 'original':
+        if (s.image) { s.modal='original'; this.sound('click'); this.haptic('light') }
+        break
+      case 'retry': this.sound('click'); this.haptic('light'); this.load(s); break
+      case 'close': this.clockAt=undefined; s.modal=undefined; this.sound('click'); this.haptic('light'); break
+      case 'restart': this.enter(s.level.id); this.sound('click'); this.haptic('light'); break
+      case 'hint': {
+        if (!s.image || s.sliding(now)) break
+        if (!this.save.hintsLeft) { s.modal='ad'; this.sound('click'); this.haptic('light'); break }
+        const result=s.engine.hint()
+        if (result.moved) {
+          this.save.hintsLeft--
+          this.finish(result,now,true)
+        }
+        break
+      }
+      case 'magnet': {
+        if (!s.image || s.sliding(now)) break
+        if (!this.save.magnetsLeft) { s.modal='magnetAd'; this.sound('click'); this.haptic('light'); break }
+        const result=s.engine.magnet()
+        if (result.moved) {
+          this.save.magnetsLeft--
+          this.finish(result,now,true)
+        }
+        break
+      }
+      case 'next':
+        this.sound('click'); this.haptic('light')
+        if (s.level.id<levels.length) this.enter(s.level.id+1)
+        else this.goMap()
+        break
+    }
+  }
+  private activateMap(action: string, now: number) {
+    const map=this.map
+    this.sound('click'); this.haptic('light')
+    if (action==='page-prev' || action==='page-next') map.turn(action==='page-next'?1:-1)
+    else if (action==='page-prev-5' || action==='page-next-5') map.turn(action==='page-next-5'?5:-5)
+    else if (action==='locate-current') map.scrollToLevel(this.save.unlockedLevel,this.height,now)
+    else if (action==='map' || action==='album') map.section=action
+    else if (action==='art-tab' || action==='cat-tab') map.cats=action==='cat-tab'
+    else if (action==='stamina' || action==='checkIn' || action==='welfare') map.open(action)
+    else if (action==='claim-checkIn') {
+      if (this.updateSave(claimCheckIn(this.save,now))) this.sound('buy')
+    } else if (action==='art-close') map.artwork=undefined
+    else {
+      const level=levels.find(l=>action==='level-'+l.id || action==='art-'+l.id)
+      if (!level) return
+      if (action.startsWith('art-')) {
+        if (this.save.completedLevels.includes(level.id)) map.artwork=level
+        else map.open('notice','完成本关即可收藏这幅画作')
+      } else if (level.id<=this.save.unlockedLevel) { this.enter(level.id); return }
+      else map.open('notice','请先完成第 '+(level.id-1)+' 关')
+    }
+    this.loadPage()
+  }
+  private async editName() {
+    const modal=this.adoption, home=this.home, cat=currentCat(this.save)
+    const value=modal?.name ?? cat?.name
+    if (this.busy || value===undefined) return
+    // 键盘覆盖期间沿用宿主操作锁，阻止重复打开或切换到另一只猫。
+    this.busy=true
+    try {
+      const raw=await this.platform.promptText({title:modal?'给小猫取名':'给小猫改名',value,maxLength:8})
+      if (raw===undefined) return
+      if (modal) modal.name=sanitizeCatName(raw) ?? modal.name
+      else if (home && cat && renameCat(this.save,raw)) {
+        this.persist()
+        home.feedback={text:'已改名为 '+cat.name,since:Date.now()}
+      }
+    } catch { /* 宿主关闭或中断键盘时保留原名。 */ }
+    finally { this.busy=false; this.repaint() }
+  }
+  private async growthAction(action: string) {
+    // 一次只等待一项宿主操作，快速连点无法开启第二次广告或分享。
+    if (this.busy) return
+    this.busy=true
+    const scene=this.scene, home=this.home
+    const note=(text: string)=>{
+      if (home) home.feedback={text,since:Date.now()}
+      else if (this.map.panel) this.map.message=text
+      else if (scene) scene.rewardNote=text
+    }
+    try {
+      if (action==='record' && home) {
+        if (home.recordSince===undefined && !home.videoPath) {
+          const ok=await this.platform.startRecord(path=>{
+            home.recordSince=undefined
+            home.videoPath=path
+            note(path?'录制完成，点右上角分享':'录制中断，请重试')
+            this.repaint()
+          })
+          if (ok) home.recordSince=Date.now()
+          else note('当前无法录制，请稍后重试')
+        } else {
+          // 超时停止的录像也可以分享；缺失视频时走普通分享，取消后保留已有录像。
+          if (home.recordSince!==undefined) home.videoPath=await this.platform.stopRecord()
+          home.recordSince=undefined
+          if (await this.share(note,home.videoPath)) home.videoPath=undefined
+        }
+      } else if (action==='share') {
+        await this.share(note,await this.finishRecording?.())
+      } else {
+        if (action==='watch' && scene) scene.modal='watching'
+        if (action==='watch-magnet' && scene) scene.modal='magnetWatching'
+        const completed=await this.platform.rewardedVideo()
+        if (action==='watch' && scene) {
+          if (completed) { this.save.hintsLeft+=2; this.persist(); this.sound('hint') }
+          scene.modal=completed?undefined:'ad'
+        } else if (action==='watch-magnet' && scene) {
+          if (completed) { this.save.magnetsLeft+=1; this.persist(); this.sound('hint') }
+          scene.modal=completed?undefined:'magnetAd'
+        } else if (action==='extend' && completed && scene?.modal==='timeout') {
+          // 仅完整观看才能继续原棋盘，取消或异常留在超时页重试。
+          scene.remainingMs=120_000
+          scene.rewardNote=''
+          scene.modal=undefined
+        } else if (!completed) note('完整看完广告即可领取')
+        else if (action==='multi' && scene) {
+          if (this.updateSave(claimMultiClearReward(this.save,scene.prize,5,scene.multiClaimedAt!==undefined))) {
+            scene.multiClaimedAt=Date.now()
+            this.sound('buy')
+            note('额外获得 '+scene.prize*4+' 小鱼干')
+          }
+        } else if (action==='entry-heart-ad') {
+          // 开局救急独立于每日福利；若观看期间自然恢复，依然兑现已看完的补血奖励。
+          this.updateSave(addHeart(this.save,1,Date.now()))
+          note('爱心已恢复')
+        } else if (action==='shop-ad' || action==='heart-ad') {
+          const now=Date.now(), before=syncStamina(this.save,now).stamina.hearts
+          const next=claimShopAdReward(this.save,todayKey(now),action==='heart-ad'?'heart':'coins',now)
+          if (this.updateSave(next)) this.sound('buy')
+          note(action==='shop-ad'?'已领取 +30 小鱼干':before===MAX_HEARTS?'爱心已满':'爱心已恢复')
+        }
+      }
+    } catch {
+      // 宿主调用被中断仍须解锁输入，广告弹窗恢复至可重试状态。
+      if (scene?.modal==='watching') scene.modal='ad'
+      if (scene?.modal==='magnetWatching') scene.modal='magnetAd'
+      note('暂时无法完成，请稍后重试')
+    } finally {
+      this.busy=false
+      this.repaint()
+    }
+  }
+  private async share(note: (message: string)=>void, videoPath?: string) {
+    const ok=await this.platform.share({title:ttConfig.shareTitle,videoPath})
+    if (!ok) { note('分享未完成'); return false }
+    const before=this.save.coins
+    this.updateSave(claimShareReward(this.save,todayKey()))
+    if (this.save.coins>before) this.sound('buy')
+    note(this.save.coins>before?'首次分享 +15 小鱼干':'分享成功')
+    return true
+  }
+  private activateHome(home: CatHomeScene, action: string, now: number) {
+    if (action==='guide-skip' || action==='guide-next') {
+      if (action==='guide-skip' || home.guideStep===3) {
+        home.guideStep=0
+        this.save.tutorials.homeGuideDone=true
+        this.persist()
+      } else home.guideStep++
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='back') {
+      // 离开猫窝同时结束采集，防止回到拼图后继续录屏。
+      if (home.recordSince!==undefined) void this.platform.stopRecord().catch(()=>undefined)
+      if (home.fromPuzzle && this.hasActivePuzzle) {
+        this.home=undefined
+        this.clockAt=undefined
+      } else {
+        this.goMap()
+      }
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='perks-open' || action==='perks-close') {
+      home.perksOpen=action==='perks-open'; home.perkMessage=''; this.sound('click'); return
+    }
+    if (action==='wardrobe-cat' || action==='wardrobe-room') {
+      home.setWardrobe(action==='wardrobe-room',now); this.sound('click'); return
+    }
+    if (action.startsWith('tab-')) { home.toggleTab(action.slice(4) as Tab,now); this.sound('click'); this.haptic('light'); return }
+    if (action==='previous' || action==='more') { home.page+=action==='more'?1:-1; this.sound('click'); this.haptic('light'); return }
+    if (action.startsWith('select-')) {
+      home.startTransition(now)
+      if (selectCat(this.save,action.slice(7))) { home.feedback=undefined; this.sound('click'); this.haptic('light'); this.persist() }
+      return
+    }
+    if (action.startsWith('spot-')) {
+      const active=currentCat(this.save)
+      const spot=active && home.callCatToSpot(active.id,action.slice(5),this.height,now)
+      if (spot) {
+        const text=spot.kind==='window'?'跃上阳光窗台看风景啦！'
+          :spot.kind==='tree'?'嗖地爬上木质猫爬架啦！'
+          :'钻进暖阳吊篮摇啊摇~'
+        home.feedback={since:now,text}
+        this.sound('play'); this.haptic('light')
+      }
+      return
+    }
+    const pet=action.startsWith('pet-')
+    // 动态命中携带猫的身份，选中与摸头在同一次写盘中提交。
+    if (pet && !selectCat(this.save,action.slice(4))) return
+    const cat=currentCat(this.save)!
+    const name=action.startsWith('item-')?action.slice(5):''
+    const item=findItem(name)
+    if (item && (home.tab==='shop' || !this.save.inventory[name])) {
+      // 库存为空时卡片明确标价。购买和使用分两次确认，避免误吃刚买的零食。
+      const bought=buyItem(this.save,name)
+      const owned=item.kind!=='snack' && this.save.inventory[name]>0
+      home.feedback={since:now,text:bought?name+' 已放入背包':owned?'已经拥有啦':'还差 '+(item.price-this.save.coins)+' 金币，去拼图赚小鱼干吧'}
+      if (bought) { this.sound('buy'); this.haptic('medium'); this.persist() }
+      else { this.sound('click'); this.haptic('light') }
+      return
+    }
+    if (item?.kind==='wearable' || item?.kind==='room') {
+      if (toggleEquip(this.save,name)) {
+        if (item.kind==='room') {
+          home.roomFlash=now
+          home.feedback={since:now,text:(this.save.room[item.slot]===name?'已布置 · ':'已卸下 · ')+name}
+        } else {
+          home.feedback={since:now,motion:'equip',text:(cat.equipped[item.slot]===name?'已穿戴 · ':'已卸下 · ')+name}
+        }
+        this.sound('equip'); this.haptic('light'); this.persist()
+      }
+      return
+    }
+    const result=pet?petCat(this.save):item?.kind==='snack'?feedCat(this.save,name):playWithCat(this.save,name)
+    if (!result) return
+    const motion=pet?'pet':item?.kind==='snack'?'eat':'play'
+    const lines=breeds.find(b=>b.id===cat.breed)!.lines
+    home.hold(cat.id,now)
+    const newLevel=affectionProgress(cat.affection).level
+    if (result.bonus) {
+      const perk=AFFECTION_PERKS.find(p=>p.level===newLevel)
+      if (perk) {
+        // 明示这一次到账的礼物或折币金额，手动查看权益时清除领奖文案。
+        home.perksOpen=true
+        home.perkMessage=perk.gift+(result.bonus>perk.coins?'已折 15 鱼干':'已解锁')+' · 到账 '+result.bonus+' 小鱼干'
+      }
+    }
+    const change='+'+result.affection+' 亲密 · '+(motion==='eat'?'饱食 +'+result.hunger:'心情 +'+result.mood)
+    home.feedback={since:now,motion,item:name,line:lines[Math.floor(Math.random()*lines.length)],
+      text:result.bonus?'🎉 升级 Lv.'+newLevel+' · +'+result.bonus+' 鱼干':change,
+      popText:result.bonus?'🎉 升级 Lv.'+newLevel:'+'+result.affection+' 亲密'}
+    this.sound(motion==='pet'?'purr':motion); this.haptic(result.bonus?'heavy':'light'); this.persist()
+  }
+
+}

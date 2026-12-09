@@ -1,0 +1,50 @@
+import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { build } from 'esbuild'
+
+const dir = new URL('../dist-tt/', import.meta.url)
+await mkdir(dir, { recursive: true })
+// 入口内自行探测宿主，IIFE 可由小游戏直接执行。
+await build({
+  entryPoints: ['src/main.ts'], outfile: 'dist-tt/game.js', format: 'iife',
+  // 构建时替换常量，抖音运行时无需 Node 环境变量。
+  define: { __TT_AD_UNIT_ID__: JSON.stringify(process.env.TT_AD_UNIT_ID || '') },
+  target: 'es2020', bundle: true, minify: true, legalComments: 'none'
+})
+
+// 主包仅放第 1–20 关高清图（<3MB），第 21–100 关按每 20 关拆入 4 个抖音分包（单包均 <3.5MB，总包 <16MB），
+// 既严守抖音 4MB 主包红线，又让全部 100 关插画保持高清锐利不发糊。
+await rm(new URL('puzzles/', dir), { recursive: true, force: true })
+await rm(new URL('subpackages/', dir), { recursive: true, force: true })
+await mkdir(new URL('puzzles/', dir), { recursive: true })
+
+const srcPuzzles = new URL('../public/puzzles/', import.meta.url)
+const subpackages = []
+
+for (let id = 1; id <= 20; id++) {
+  const file = `level-${String(id).padStart(2, '0')}.jpg`
+  await cp(new URL(file, srcPuzzles), new URL(`puzzles/${file}`, dir))
+}
+
+for (let pack = 2; pack <= 5; pack++) {
+  const name = `puzzles${pack}`
+  const root = `subpackages/${name}`
+  const packDir = new URL(`${root}/`, dir)
+  await mkdir(packDir, { recursive: true })
+  await writeFile(new URL('game.js', packDir), `// ${name} subpackage\n`)
+  const start = (pack - 1) * 20 + 1
+  const end = pack * 20
+  for (let id = start; id <= end; id++) {
+    const file = `level-${String(id).padStart(2, '0')}.jpg`
+    await cp(new URL(file, srcPuzzles), new URL(file, packDir))
+  }
+  subpackages.push({ name, root })
+}
+
+await rm(new URL('audio/', dir), { recursive: true, force: true })
+await cp(new URL('../public/audio/', import.meta.url), new URL('audio/', dir), { recursive: true })
+const json = (name, value) => writeFile(new URL(name, dir), JSON.stringify(value, null, 2) + '\n')
+await json('game.json', { deviceOrientation: 'portrait', showStatusBar: false, subpackages })
+await json('project.config.json', {
+  projectname: '拼好猫', compileType: 'game', miniprogramRoot: './',
+  setting: { es6: true, minified: true }, appid: process.env.TT_APP_ID || 'tt95a6e31b0bd71b4c02'
+})

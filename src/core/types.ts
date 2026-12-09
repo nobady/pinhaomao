@@ -1,0 +1,65 @@
+export interface Point { x: number; y: number }
+export interface Piece {
+  readonly id: number
+  readonly origX: number
+  readonly origY: number
+  curX: number
+  curY: number
+}
+export interface Level {
+  id: number
+  name: string
+  cols: number
+  rows: number
+  image: string
+  item: string
+  // 关卡存秒数，运行时保留毫秒余量，频繁暂停不会吃掉零头。
+  timeLimitSec: number
+  rewardCoins: number
+}
+// 事件记录格子快照；下一步即使移动同一块，也不会污染正在播放的动画。
+export interface Move { id: number; from: Point; to: Point }
+export interface MergeEdge { a: number; b: number }
+export interface MoveResult {
+  moved: boolean
+  moves: Move[]
+  newlyMergedEdges: MergeEdge[]
+  solved: boolean
+  steps: number
+}
+export type Breed = 'orange' | 'ragdoll' | 'calico' | 'tuxedo' | 'siamese'
+export type Slot = 'neck' | 'cape' | 'hat' | 'mat'
+export type RoomSlot = 'wallpaper' | 'rug' | 'furniture' | 'decor'
+export interface Cat {
+  id: string
+  breed: Breed
+  name: string
+  affection: number
+  hunger: number
+  mood: number
+  // 槽位独立保存，同一件永久物品可以给多只猫搭配。
+  equipped: Partial<Record<Slot, string>>
+  adoptedAt: number
+}
+export interface Save {
+  // 体力使用绝对时间戳；签到则以本地自然日为界。
+  stamina: { hearts: number; nextRecoverAt: number | null }
+  checkIn: { claimedDays: number; lastDate: string | null }
+  // 房间布置由所有已领养猫共享，各槽独立保存。
+  room: Partial<Record<RoomSlot, string>>
+  tutorials: { puzzleDone: boolean; hintIntroDone: boolean; homeGuideDone: boolean }
+  // 每日三项奖励独立计数，存档迁移时只补当天的字段。
+  daily: { date: string; sidebarClaimed: boolean; shareClaimed: boolean; shopAdCount: number }
+  coins: number
+  inventory: Record<string, number>
+  cats: Cat[]
+  selectedCatId?: string
+  unlockedLevel: number
+  completedLevels: number[]
+  hintsLeft: number
+  magnetsLeft: number
+  muted: boolean
+  musicMuted: boolean
+  sfxMuted: boolean
+}
+export const key = (x: number, y: number) => x + ',' + y
