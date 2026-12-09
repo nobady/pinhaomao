@@ -42,6 +42,18 @@ for (let pack = 2; pack <= 5; pack++) {
 
 await rm(new URL('audio/', dir), { recursive: true, force: true })
 await cp(new URL('../public/audio/', import.meta.url), new URL('audio/', dir), { recursive: true })
+await rm(new URL('cats/', dir), { recursive: true, force: true })
+await mkdir(new URL('cats/', dir), { recursive: true })
+// 猫窝主包仅放 6 只猫咪精灵图与四层全景小屋底图；4 层宽幅室内图与家具图集拆入独立分包 cathome
+for (const file of ['orange.png', 'ragdoll.png', 'calico.png', 'tuxedo.png', 'siamese.png', 'silver.png', 'cat-house-4f-bg.jpg']) {
+  await cp(new URL(`../public/cats/${file}`, import.meta.url), new URL(`cats/${file}`, dir))
+}
+const catSubRoot = 'subpackages/cathome'
+const catSubDir = new URL(`${catSubRoot}/`, dir)
+await mkdir(catSubDir, { recursive: true })
+await writeFile(new URL('game.js', catSubDir), '// cathome subpackage\n')
+await cp(new URL('../public/cats/sub/', import.meta.url), catSubDir, { recursive: true })
+subpackages.push({ name: 'cathome', root: catSubRoot })
 const json = (name, value) => writeFile(new URL(name, dir), JSON.stringify(value, null, 2) + '\n')
 await json('game.json', { deviceOrientation: 'portrait', showStatusBar: false, subpackages })
 await json('project.config.json', {

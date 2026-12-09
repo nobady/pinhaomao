@@ -27,9 +27,10 @@ export interface MoveResult {
   solved: boolean
   steps: number
 }
-export type Breed = 'orange' | 'ragdoll' | 'calico' | 'tuxedo' | 'siamese'
+export type Breed = 'orange' | 'ragdoll' | 'calico' | 'tuxedo' | 'siamese' | 'silver'
 export type Slot = 'neck' | 'cape' | 'hat' | 'mat'
-export type RoomSlot = 'wallpaper' | 'rug' | 'furniture' | 'decor'
+export type RoomSlot = 'wallpaper' | 'rug' | 'bed' | 'furniture' | 'cabinet' | 'play' | 'plant' | 'decor'
+export interface RoomPos { nx: number; ny: number }
 export interface Cat {
   id: string
   breed: Breed
@@ -45,8 +46,11 @@ export interface Save {
   // 体力使用绝对时间戳；签到则以本地自然日为界。
   stamina: { hearts: number; nextRecoverAt: number | null }
   checkIn: { claimedDays: number; lastDate: string | null }
-  // 房间布置由所有已领养猫共享，各槽独立保存。
+  // 兼容旧档的一楼房间布置；每层楼的独立装扮保存在 floorRooms。
   room: Partial<Record<RoomSlot, string>>
+  floorRooms: Partial<Record<RoomSlot, string>>[]
+  // 每层楼装饰品长按自由拖动后的归一化坐标（0..1）；未拖动时自动落回预设固定位。
+  floorRoomPos?: Partial<Record<RoomSlot, RoomPos>>[]
   tutorials: { puzzleDone: boolean; hintIntroDone: boolean; homeGuideDone: boolean }
   // 每日三项奖励独立计数，存档迁移时只补当天的字段。
   daily: { date: string; sidebarClaimed: boolean; shareClaimed: boolean; shopAdCount: number }

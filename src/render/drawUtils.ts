@@ -6,7 +6,7 @@ export interface Rect { x: number; y: number; w: number; h: number }
 export interface Pose extends Point { cellW: number; cellH: number }
 export const inside = (p: Point, r: Rect) => p.x >= r.x && p.y >= r.y && p.x <= r.x+r.w && p.y <= r.y+r.h
 
-function roundedPath(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
+export function roundedPath(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
   // 手工圆角路径兼容未实现 roundRect 的小游戏画布。
   c.moveTo(x+r, y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r)
   c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath()

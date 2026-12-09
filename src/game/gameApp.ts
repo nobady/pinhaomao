@@ -3,13 +3,15 @@ import { claimCheckIn } from '../core/checkIn'
 import { addHeart, consumeHeart, MAX_HEARTS, syncStamina } from '../core/stamina'
 import { claimMultiClearReward, claimShareReward, claimShopAdReward, syncDaily, todayKey } from '../core/douyinGrowth'
 import { ttConfig } from '../platform/ttConfig'
-import { AFFECTION_PERKS, affectionProgress, adoptCat, buyItem, currentCat, feedCat, firstLevelCleared, petCat, playWithCat, renameCat, sanitizeCatName, selectCat, toggleEquip } from '../core/catCare'
-import { breeds, findItem } from '../data/cats'
+import { adoptCat, buyItem, currentCat, feedCat, firstLevelCleared, floorRoom, petCat, playWithCat, renameCat, sanitizeCatName, selectCat, toggleEquip } from '../core/catCare'
+import { breeds, catSpritePath, findItem, floorTheme } from '../data/cats'
 import { AdoptionModal } from '../render/adoptionModal'
-import { CatHomeScene, type Tab } from '../render/catHomeScene'
+import { setCatSprite } from '../render/catArt'
+import { CatHomeScene, OVERVIEW_TOP, ROOM_ZOOM_STEP, setTreehouseAsset, TREEHOUSE_ASSETS, type BackpackTab } from '../render/catHomeScene'
+import { setFurnitureAtlas } from '../render/roomArt'
 import type { Sound } from '../core/audio'
 import { readSave, reward, saveKey } from '../core/storage'
-import type { MoveResult, Point, Save } from '../core/types'
+import type { MoveResult, Point, RoomSlot, Save } from '../core/types'
 import { levels } from '../data/levels'
 import type { Input, PlatformAdapter, Screen, VibrateStyle } from '../platform/adapter'
 import { type Ctx } from '../render/drawUtils'
@@ -40,7 +42,10 @@ export class GameApp {
   private lastPaint = 0
   private pointer?: number
   private pressed?: string
-  private mapDrag?: { startY: number; lastX: number; lastY: number; lastAt: number; moved: number; dragging: boolean; velocity: number }
+  private mapDrag?: { axis: 'x' | 'y'; startX: number; startY: number; lastX: number; lastY: number; lastAt: number; moved: number; dragging: boolean; velocity: number; velocityY?: number }
+  private decorHold?: { slot: RoomSlot; pointerId: number; rawX: number; rawY: number; timer: ReturnType<typeof setTimeout> }
+  private touches = new Map<number, { x: number; y: number }>()
+  private pinch?: { startDist: number; startZoom: number }
   private audioUnlocked = false
 
   constructor(private readonly platform: PlatformAdapter) {
@@ -61,6 +66,9 @@ export class GameApp {
       this.pressed=undefined
       this.pointer=undefined
       this.mapDrag=undefined
+      this.touches.clear()
+      this.pinch=undefined
+      this.cancelDecorHold(true)
     })
     platform.onShow(info => {
       this.hidden=false
@@ -83,7 +91,18 @@ export class GameApp {
     platform.onResize(()=>this.resize())
     platform.onInput(e=>this.input(e))
     platform.onWheel?.(deltaY=>{
-      if (this.hidden || !this.canDragMap) return
+      if (this.hidden) return
+      if (this.canDragFloorRoom && this.home) {
+        this.home.scrollRoomBy((deltaY*0.65)/this.scale,this.height)
+        this.repaint()
+        return
+      }
+      if (this.canDragHomeOverview && this.home) {
+        this.home.scrollBy((-deltaY*0.65)/this.scale,this.height)
+        this.repaint()
+        return
+      }
+      if (!this.canDragMap) return
       // Web 端鼠标滚轮向上滚动（deltaY < 0）向高关攀爬，向下滚动回到低关。
       this.map.scrollBy((-deltaY*0.65)/this.scale,this.height)
       this.loadPage()
@@ -102,7 +121,9 @@ export class GameApp {
       steps:engine?.steps ?? 0,remainingSec:scene?.remainingSec ?? 0,coins:this.save.coins,catsCount:this.save.cats.length,
       hearts:this.save.stamina.hearts,maxHearts:MAX_HEARTS,nextRecoverAt:this.save.stamina.nextRecoverAt,mapPage:this.map.mapPage,
       scrollY:Math.round(this.map.scrollY),
-      modal:this.adoption?'adoption':this.home?.guideStep?'homeGuide':this.home?.perksOpen?'perks':this.home?null:this.map.panel ?? (this.map.artwork?'artwork':scene?.modal) ?? null,
+      modal:this.adoption?'adoption':this.home?.guideStep?'homeGuide':this.home?.backpackOpen?'backpack':this.home?null:this.map.panel ?? (this.map.artwork?'artwork':scene?.modal) ?? null,
+      homeView:this.home?.viewMode ?? null,
+      activeFloor:this.home?.activeFloor ?? null,
       daily:{...this.save.daily},fromSidebar:this.fromSidebar,
       recording:this.home?.recordSince!==undefined,unlockedLevel:this.save.unlockedLevel,
       combo:scene?.combo ?? 0
@@ -138,6 +159,35 @@ export class GameApp {
     }
     return request
   }
+  private preloadCatSprites() {
+    for (const b of breeds) {
+      const path = catSpritePath(b.id)
+      const cached = this.images.get(path)
+      if (cached) { setCatSprite(b.id, cached); continue }
+      void this.image(path).then(img => {
+        setCatSprite(b.id, img)
+        this.repaint()
+      }).catch(() => { /* 精灵图缺席时自动使用矢量兜底绘制。 */ })
+    }
+    for (const asset of TREEHOUSE_ASSETS) {
+      const cached = this.images.get(asset.path)
+      if (cached) { setTreehouseAsset(asset.id, cached); continue }
+      void this.image(asset.path).then(img => {
+        setTreehouseAsset(asset.id, img)
+        this.repaint()
+      }).catch(() => { /* 树屋图缺席时自动使用柔和绘本兜底。 */ })
+    }
+    const atlasPath = 'cats/sub/furniture-atlas.png'
+    const cachedAtlas = this.images.get(atlasPath)
+    if (cachedAtlas) {
+      setFurnitureAtlas(cachedAtlas)
+    } else {
+      void this.image(atlasPath).then(img => {
+        setFurnitureAtlas(img)
+        this.repaint()
+      }).catch(() => { /* 家具图集缺席时自动使用矢量兜底绘制。 */ })
+    }
+  }
   private loadPage() {
     for (const level of this.map.visibleLevels) {
       if (!this.images.has(level.image)) void this.image(level.image).then(()=>this.repaint()).catch(()=>{
@@ -150,7 +200,22 @@ export class GameApp {
     this.clockAt=undefined
     this.scene?.cancelGesture()
   }
+  private cancelDecorHold(cancelActiveDrag = false) {
+    if (this.decorHold) {
+      clearTimeout(this.decorHold.timer)
+      this.decorHold = undefined
+    }
+    if (this.home) {
+      this.home.holdHint = undefined
+      if (cancelActiveDrag && this.home.draggingDecor) {
+        this.home.finishDecorDrag(this.height, true)
+      }
+    }
+  }
   private goMap(id=this.save.unlockedLevel) {
+    this.cancelDecorHold(true)
+    this.touches.clear()
+    this.pinch=undefined
     this.clockAt=undefined
     this.home=undefined
     this.scene=undefined
@@ -192,6 +257,12 @@ export class GameApp {
   private get canDragMap() {
     return !this.scene && !this.home && !this.adoption && !this.map.panel && !this.map.artwork && !this.busy && this.map.section==='map'
   }
+  private get canDragHomeOverview() {
+    return !!this.home && !this.adoption && !this.busy && this.home.viewMode==='overview' && !this.home.backpackOpen && !this.home.guideStep && this.home.maxOverviewScroll(this.height)>0
+  }
+  private get canDragFloorRoom() {
+    return !!this.home && !this.adoption && !this.busy && this.home.viewMode==='floor' && !this.home.backpackOpen && !this.home.guideStep && this.home.maxRoomScrollX(this.height)>0
+  }
   private toLogical(x: number, y: number): Point {
     return { x: (x - this.left) / this.scale, y: (y - this.top) / this.scale }
   }
@@ -229,6 +300,9 @@ export class GameApp {
     this.pointer=undefined
     this.pressed=undefined
     this.mapDrag=undefined
+    this.touches.clear()
+    this.pinch=undefined
+    this.cancelDecorHold(true)
     this.repaint()
   }
   private persist() { this.platform.write(saveKey,JSON.stringify(this.save)) }
@@ -295,6 +369,7 @@ export class GameApp {
       c.setTransform(dpr*this.scale,0,0,dpr*this.scale,dpr*this.left,dpr*this.top)
       if (this.adoption || this.home || this.map.panel || !s) {
         const mapAnimating = !this.home && !s && !this.adoption && !this.map.panel && this.map.section==='map' && this.map.stepScroll(now,this.height)
+        const homeScrolling = !!this.home && !this.adoption && this.home.stepScroll(now,this.height)
         if (mapAnimating) this.loadPage()
         // 领养预览独立重画弹层，避免环境动画反复采样背后整盘碎片。
         if (full || !this.adoption) {
@@ -304,7 +379,7 @@ export class GameApp {
         }
         if (this.adoption) this.adoption.draw(c,this.height,bounds,now,full)
         else if (this.map.panel) this.map.drawPanel(c,this.height,bounds,now)
-        this.repaint(!mapAnimating && (!this.home || !!this.home.perksOpen || !!this.adoption))
+        this.repaint(!mapAnimating && !homeScrolling && (!this.home || !!this.adoption))
         return
       }
       if (s.winTime!==undefined && !s.modal && now-s.winTime>=WIN_CELEBRATION_MS) {
@@ -326,16 +401,34 @@ export class GameApp {
     return this.scene.actionAt(p)
   }
   private input(e: Input) {
-    this.syncViewport()
-    const p=this.toLogical(e.x,e.y)
-    const s=this.scene, now=Date.now()
     if (this.hidden) return
-    this.tick(now)
-    if(e.kind==='down') {
+    const now=Date.now()
+    // 猫窝内高频 touchmove 无需反复重算视口与体力计时器，显著降低手机端滑屏与双指缩放延迟。
+    if (!(this.home && e.kind==='move')) {
+      this.syncViewport()
+      this.tick(now)
+    }
+    const p=this.toLogical(e.x,e.y)
+    const s=this.scene
+    const canPinchFloor = !!this.home && !this.adoption && !this.busy && this.home.viewMode==='floor' && !this.home.guideStep
+    if (e.kind==='down') {
       if (!this.audioUnlocked) {
         this.audioUnlocked = true
         this.syncAudio()
         this.platform.unlockAudio()
+      }
+      if (canPinchFloor) {
+        this.touches.set(e.id,{x:e.x,y:e.y})
+        // 双指同时落屏进入镜头缩放模式（自动中断单指滑屏或家具长按，绝不误触）
+        if (this.touches.size===2 && this.home) {
+          this.cancelDecorHold(true)
+          this.mapDrag=undefined
+          this.pressed=undefined
+          const [t1,t2]=[...this.touches.values()]
+          this.pinch={startDist:Math.max(20,Math.hypot(t1.x-t2.x,t1.y-t2.y)),startZoom:this.home.roomZoom}
+          this.repaint()
+          return
+        }
       }
       if(this.pointer!==undefined) return
       this.refreshDay()
@@ -345,33 +438,116 @@ export class GameApp {
       if (this.canDragMap && p.y>=MAP_VIEW_TOP && p.y<=this.height-MAP_NAV_H) {
         // 树枝猫爬架区域按下记录起点，移动 >= 8px 即切换为拖动滚动态并取消轻点进关。
         this.map.stopScroll()
-        this.mapDrag={startY:e.y,lastX:e.x,lastY:e.y,lastAt:now,moved:0,dragging:false,velocity:0}
+        this.mapDrag={axis:'y',startX:e.x,startY:e.y,lastX:e.x,lastY:e.y,lastAt:now,moved:0,dragging:false,velocity:0}
+      } else if (this.canDragHomeOverview && this.home && p.y>=OVERVIEW_TOP && p.x<314) {
+        this.home.stopScroll()
+        this.mapDrag={axis:'y',startX:e.x,startY:e.y,lastX:e.x,lastY:e.y,lastAt:now,moved:0,dragging:false,velocity:0}
+      } else if (this.canDragFloorRoom && this.home && p.y>=88 && p.x<316 && !this.pressed?.startsWith('room-zoom-')) {
+        this.home.stopRoomScroll()
+        this.mapDrag={axis:'x',startX:e.x,startY:e.y,lastX:e.x,lastY:e.y,lastAt:now,moved:0,dragging:false,velocity:0,velocityY:0}
+        const slot=this.home.draggableSlotAt(p,this.height)
+        if (slot && !this.pressed?.startsWith('pet-')) {
+          this.home.holdHint={x:p.x,y:p.y,since:now}
+          const pointerId=e.id
+          const timer=setTimeout(()=>{
+            if (this.hidden || this.pointer!==pointerId || this.decorHold?.pointerId!==pointerId || !this.home) return
+            this.decorHold=undefined
+            this.mapDrag=undefined
+            this.pressed=undefined
+            if (this.home.beginDecorDrag(slot,this.height,Date.now(),p.x)) {
+              this.sound('lift')
+              this.haptic('medium')
+              this.repaint()
+            }
+          },360)
+          this.decorHold={slot,pointerId,rawX:e.x,rawY:e.y,timer}
+        }
       } else if(s && !this.map.panel && !this.busy && !this.home && !this.adoption && !this.pressed && !s.modal && s.winTime===undefined) {
         s.press(p,now)
       }
     } else {
+      if (e.kind==='move' && this.touches.has(e.id)) {
+        this.touches.set(e.id,{x:e.x,y:e.y})
+      } else if (e.kind==='up' || e.kind==='cancel') {
+        this.touches.delete(e.id)
+      }
+      if (this.pinch && this.home) {
+        if (e.kind==='move' && this.touches.size>=2) {
+          const [t1,t2]=[...this.touches.values()]
+          const dist=Math.max(20,Math.hypot(t1.x-t2.x,t1.y-t2.y))
+          const mid=this.toLogical((t1.x+t2.x)/2,(t1.y+t2.y)/2)
+          this.home.setRoomZoom(this.pinch.startZoom*(dist/this.pinch.startDist),this.height,mid.x,mid.y)
+          this.repaint()
+          return
+        }
+        if (this.touches.size<2) {
+          this.pinch=undefined
+          this.pointer=undefined
+          this.pressed=undefined
+          this.mapDrag=undefined
+          this.repaint()
+          return
+        }
+        return
+      }
       // 第二根手指或系统取消事件不会代替主指针提交交换。
       if (e.id!==this.pointer) return
+      // 1) 长按抓起装饰品拖动中：实时跟手移动，松手落位并持久化。
+      if (this.home?.draggingDecor) {
+        if (e.kind==='move') {
+          this.home.moveDecorDrag(p,this.height)
+        } else {
+          this.cancelDecorHold()
+          const dropped=this.home.finishDecorDrag(this.height,e.kind==='cancel')
+          if (dropped) {
+            this.persist()
+            this.sound('drop')
+            this.haptic('light')
+            this.home.feedback={since:now,text:'已摆好 · '+dropped.name}
+          }
+          this.pointer=undefined
+          this.pressed=undefined
+          this.mapDrag=undefined
+        }
+        this.repaint()
+        return
+      }
+      if (this.decorHold && e.kind==='move' && Math.hypot(e.x-this.decorHold.rawX,e.y-this.decorHold.rawY)>=10) {
+        this.cancelDecorHold()
+      }
       const md=this.mapDrag
-      if (md && this.canDragMap && e.kind!=='cancel') {
+      if (md && (this.canDragMap || this.canDragHomeOverview || this.canDragFloorRoom) && e.kind!=='cancel') {
         // 用宿主触点的像素累计路径，折返也算拖动；只有滚动位移和速度需要换算成画布坐标。
         md.moved+=Math.hypot(e.x-md.lastX,e.y-md.lastY)
-        const dy=(e.y-md.lastY)/this.scale
-        if (!md.dragging && md.moved>=8) {
+        const delta=md.axis==='x'?-(e.x-md.lastX)/this.scale:(e.y-md.lastY)/this.scale
+        const deltaY=-(e.y-md.lastY)/this.scale
+        const firstDelta=md.axis==='x'?-(e.x-md.startX)/this.scale:(e.y-md.startY)/this.scale
+        const firstDeltaY=-(e.y-md.startY)/this.scale
+        const scroll=(d:number, dy=0)=>{
+          if (md.axis==='x' && this.canDragFloorRoom && this.home) this.home.scrollRoomBy(d,this.height,dy)
+          else if (this.canDragHomeOverview && this.home) this.home.scrollBy(d,this.height)
+          else { this.map.scrollBy(d,this.height); this.loadPage() }
+        }
+        // 轻抚猫咪允许小幅划动不误触滑屏，空地拖动 >= 8px 即流畅平移宽幅房间。
+        const threshold=md.axis==='x' && this.pressed?.startsWith('pet-')?32:8
+        if (!md.dragging && md.moved>=threshold) {
           md.dragging=true
           this.pressed=undefined
-          this.map.scrollBy((e.y-md.startY)/this.scale,this.height)
-          this.loadPage()
-        } else if (md.dragging && dy!==0) {
-          this.map.scrollBy(dy,this.height)
-          this.loadPage()
+          scroll(firstDelta,md.axis==='x'?firstDeltaY:0)
+        } else if (md.dragging && (delta!==0 || (md.axis==='x' && deltaY!==0))) {
+          scroll(delta,md.axis==='x'?deltaY:0)
         }
         const dt=now-md.lastAt
-        if (dt>=8 && dy!==0) {
-          const instVel=(dy/dt)*1000
+        if (dt>=8 && (delta!==0 || deltaY!==0)) {
+          const instVel=(delta/dt)*1000
           md.velocity=md.velocity*.45+instVel*.55
-        } else if (dt>=80 && dy===0) {
+          if (md.axis==='x') {
+            const instVelY=(deltaY/dt)*1000
+            md.velocityY=(md.velocityY??0)*.45+instVelY*.55
+          }
+        } else if (dt>=80 && delta===0 && deltaY===0) {
           md.velocity=0
+          md.velocityY=0
         }
         md.lastX=e.x
         md.lastY=e.y
@@ -384,9 +560,12 @@ export class GameApp {
         if (!held && s.drag) { this.finishPuzzleGuide(); this.sound('lift'); this.haptic('light') }
       }
       if (e.kind==='up' || e.kind==='cancel') {
+        this.cancelDecorHold()
         const draggedMap=!!md?.dragging
         if (draggedMap && e.kind==='up' && md && now-md.lastAt<120) {
-          this.map.fling(md.velocity)
+          if (md.axis==='x' && this.canDragFloorRoom && this.home) this.home.flingRoom(md.velocity,md.velocityY??0)
+          else if (this.canDragHomeOverview && this.home) this.home.fling(md.velocity)
+          else this.map.fling(md.velocity)
         }
         this.mapDrag=undefined
         const prevSelected = s?.selected
@@ -469,13 +648,15 @@ export class GameApp {
           this.sound('adopt'); this.haptic('heavy')
           this.pausePuzzleClock()
           this.home ??= new CatHomeScene(this.save,now,this.hasActivePuzzle)
-          this.home.feedback={motion:'adopt',since:now,text:modal.name+' 到家啦！',line:modal.profile.lines[0]}
+          this.preloadCatSprites()
+          this.home.syncActiveFloor()
+          this.home.feedback={motion:'adopt',since:now,text:modal.name+' 到家啦！新楼层已建好~',line:modal.profile.lines[0]}
           this.adoption=undefined
         } else { this.sound('click'); this.haptic('light') }
       } else { modal.choose(action); this.sound('click'); this.haptic('light') }
       return
     }
-    if (action==='adoption') { this.pausePuzzleClock(); this.adoption=new AdoptionModal(this.save); this.sound('click'); this.haptic('light'); return }
+    if (action==='adoption') { this.pausePuzzleClock(); this.preloadCatSprites(); this.adoption=new AdoptionModal(this.save); this.sound('click'); this.haptic('light'); return }
     if (action==='sound') {
       const next = !(this.save.musicMuted && this.save.sfxMuted)
       this.save.musicMuted = next
@@ -507,10 +688,17 @@ export class GameApp {
       const breed=action.slice('breed-home-'.length), cat=this.save.cats.find(c=>c.breed===breed)
       if (cat && selectCat(this.save,cat.id)) this.persist()
       if (action!=='home' && !cat && firstLevelCleared(this.save)) {
+        this.preloadCatSprites()
         this.adoption=new AdoptionModal(this.save)
         this.adoption.choose('breed-'+breed)
-      } else if (this.save.cats.length) this.home=new CatHomeScene(this.save,now,this.hasActivePuzzle)
-      else if (firstLevelCleared(this.save)) this.adoption=new AdoptionModal(this.save)
+      } else if (this.save.cats.length) {
+        this.preloadCatSprites()
+        this.home=new CatHomeScene(this.save,now,this.hasActivePuzzle)
+      }
+      else if (firstLevelCleared(this.save)) {
+        this.preloadCatSprites()
+        this.adoption=new AdoptionModal(this.save)
+      }
       else this.map.open('notice','完成第 1 关拼图即可免费领养小猫！')
       this.sound('click'); this.haptic('light')
       return
@@ -736,26 +924,68 @@ export class GameApp {
       this.sound('click'); this.haptic('light')
       return
     }
-    if (action==='perks-open' || action==='perks-close') {
-      home.perksOpen=action==='perks-open'; home.perkMessage=''; this.sound('click'); return
+    if (action==='floor-overview') {
+      home.exitToOverview(now)
+      this.sound('click'); this.haptic('light')
+      return
     }
-    if (action==='wardrobe-cat' || action==='wardrobe-room') {
-      home.setWardrobe(action==='wardrobe-room',now); this.sound('click'); return
+    if (action.startsWith('floor-enter-') || action.startsWith('floor-decorate-')) {
+      const decorate=action.startsWith('floor-decorate-')
+      const idx=Number(action.slice(decorate?'floor-decorate-'.length:'floor-enter-'.length))
+      if (Number.isInteger(idx)) {
+        home.enterFloor(idx,now)
+        if (decorate) {
+          home.setBackpackTab('room',now)
+          home.toggleBackpack(now,true)
+        }
+        this.persist()
+        this.sound('click'); this.haptic('light')
+      }
+      return
     }
-    if (action.startsWith('tab-')) { home.toggleTab(action.slice(4) as Tab,now); this.sound('click'); this.haptic('light'); return }
-    if (action==='previous' || action==='more') { home.page+=action==='more'?1:-1; this.sound('click'); this.haptic('light'); return }
+    if (action==='floor-prev' || action==='floor-next') {
+      home.switchFloor(action==='floor-next'?1:-1,now)
+      this.persist()
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='room-zoom-in' || action==='room-zoom-out' || action==='room-zoom-reset') {
+      if (action==='room-zoom-reset') home.setRoomZoom(1,this.height,home.backpackOpen?76:195,this.height*0.52)
+      else home.zoomRoomBy(action==='room-zoom-in'?ROOM_ZOOM_STEP:-ROOM_ZOOM_STEP,this.height)
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='backpack-toggle' || action==='backpack-close') {
+      home.toggleBackpack(now,action==='backpack-close'?false:undefined)
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action.startsWith('bp-tab-')) {
+      home.setBackpackTab(action.slice('bp-tab-'.length) as BackpackTab,now)
+      this.sound('click'); this.haptic('light')
+      return
+    }
+    if (action==='bp-prev' || action==='bp-next') {
+      home.backpackPage+=action==='bp-next'?1:-1
+      this.sound('click'); this.haptic('light')
+      return
+    }
     if (action.startsWith('select-')) {
       home.startTransition(now)
       if (selectCat(this.save,action.slice(7))) { home.feedback=undefined; this.sound('click'); this.haptic('light'); this.persist() }
       return
     }
     if (action.startsWith('spot-')) {
+      const spotId=action.slice(5)
       const active=currentCat(this.save)
-      const spot=active && home.callCatToSpot(active.id,action.slice(5),this.height,now)
+      const spot=active && home.callCatToSpot(active.id,spotId,this.height,now)
       if (spot) {
-        const text=spot.kind==='window'?'跃上阳光窗台看风景啦！'
-          :spot.kind==='tree'?'嗖地爬上木质猫爬架啦！'
-          :'钻进暖阳吊篮摇啊摇~'
+        const text=spotId==='telescope'?'凑到观星望远镜前看星星啦！'
+          :spot.kind==='window'?'跃上阳光窗台看风景啦！'
+          :spot.kind==='tree'?'嗖地爬上原木猫爬架啦！'
+          :spot.kind==='bed'?'钻进软乎乎猫窝打盹啦~'
+          :spot.kind==='play'?'跑去游乐角撒欢玩耍啦！'
+          :'钻进编织吊床摇啊摇~'
         home.feedback={since:now,text}
         this.sound('play'); this.haptic('light')
       }
@@ -767,7 +997,7 @@ export class GameApp {
     const cat=currentCat(this.save)!
     const name=action.startsWith('item-')?action.slice(5):''
     const item=findItem(name)
-    if (item && (home.tab==='shop' || !this.save.inventory[name])) {
+    if (item && (home.backpackTab==='shop' || !this.save.inventory[name])) {
       // 库存为空时卡片明确标价。购买和使用分两次确认，避免误吃刚买的零食。
       const bought=buyItem(this.save,name)
       const owned=item.kind!=='snack' && this.save.inventory[name]>0
@@ -777,10 +1007,14 @@ export class GameApp {
       return
     }
     if (item?.kind==='wearable' || item?.kind==='room') {
-      if (toggleEquip(this.save,name)) {
+      if (toggleEquip(this.save,name,home.activeFloor)) {
         if (item.kind==='room') {
           home.roomFlash=now
-          home.feedback={since:now,text:(this.save.room[item.slot]===name?'已布置 · ':'已卸下 · ')+name}
+          home.focusSlot(item.slot,this.height)
+          const activeDecor=floorRoom(this.save,home.activeFloor)
+          const floorTag=floorTheme(home.activeFloor).title
+          const placed=activeDecor[item.slot]===name
+          home.feedback={since:now,text:(placed?'已布置 '+floorTag+' · ':'已卸下 '+floorTag+' · ')+name+(placed && item.slot!=='wallpaper'?'（长按可拖动）':'')}
         } else {
           home.feedback={since:now,motion:'equip',text:(cat.equipped[item.slot]===name?'已穿戴 · ':'已卸下 · ')+name}
         }
@@ -793,20 +1027,16 @@ export class GameApp {
     const motion=pet?'pet':item?.kind==='snack'?'eat':'play'
     const lines=breeds.find(b=>b.id===cat.breed)!.lines
     home.hold(cat.id,now)
-    const newLevel=affectionProgress(cat.affection).level
-    if (result.bonus) {
-      const perk=AFFECTION_PERKS.find(p=>p.level===newLevel)
-      if (perk) {
-        // 明示这一次到账的礼物或折币金额，手动查看权益时清除领奖文案。
-        home.perksOpen=true
-        home.perkMessage=perk.gift+(result.bonus>perk.coins?'已折 15 鱼干':'已解锁')+' · 到账 '+result.bonus+' 小鱼干'
-      }
-    }
-    const change='+'+result.affection+' 亲密 · '+(motion==='eat'?'饱食 +'+result.hunger:'心情 +'+result.mood)
+    const parts: string[] = []
+    if (result.hunger > 0) parts.push('饱食 +' + result.hunger)
+    if (result.mood > 0) parts.push('心情 +' + result.mood)
+    const change = parts.length ? parts.join(' · ') : (motion === 'eat' ? '吃得饱饱的~' : '开心到打呼噜~')
+    const popText = motion === 'eat'
+      ? (result.hunger > 0 ? '饱食 +' + result.hunger : '满足~')
+      : (result.mood > 0 ? '心情 +' + result.mood : '开心~')
     home.feedback={since:now,motion,item:name,line:lines[Math.floor(Math.random()*lines.length)],
-      text:result.bonus?'🎉 升级 Lv.'+newLevel+' · +'+result.bonus+' 鱼干':change,
-      popText:result.bonus?'🎉 升级 Lv.'+newLevel:'+'+result.affection+' 亲密'}
-    this.sound(motion==='pet'?'purr':motion); this.haptic(result.bonus?'heavy':'light'); this.persist()
+      text:change, popText}
+    this.sound(motion==='pet'?'purr':motion); this.haptic('light'); this.persist()
   }
 
 }
