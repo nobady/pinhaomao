@@ -289,4 +289,10 @@ it('1-20 关直读主包，21-100 关按需加载抖音分包并缓存、失败�
   await expect(adapter.loadImage('puzzles/level-100.jpg')).rejects.toThrow()
   await adapter.loadImage('puzzles/level-100.jpg')
   expect(sources.at(-1)).toBe('subpackages/puzzles5/level-100.jpg')
+
+  // 猫窝宽房与家具精灵图按需加载独立 cathome 分包并缓存。
+  await adapter.loadImage('cats/sub/room-1f.jpg')
+  await adapter.loadImage('cats/sub/furniture-atlas.png')
+  expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'cathome' }))
+  expect(sources.slice(-2)).toEqual(['subpackages/cathome/room-1f.jpg', 'subpackages/cathome/furniture-atlas.png'])
 })

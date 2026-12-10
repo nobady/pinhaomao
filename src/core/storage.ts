@@ -1,15 +1,15 @@
 import { checkInRewards } from './checkIn'
 import { freshStamina, MAX_HEARTS } from './stamina'
 import { freshDaily, todayKey } from './douyinGrowth'
-import { hasExtraSnackPerk, newCat, puzzleCoinBonusRate } from './catCare'
-import { breeds, findItem, items } from '../data/cats'
+import { ensureFloorRooms, hasExtraSnackPerk, newCat, puzzleCoinBonusRate } from './catCare'
+import { breeds, findItem, items, ROOM_SLOTS } from '../data/cats'
 import type { Level, Save } from './types'
 
 export const saveKey = 'pinhaomao.save.v1'
 export const newSave = (today = todayKey()): Save => ({
   daily: freshDaily(today), stamina: freshStamina(), checkIn: { claimedDays: 0, lastDate: null },
   tutorials: { puzzleDone: false, hintIntroDone: false, homeGuideDone: false },
-  coins: 0, room: {}, inventory: {}, cats: [], unlockedLevel: 1, completedLevels: [], hintsLeft: 3, magnetsLeft: 1,
+  coins: 0, room: {}, floorRooms: [{}, {}, {}, {}], inventory: {}, cats: [], unlockedLevel: 1, completedLevels: [], hintsLeft: 3, magnetsLeft: 1,
   muted: false, musicMuted: false, sfxMuted: false
 })
 const counter = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
@@ -56,9 +56,41 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
       save.inventory = Object.fromEntries(Object.entries(data.inventory).filter(([, n]) => counter(n))) as Record<string, number>
     }
     // 旧档保留空房间；非法槽位、错类及背包里没有的物品逐项忽略。
-    for (const slot of ['wallpaper','rug','furniture','decor'] as const) {
-      const item=findItem(data.room?.[slot])
-      if (item?.kind==='room' && item.slot===slot && save.inventory[item.name]>0) save.room[slot]=item.name
+    const sanitizeRoom = (rawRoom: unknown) => {
+      const cleaned: Save['room'] = {}
+      if (!rawRoom || typeof rawRoom !== 'object') return cleaned
+      const src = rawRoom as Record<string, unknown>
+      for (const slot of ROOM_SLOTS) {
+        const val = src[slot]
+        const item = typeof val === 'string' ? findItem(val) : undefined
+        if (item?.kind === 'room' && item.slot === slot && save.inventory[item.name] > 0) cleaned[slot] = item.name
+      }
+      return cleaned
+    }
+    const legacyRoom = sanitizeRoom(data.room)
+    if (Array.isArray(data.floorRooms) && data.floorRooms.length > 0) {
+      save.floorRooms = data.floorRooms.slice(0, breeds.length).map(sanitizeRoom)
+    } else {
+      save.floorRooms = [legacyRoom]
+    }
+    save.room = save.floorRooms[0]
+    if (Array.isArray(data.floorRoomPos) && data.floorRoomPos.length > 0) {
+      save.floorRoomPos = data.floorRoomPos.slice(0, breeds.length).map((rawPos: unknown) => {
+        const cleaned: Partial<Record<(typeof ROOM_SLOTS)[number], { nx: number; ny: number }>> = {}
+        if (!rawPos || typeof rawPos !== 'object') return cleaned
+        const src = rawPos as Record<string, unknown>
+        for (const slot of ROOM_SLOTS) {
+          if (slot === 'wallpaper') continue
+          const p = src[slot] as { nx?: unknown; ny?: unknown } | undefined
+          if (p && typeof p.nx === 'number' && typeof p.ny === 'number' && Number.isFinite(p.nx) && Number.isFinite(p.ny)) {
+            cleaned[slot] = {
+              nx: Math.max(0.03, Math.min(0.97, p.nx)),
+              ny: Math.max(0.08, Math.min(0.97, p.ny))
+            }
+          }
+        }
+        return cleaned
+      })
     }
     if (Array.isArray(data.cats)) {
       for (const old of data.cats) {
@@ -84,6 +116,7 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
     }
     if (save.cats.length) save.selectedCatId =
       save.cats.find(cat => cat.id === data.selectedCatId)?.id ?? save.cats[0].id
+    ensureFloorRooms(save)
   } catch { /* 损坏的 JSON 仍可从初始进度开始游戏。 */ }
   return save
 }

@@ -1,11 +1,42 @@
 import { breeds } from '../data/cats'
-import type { Cat } from '../core/types'
+import type { Breed, Cat } from '../core/types'
 import { box, icon, oval, sparkle, type Ctx } from './drawUtils'
 import { enamel } from './storybook'
 
 type Profile = typeof breeds[number]
 export type CatMotion = 'pet' | 'eat' | 'play' | 'adopt' | 'equip'
-export type QuadrupedMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'idle'
+export type QuadrupedMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'idle' | 'climb'
+
+const SPRITE_CELL = 160
+const catSprites = new Map<Breed, HTMLImageElement>()
+
+export function setCatSprite(breed: Breed, image: HTMLImageElement) {
+  catSprites.set(breed, image)
+}
+export function getCatSprite(breed: Breed): HTMLImageElement | undefined {
+  const img = catSprites.get(breed)
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  // 真实 4×3 动画精灵图集为 640×480（宽:高 = 4:3）；竖版单测假图安全回退到矢量兜底。
+  return w >= SPRITE_CELL * 4 && h >= SPRITE_CELL * 3 && Math.abs(w / h - 4 / 3) < 0.08 ? img : undefined
+}
+export function clearCatSprites() {
+  catSprites.clear()
+}
+
+function drawSpriteCell(
+  c: Ctx,
+  img: HTMLImageElement,
+  col: number,
+  row: number,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  c.drawImage(img, col * SPRITE_CELL, row * SPRITE_CELL, SPRITE_CELL, SPRITE_CELL, dx, dy, dw, dh)
+}
 
 const ink = '#63473F'
 const cream = '#FFF7E8'
@@ -178,6 +209,14 @@ function drawMochiHead(
     }
     curve(c, fx, -47, fx, -36, fx, -29, patch, 4.5)
     oval(c, fx, 24, 28, 18, cream)
+  } else if (id === 'silver') {
+    // 银渐层额头浅灰小虎斑 + 烟灰耳尖与柔软面颊
+    for (const side of [-1, 1]) {
+      curve(c, fx + side * 12, -45, fx + side * 10, -34, fx + side * 6, -28, 'rgba(128,136,145,.55)', 3.6)
+      oval(c, side * 42, -47, 15, 18, patch)
+    }
+    curve(c, fx, -46, fx, -36, fx, -30, 'rgba(128,136,145,.55)', 3.4)
+    oval(c, fx, 22, 30, 19, '#F7F8FA')
   } else {
     // 奶牛猫对称倒 V 雪白口鼻下巴
     c.beginPath(); c.moveTo(fx - 35, 42); c.bezierCurveTo(fx - 31, 12, fx - 8, 14, fx, -14)
@@ -242,8 +281,37 @@ function drawMochiHead(
   c.restore()
 }
 
-export function catFace(c: Ctx, profile: Profile, x: number, y: number, scale: number, now: number, motion?: CatMotion) {
-  const expr: FaceExpr = motion === 'pet' ? 'happy' : motion === 'eat' ? 'eat' : 'normal'
+export function catFace(
+  c: Ctx,
+  profile: Profile,
+  x: number,
+  y: number,
+  scale: number,
+  now: number,
+  motion?: CatMotion,
+  exprOverride?: 'happy' | 'sleepy' | 'sparkle'
+) {
+  const sprite = getCatSprite(profile.id)
+  if (sprite) {
+    const col = exprOverride === 'happy' || motion === 'pet' || motion === 'eat'
+      ? 0
+      : exprOverride === 'sleepy'
+        ? 1
+        : 2
+    const size = 128 * scale
+    c.save()
+    c.translate(x, y)
+    drawSpriteCell(c, sprite, col, 2, -size / 2, -size / 2, size, size)
+    c.restore()
+    return
+  }
+  const expr: FaceExpr = exprOverride === 'sleepy'
+    ? 'sleepy'
+    : exprOverride === 'happy' || motion === 'pet'
+      ? 'happy'
+      : motion === 'eat'
+        ? 'eat'
+        : 'normal'
   drawMochiHead(c, profile, x, y, scale, now, expr, 0, 0)
 }
 
@@ -263,7 +331,8 @@ export function isQuadrupedPose(motion?: CatMotion, roam?: BodyPose): boolean {
     roam?.mode === 'walk' ||
     roam?.mode === 'hop' ||
     roam?.mode === 'jump' ||
-    roam?.mode === 'selfPlay'
+    roam?.mode === 'selfPlay' ||
+    roam?.mode === 'climb'
   )
 }
 
@@ -303,6 +372,7 @@ export function hitTestCat(dx: number, dy: number, quad: boolean): boolean {
 
 function pawColor(profile: Profile, far = false): string {
   if (profile.id === 'siamese') return far ? '#5C443D' : profile.patch
+  if (profile.id === 'silver') return far ? '#61666E' : profile.patch
   if (profile.id === 'tuxedo') return far ? '#ECE3D3' : cream
   if (profile.id === 'orange') return far ? '#F3E5CE' : cream
   return far ? '#EFE2CE' : cream
@@ -428,6 +498,8 @@ function drawTorsoMarkings(c: Ctx, profile: Profile, mode: 'move' | 'loaf' | 'si
     }
   } else if (profile.id === 'siamese') {
     oval(c, mode === 'move' ? -26 : 0, mode === 'move' ? 22 : 34, 20, 16, 'rgba(112,85,77,.16)')
+  } else if (profile.id === 'silver') {
+    oval(c, mode === 'move' ? -22 : 0, mode === 'move' ? 18 : 30, 24, 18, 'rgba(128,136,145,.18)')
   }
 }
 
@@ -721,6 +793,131 @@ function drawMochiSitCat(
   if (equipped.hat) itemArt(c, equipped.hat, 0, headY - 48, 1.4)
 }
 
+function drawSpriteCatBody(
+  c: Ctx,
+  sprite: HTMLImageElement,
+  equipped: Cat['equipped'],
+  now: number,
+  motion: CatMotion | undefined,
+  wave: number,
+  quad: boolean,
+  loaf: boolean,
+  roam?: BodyPose
+) {
+  const mode = roam?.mode
+  const phase = roam?.stridePhase ?? 0
+  const hop = roam?.hopPhase ?? 0
+  const play = roam?.play ?? 0
+  const napping = mode === 'nap'
+  // 4×3 精灵图集：第 0 行 [sit, stand, back, jump]；第 1 行 [walk0, walk1, walk2, walk3] 四帧真实迈步！
+  let col = quad ? 1 : 0
+  let row = 0
+  let dy = 0
+  let tilt = 0
+  let sx = 1
+  let sy = 1
+
+  if (quad && roam) {
+    if (mode === 'walk' || mode === 'climb') {
+      // 步态帧严格跟随 stridePhase 切换，保证四肢迈步与水平/爬梯位移同步零滑步！
+      row = 1
+      col = ((Math.floor(phase / (Math.PI * 0.5)) % 4) + 4) % 4
+      const bounce = Math.abs(Math.sin(phase))
+      dy = -bounce * (mode === 'climb' ? 5.5 : 3.2)
+      tilt = Math.sin(phase) * (mode === 'climb' ? 0.06 : 0.03) + (mode === 'climb' ? -0.10 : 0)
+      sx = 1 + (bounce - 0.5) * 0.03
+      sy = 1 - (bounce - 0.5) * 0.03
+    } else if (mode === 'hop' || mode === 'jump') {
+      if (hop < 0.14) {
+        const u = Math.sin((hop / 0.14) * Math.PI)
+        row = 0; col = 1
+        dy = 5 * u; sx = 1 + 0.08 * u; sy = 1 - 0.1 * u; tilt = -0.05 * u
+      } else if (hop < 0.78) {
+        const u = (hop - 0.14) / 0.64
+        const arc = Math.sin(u * Math.PI)
+        row = 0; col = 3 // 腾空舒展跳跃帧
+        tilt = -0.14 * (1 - u) + 0.10 * u
+        sx = 1 + 0.06 * arc; sy = 1 - 0.04 * arc
+      } else {
+        const l = (hop - 0.78) / 0.22
+        const cushion = Math.sin(l * Math.PI)
+        row = 0; col = 1
+        dy = 5 * cushion; sx = 1 + 0.09 * cushion; sy = 1 - 0.1 * cushion
+      }
+    } else if (mode === 'selfPlay') {
+      row = play > 0.35 ? 0 : 1
+      col = play > 0.35 ? 3 : 0
+      dy = 3 - play * 4
+      tilt = 0.06 + 0.05 * play
+      sx = 1 + 0.04 * play; sy = 1 - 0.04 * play
+    }
+  } else if (loaf) {
+    const wagRate = napping ? 760 : 440
+    const wag = Math.floor(now / wagRate) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+    dy = napping ? 6 : 3
+    sx = napping ? 1.07 : 1.03
+    sy = napping ? 0.89 : 0.94
+    tilt = Math.sin(now / (napping ? 1400 : 1050)) * 0.03
+  } else if (motion === 'eat') {
+    const wag = Math.floor(now / 240) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+    const chew = Math.abs(Math.sin(now / 85))
+    sx = 1 + chew * 0.05; sy = 1 - chew * 0.05
+    tilt = Math.sin(now / 120) * 0.04
+  } else if (motion === 'pet') {
+    const wag = Math.floor(now / 210) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+    sx = 1 + wave * 0.06; sy = 1 - wave * 0.04
+    tilt = Math.sin(now / 150) * 0.05 * wave
+  } else if (motion === 'play') {
+    const wag = Math.floor(now / 200) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+    tilt = -0.08 * wave
+  } else {
+    // 静止坐姿也轻轻摇摆小尾巴，活泼灵动（now=0 时落回 (0,0) 保持确定性）
+    const wag = Math.floor(now / 420) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+  }
+
+  c.save()
+  c.translate(0, 62 + dy)
+  c.rotate(tilt)
+  c.scale(sx, sy)
+  c.translate(0, -62)
+
+  // 披风画在猫背侧，贴合精灵体态。
+  if (equipped.cape) {
+    if (quad) {
+      const flutter = mode === 'hop' || mode === 'jump'
+        ? Math.sin(Math.min(1, hop) * Math.PI)
+        : Math.abs(Math.sin(phase)) * 0.35
+      drawMochiCape(c, flutter, -6, 18, 0.96, 0.94)
+    } else {
+      itemArt(c, equipped.cape, 0, 26, 1.92)
+    }
+  }
+
+  const size = 156
+  drawSpriteCell(c, sprite, col, row, -size / 2, 69 - size, size, size)
+
+  if (equipped.neck) {
+    c.save()
+    c.translate(quad ? 14 : 0, quad ? 16 : 16)
+    c.rotate(quad ? 0.08 : 0)
+    itemArt(c, equipped.neck, 0, 0, quad ? 0.78 : 0.86)
+    c.restore()
+  }
+  if (equipped.hat) {
+    c.save()
+    c.translate(quad ? 21 : 0, quad ? -60 : -65)
+    c.rotate(quad ? 0.06 : 0)
+    itemArt(c, equipped.hat, 0, 0, quad ? 1.12 : 1.24)
+    c.restore()
+  }
+  c.restore()
+}
+
 export function drawCat(
   c: Ctx,
   profile: Profile,
@@ -738,13 +935,14 @@ export function drawCat(
   if (p >= 1) motion = undefined
   const quad = isQuadrupedPose(motion, roam)
   const loaf = isLoafPose(motion, roam)
+  const sprite = getCatSprite(profile.id)
 
   c.save(); c.translate(x, y); c.scale(scale, scale); c.lineJoin = 'round'; c.lineCap = 'round'
 
   const lift = roam?.lift ?? 0
   const shadowScale = Math.max(.48, 1 - lift / 85)
-  const shadowRx = quad ? 58 : loaf ? 56 : 58
-  oval(c, 0, 63, shadowRx * shadowScale, 8.5 * shadowScale, 'rgba(110,75,57,' + (.16 * shadowScale) + ')')
+  const shadowRx = quad ? 54 : loaf ? 52 : 52
+  oval(c, 0, 63, shadowRx * shadowScale, 8.2 * shadowScale, 'rgba(110,75,57,' + (.16 * shadowScale) + ')')
 
   // 软垫仅在地面正面坐姿时垫于身下，行走、蹦跳或高台趴窝时不漂浮错位。
   if (equipped.mat && !quad && !loaf) {
@@ -757,7 +955,9 @@ export function drawCat(
   c.translate(body.dx, 62 - body.lift)
   c.scale(body.sx, body.sy); c.translate(0, -62)
 
-  if (quad && roam) {
+  if (sprite) {
+    drawSpriteCatBody(c, sprite, equipped, now, motion, wave, quad, loaf, roam)
+  } else if (quad && roam) {
     drawMochiMoveCat(c, profile, equipped, now, roam)
   } else if (loaf && roam) {
     drawMochiLoafCat(c, profile, equipped, now, roam)

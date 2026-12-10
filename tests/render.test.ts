@@ -10,7 +10,7 @@ it('渲染层禁止虚线，拼图场景禁止调用木框',()=>{
   const dir=new URL('../src/render/',import.meta.url)
   for (const file of readdirSync(dir).filter(name=>name.endsWith('.ts'))) {
     const source=readFileSync(new URL(file,dir),'utf8')
-    expect(source,file).not.toMatch(/\b(?:stitch|setLineDash)\s*\(/)
+    expect(source,file).not.toMatch(/\b(?:stitch|setLineDash|roundRect)\s*\(/)
     if (file==='puzzleScene.ts') expect(source).not.toMatch(/\boakFrame\b/)
   }
 })

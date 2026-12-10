@@ -6,7 +6,7 @@ import { box, icon, inside, label, oval, sparkle, type Ctx, type Rect } from './
 import { raised } from './storybook'
 import { macaron } from './theme'
 
-const card = (i: number): Rect => ({x:30+67*i,y:362,w:61,h:69})
+const card = (i: number): Rect => ({x:30+55.5*i,y:362,w:52,h:69})
 const confirm = {x:37,y:464,w:316,h:43}, rename = {x:220,y:307,w:101,h:34}
 const close = {x:316,y:12,w:46,h:44}
 const nameField = {x:38,y:305,w:174,h:38}
@@ -65,9 +65,9 @@ export class AdoptionModal {
     breeds.forEach((b,i)=>{
       const r=card(i), active=b===this.profile
       box(c,r.x,r.y,r.w,r.h,12,active?macaron.mintLight:'#FFF9F4',active?'#7CB47D':'#DFC3CE',active?2.2:1.1)
-      catFace(c,b,r.x+r.w/2,r.y+27,.34,now)
-      label(c,b.title,r.x+r.w/2,r.y+54,13,macaron.ink,active,'center')
-      if (this.owned(b.id)) icon(c,'check',r.x+50,r.y+10,12,'#559668')
+      catFace(c,b,r.x+r.w/2,r.y+26,.31,now)
+      label(c,b.title,r.x+r.w/2,r.y+54,11.5,macaron.ink,active,'center',r.w-4)
+      if (this.owned(b.id)) icon(c,'check',r.x+r.w-10,r.y+10,11,'#559668')
     })
     const free=canAdoptFree(this.save), ready=free || canAdoptExtra(this.save)
     const terms=free?'本次免费领养':'满 '+(1+2*this.save.cats.length)+' 关免费 · 提前领养 '+adoptionCost+' 金币'

@@ -1,28 +1,64 @@
 import { breeds, findItem } from '../data/cats'
-import type { Breed, Cat, Save } from './types'
+import type { Breed, Cat, RoomPos, RoomSlot, Save } from './types'
 
 export const adoptionCost = 80
 export const affectionProgress = (value: number) => {
   const level = 1 + Math.floor(value / 50)
   return { level, current: value % 50, needed: 50, total: value, nextTarget: level * 50 }
 }
-// 展示与结算共用同一档位；五级以后延续最高加成，只发常规升级鱼干。
-export const AFFECTION_PERKS = [
-  {level:2, coins:20, gift:'小领结', rate:.1, detail:'猫窝欢快连跳'},
-  {level:3, coins:30, gift:'向日葵毯', rate:.2, detail:'主动撒娇爱心气泡'},
-  {level:4, coins:40, gift:'木质猫爬架', rate:.3, detail:'首通额外随机零食 ×1'},
-  {level:5, coins:60, gift:'彩旗吊灯', rate:.5, detail:'专属暖金星环'}
-] as const
-function highestLevel(save: Save) {
-  return Math.max(1,...save.cats.map(cat=>affectionProgress(cat.affection).level))
-}
-export function puzzleCoinBonusRate(save: Save) {
-  return AFFECTION_PERKS[Math.min(5,highestLevel(save))-2]?.rate ?? 0
-}
-export function hasExtraSnackPerk(save: Save) { return highestLevel(save)>=4 }
+// 猫窝已移除亲密值成长系统；保留只读兼容导出以免影响其他模块的既有调用。
+export const AFFECTION_PERKS = [] as const
+export function puzzleCoinBonusRate(_save: Save) { return 0 }
+export function hasExtraSnackPerk(_save: Save) { return false }
 
 export const currentCat = (save: Save) => save.cats.find(cat => cat.id === save.selectedCatId)
 export const firstLevelCleared = (save: Save) => save.completedLevels.includes(1) || save.unlockedLevel > 1
+
+export const DOLLHOUSE_FLOORS = 4
+
+export function ensureFloorRooms(save: Save): Partial<Record<RoomSlot, string>>[] {
+  if (!Array.isArray(save.floorRooms)) save.floorRooms = []
+  const needed = Math.max(DOLLHOUSE_FLOORS, save.cats.length)
+  if (save.floorRooms.length === 0) {
+    save.floorRooms.push({ ...(save.room ?? {}) })
+  }
+  while (save.floorRooms.length < needed) save.floorRooms.push({})
+  save.room = save.floorRooms[0]
+  return save.floorRooms
+}
+
+export function floorRoom(save: Save, floorIndex: number): Partial<Record<RoomSlot, string>> {
+  const floors = ensureFloorRooms(save)
+  const idx = Math.max(0, Math.min(floors.length - 1, floorIndex))
+  return floors[idx]
+}
+
+export function ensureFloorRoomPos(save: Save): Partial<Record<RoomSlot, RoomPos>>[] {
+  if (!Array.isArray(save.floorRoomPos)) save.floorRoomPos = []
+  const needed = Math.max(DOLLHOUSE_FLOORS, save.cats.length)
+  while (save.floorRoomPos.length < needed) save.floorRoomPos.push({})
+  return save.floorRoomPos
+}
+
+export function floorRoomPositions(save: Save, floorIndex: number): Partial<Record<RoomSlot, RoomPos>> {
+  const list = ensureFloorRoomPos(save)
+  const idx = Math.max(0, Math.min(list.length - 1, floorIndex))
+  return list[idx]
+}
+
+export function setFloorRoomPos(save: Save, floorIndex: number, slot: RoomSlot, pos: RoomPos): boolean {
+  if (slot === 'wallpaper') return false
+  if (!Number.isFinite(pos.nx) || !Number.isFinite(pos.ny)) return false
+  const target = floorRoomPositions(save, floorIndex)
+  const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)) * 10000) / 10000
+  target[slot] = { nx: clamp(pos.nx, 0.03, 0.97), ny: clamp(pos.ny, 0.08, 0.97) }
+  return true
+}
+
+export function clearFloorRoomPos(save: Save, floorIndex: number, slot: RoomSlot) {
+  const target = floorRoomPositions(save, floorIndex)
+  delete target[slot]
+}
 
 export function sanitizeCatName(raw: string): string | undefined {
   // 按 Unicode 码点截断，避免将表情或生僻汉字的代理对拆开。
@@ -57,6 +93,7 @@ export function adoptCat(save: Save, breed: Breed, name: string, now: number) {
   if (!free) save.coins -= adoptionCost
   save.cats.push(cat)
   save.selectedCatId = cat.id
+  ensureFloorRooms(save)
   return true
 }
 export function selectCat(save: Save, id: string) {
@@ -64,50 +101,42 @@ export function selectCat(save: Save, id: string) {
   save.selectedCatId = id
   return true
 }
-function care(save: Save, cat: Cat, affection: number, mood: number, hunger = 0) {
-  const before = affectionProgress(cat.affection).level
-  // 只奖励本次跨过的等级；饱食与心情满值后仍可获得亲密度。
+function care(cat: Cat, mood: number, hunger = 0) {
   mood = Math.min(100 - cat.mood, mood)
   hunger = Math.min(100 - cat.hunger, hunger)
-  cat.affection += affection
   cat.mood += mood
   cat.hunger += hunger
-  let bonus = 0
-  for (let level=before+1; level<=affectionProgress(cat.affection).level; level++) {
-    const perk=AFFECTION_PERKS.find(p=>p.level===level)
-    bonus+=perk?.coins ?? 20
-    if (perk) {
-      // 永久物品全家共享，购买在先或另一只猫已经送过时折现。
-      if (save.inventory[perk.gift]>0) bonus+=15
-      else save.inventory[perk.gift]=1
-    }
-  }
-  save.coins += bonus
-  return {affection, mood, hunger, bonus}
+  return { mood, hunger }
 }
 export function petCat(save: Save) {
   const cat = currentCat(save)
-  if (cat) return care(save, cat, 6, 8)
+  if (cat) return care(cat, 8)
 }
 export function feedCat(save: Save, name: string) {
   const cat = currentCat(save)
   if (!cat || findItem(name)?.kind !== 'snack' || !(save.inventory[name] > 0)) return
   save.inventory[name]--
-  return care(save, cat, 14, 6, 24)
+  return care(cat, 6, 24)
 }
 export function playWithCat(save: Save, name: string) {
   const cat = currentCat(save)
-  if (cat && findItem(name)?.kind === 'toy' && save.inventory[name] > 0) return care(save, cat, 10, 16)
+  if (cat && findItem(name)?.kind === 'toy' && save.inventory[name] > 0) return care(cat, 16)
 }
-export function toggleEquip(save: Save, name: string) {
-  const item=findItem(name), cat=currentCat(save)
-  if (!cat || !item?.slot || !(save.inventory[name]>0)) return false
-  // 房间和穿搭共享背包，但卸下或替换时只修改对应的对象。
-  if (item.kind==='room') {
-    if (save.room[item.slot]===name) delete save.room[item.slot]
-    else save.room[item.slot]=name
-  } else if (cat.equipped[item.slot]===name) delete cat.equipped[item.slot]
-  else cat.equipped[item.slot]=name
+export function toggleFloorRoom(save: Save, floorIndex: number, name: string) {
+  const item = findItem(name)
+  if (!item || item.kind !== 'room' || !(save.inventory[name] > 0)) return false
+  const target = floorRoom(save, floorIndex)
+  if (target[item.slot] === name) delete target[item.slot]
+  else target[item.slot] = name
+  save.room = save.floorRooms[0]
+  return true
+}
+export function toggleEquip(save: Save, name: string, floorIndex = 0) {
+  const item = findItem(name), cat = currentCat(save)
+  if (!cat || !item?.slot || !(save.inventory[name] > 0)) return false
+  if (item.kind === 'room') return toggleFloorRoom(save, floorIndex, name)
+  if (cat.equipped[item.slot] === name) delete cat.equipped[item.slot]
+  else cat.equipped[item.slot] = name
   return true
 }
 export function buyItem(save: Save, name: string) {

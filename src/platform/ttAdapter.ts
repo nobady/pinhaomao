@@ -178,6 +178,9 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
   const loadedSubpackages = new Map<string, Promise<void>>()
 
   function resolveImageTarget(src: string): { pack?: string; resolved: string } {
+    if (src.startsWith('cats/sub/')) {
+      return { pack: 'cathome', resolved: 'subpackages/cathome/' + src.slice('cats/sub/'.length) }
+    }
     const m = /^puzzles\/level-(\d+)\.jpg$/.exec(src)
     if (!m) return { resolved: src }
     const id = Number(m[1])
