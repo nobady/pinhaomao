@@ -10,39 +10,66 @@ import { box, heart, icon, inside, label, oval, sparkle, type Ctx, type Rect } f
 import { enamel, raised } from './storybook'
 import { macaron } from './theme'
 
-type Panel = 'stamina' | 'welfare' | 'checkIn' | 'notice'
+type Panel = 'stamina' | 'welfare' | 'checkIn' | 'notice' | 'settings'
 const navigation = ['album', 'map', 'home'] as const
 
-// 顶栏严格避让抖音右上角胶囊（右端 <= 254），顺序：音符钮 -> 精力(爱心) -> 金钱(小鱼干)。
-const sound: Rect = { x: 12, y: 13, w: 38, h: 38 }
-const stamina: Rect = { x: 56, y: 14, w: 114, h: 36 }
-const coinsPill: Rect = { x: 176, y: 14, w: 78, h: 36 }
+// 顶栏收紧至 50px 内并严格避让抖音右上角胶囊（右端 <= 250），顺序：设置钮 -> 精力(爱心) -> 金钱(小鱼干)。
+const settingsBtn: Rect = { x: 12, y: 8, w: 36, h: 36 }
+const stamina: Rect = { x: 54, y: 9, w: 112, h: 34 }
+const coinsPill: Rect = { x: 172, y: 9, w: 78, h: 34 }
 
-// 树枝猫爬架滚动视口与关卡节点几何参数（第 1 关在最底部，向上攀升至第 100 关）。
-export const MAP_VIEW_TOP = 62
-export const MAP_NAV_H = 64
-const STEP_Y = 148
+// 一体化无缝手绘水彩树卷轴几何参数（每幅 390×572 卷轴含 4 根手绘枝桠，第 1 关在最底部，向上攀升至第 100 关）。
+export const HOME_BG_IMAGE = 'ui/home-bg.jpg'
+export const HOME_CAT_IMAGES = [
+  'ui/tree-cat-1.png',
+  'ui/tree-cat-2.png',
+  'ui/tree-cat-3.png'
+] as const
+export const MAP_VIEW_TOP = 50
+export const MAP_NAV_H = 68
+const TREE_TILE_H = 572
 const CARD_W = 148
-const CARD_H = 126
-const BOTTOM_PAD = 36
+const CARD_H = 124
+const BOTTOM_PAD = 34
 const TOP_PAD = 96
+// 4 根手绘枝桠在单幅无缝水彩卷轴（390×572）内精确标定的卡片底沿、枝干交接点及灯带挂点锚点（左0、右1、左2、右3）。
+const BRANCH_SLOTS = [
+  { x: 18, shelfRatio: 0.916, jx: 183, jyRatio: 0.948, gx0: 165, gy0Ratio: 0.938, gx1: 76, gy1Ratio: 0.922 },
+  { x: 224, shelfRatio: 0.656, jx: 213, jyRatio: 0.706, gx0: 232, gy0Ratio: 0.692, gx1: 319, gy1Ratio: 0.663 },
+  { x: 18, shelfRatio: 0.432, jx: 192, jyRatio: 0.486, gx0: 171, gy0Ratio: 0.474, gx1: 76, gy1Ratio: 0.436 },
+  { x: 224, shelfRatio: 0.179, jx: 208, jyRatio: 0.222, gx0: 228, gy0Ratio: 0.211, gx1: 316, gy1Ratio: 0.181 }
+] as const
+
+// 确定性伪随机半径表，让树枝与树干交接处的猫爪大小错落自然、绝不千篇一律（r 范围 9.4..16.4）。
+const JUNCTION_PAW_RADII = [11.6, 15.2, 9.8, 14.0, 16.4, 10.6, 13.4, 9.4, 15.8, 12.2, 14.6] as const
+
+// 单幅卷轴（390×572）内树干四段留白区的精确中心坐标（位于各枝干交接点之间，用于点缀压花小猫爪、小爱心与缠绕灯带）。
+const TRUNK_BAYS = [
+  { cx: 195, pawY: 0.115, heartY: 0.055, wrapY0: 0.068, wrapY1: 0.155, halfW: 15.5 },
+  { cx: 201, pawY: 0.312, heartY: 0.392, wrapY0: 0.282, wrapY1: 0.415, halfW: 16.5 },
+  { cx: 203, pawY: 0.568, heartY: 0.638, wrapY0: 0.548, wrapY1: 0.652, halfW: 16.5 },
+  { cx: 199, pawY: 0.788, heartY: 0.868, wrapY0: 0.768, wrapY1: 0.882, halfW: 16.5 }
+] as const
 
 const pages = (count: number) => Math.ceil(levels.length / count)
-const pager = (next: boolean, h: number): Rect => ({ x: next ? 242 : 66, y: h - 111, w: 82, h: 34 })
-const fastPager = (next: boolean, h: number): Rect => ({ x: next ? 330 : 14, y: h - 111, w: 46, h: 34 })
-const tab = (cats: boolean): Rect => ({ x: cats ? 198 : 25, y: 66, w: 166, h: 39 })
+const pager = (next: boolean, h: number): Rect => ({ x: next ? 242 : 66, y: h - 115, w: 82, h: 34 })
+const fastPager = (next: boolean, h: number): Rect => ({ x: next ? 330 : 14, y: h - 115, w: 46, h: 34 })
+// 图鉴页顶部不显示设置/精力/金币，标签上提至顶部清爽区。
+const tab = (cats: boolean): Rect => ({ x: cats ? 198 : 25, y: 14, w: 166, h: 39 })
 const catRow = (i: number, h: number): Rect => {
-  const gap = Math.min(91, (h - 185) / 5)
-  return { x: 22, y: 120 + i * gap, w: 346, h: gap - 8 }
+  const gap = Math.min(96, (h - 144) / 5)
+  return { x: 22, y: 66 + i * gap, w: 346, h: gap - 8 }
 }
 const albumCard = (i: number, h: number): Rect => {
-  const step = (h - 245) / 3
-  return { x: 20 + (i % 2) * 179, y: 119 + Math.floor(i / 2) * step, w: 170, h: step - 13 }
+  const step = (h - 196) / 3
+  return { x: 20 + (i % 2) * 179, y: 66 + Math.floor(i / 2) * step, w: 170, h: step - 12 }
 }
-const locatePillRect = (h: number): Rect => ({ x: 278, y: h - 108, w: 100, h: 34 })
+const locatePillRect = (h: number): Rect => ({ x: 278, y: h - 114, w: 100, h: 34 })
+const homeMusicSwitch = (h: number): Rect => ({ x: 208, y: h / 2 - 58, w: 94, h: 40 })
+const homeSfxSwitch = (h: number): Rect => ({ x: 208, y: h / 2 + 18, w: 94, h: 40 })
 
 function innerHighlight(c: Ctx, r: Rect, radius: number, inset = 3) {
-  box(c, r.x + inset, r.y + inset, r.w - inset * 2, r.h - inset * 2, Math.max(2, radius - inset), '', 'rgba(255,255,255,.68)', 1.2)
+  box(c, r.x + inset, r.y + inset, r.w - inset * 2, r.h - inset * 2, Math.max(2, radius - inset), '', 'rgba(255,255,255,.72)', 1.2)
 }
 
 function macaronButton(c: Ctx, r: Rect, title: string, active = true, tone: 'mint' | 'peach' | 'sky' | 'taro' = 'mint') {
@@ -78,74 +105,625 @@ function drawBloom(c: Ctx, x: number, y: number, r: number, color: string, alpha
   c.restore()
 }
 
-function drawMacaronSky(c: Ctx, bounds: Rect, h: number, now: number, scrollY: number) {
+function drawPetal(c: Ctx, x: number, y: number, r: number, angle: number, color = '#FAD0DC', flip = 1) {
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(1, flip)
+  c.beginPath()
+  c.moveTo(-r, 0)
+  c.quadraticCurveTo(0, -r * 0.95, r, 0)
+  c.quadraticCurveTo(0, r * 0.72, -r, 0)
+  c.closePath()
+  c.fillStyle = color
+  c.fill()
+  c.strokeStyle = 'rgba(232,148,166,.46)'
+  c.lineWidth = 0.8
+  c.stroke()
+  c.restore()
+}
+
+// 手绘水彩感飘落绿叶（呼应手绘树梢嫩叶配色，含叶脉与轻盈翻转感）。
+function drawWatercolorLeaf(c: Ctx, x: number, y: number, len: number, angle: number, flip: number, tint = 0) {
+  const fills = ['#CCE6B4', '#BEDFA8', '#D7ECC0'] as const
+  c.save()
+  c.translate(x, y)
+  c.rotate(angle)
+  c.scale(1, flip)
+  c.beginPath()
+  c.moveTo(-len, 0)
+  c.quadraticCurveTo(-len * 0.15, -len * 0.62, len, 0)
+  c.quadraticCurveTo(-len * 0.15, len * 0.62, -len, 0)
+  c.closePath()
+  c.fillStyle = fills[tint % fills.length]
+  c.fill()
+  c.strokeStyle = 'rgba(118,156,102,.56)'
+  c.lineWidth = 0.9
+  c.stroke()
+  // 中央柔嫩叶脉
+  c.beginPath()
+  c.moveTo(-len * 0.82, 0)
+  c.quadraticCurveTo(0, -len * 0.08, len * 0.74, 0)
+  c.strokeStyle = 'rgba(255,254,244,.65)'
+  c.lineWidth = 0.75
+  c.stroke()
+  c.restore()
+}
+
+// 暖系宫崎骏粉/奶油/浅紫柔和渐变兜底背景（原画加载中、加载失败、宽屏留白及图鉴页共用）。
+function drawFallbackSky(c: Ctx, bounds: Rect, h: number, album = false) {
   const { x, y, w, h: bh } = bounds
   const g = c.createLinearGradient(0, 0, 0, h)
-  g.addColorStop(0, '#DCECF9')
-  g.addColorStop(0.28, '#EFE3F6')
-  g.addColorStop(0.64, '#FFF7F2')
-  g.addColorStop(1, '#E4F4DC')
+  if (album) {
+    g.addColorStop(0, '#FBEBF1')
+    g.addColorStop(0.32, '#F4ECFA')
+    g.addColorStop(0.68, '#FFF6EE')
+    g.addColorStop(1, '#FCE4EE')
+  } else {
+    g.addColorStop(0, '#FAE7EE')
+    g.addColorStop(0.28, '#F5ECF9')
+    g.addColorStop(0.62, '#FFF5EA')
+    g.addColorStop(0.86, '#FCE0EB')
+    g.addColorStop(1, '#F9D3E2')
+  }
   c.fillStyle = g
   c.fillRect(x, y, w, bh)
 
-  // 随攀爬高度轻柔视差漂移的水彩光斑。
-  const shift = (scrollY * 0.14) % 420
-  drawBloom(c, 58, 120 + shift * 0.45, 160, macaron.sky, 0.34)
-  drawBloom(c, 338, 220 + ((shift * 0.65) % 260), 155, macaron.taro, 0.28)
-  drawBloom(c, 92, h * 0.56 - shift * 0.2, 165, macaron.peachLight, 0.46)
-  drawBloom(c, 310, h * 0.78 - shift * 0.15, 175, macaron.mint, 0.36)
-  drawBloom(c, 195, h * 0.36, 145, macaron.lemonLight, 0.32)
+  drawBloom(c, 68, 122, 152, 'rgba(255,252,248,.82)', 0.44)
+  drawBloom(c, 330, h * 0.36, 148, '#EFE6FA', 0.42)
+  drawBloom(c, 92, h * 0.78, 160, '#FDE0EC', 0.4)
 
-  // 柔和星光点缀与淡雅水彩猫爪印。
-  for (let i = 0; i < 10; i++) {
-    const px = ((i * 89 + 24) % 362) + 14 + 4 * Math.sin(now / 2600 + i)
-    const py = ((i * 79 + 68 + scrollY * 0.18) % Math.max(200, h - 110)) + 52
-    oval(c, px, py, 3.2 + (i % 2), 3.2 + (i % 2), 'rgba(255,255,255,.46)')
-    sparkle(c, px, py, 2.6 + (i % 3), i % 3 === 0 ? macaron.starGold : 'rgba(255,255,255,.88)')
-  }
-  for (let i = 0; i < 7; i++) {
-    const px = 28 + ((i * 127) % 336)
-    const py = 96 + ((i * 113 + scrollY * 0.22) % Math.max(240, h - 180))
+  // 极淡猫爪暗纹（零干扰、零虚线）
+  for (let i = 0; i < 4; i++) {
+    const px = 44 + ((i * 127) % 302)
+    const py = 112 + ((i * 151) % Math.max(220, h - 200))
     c.save()
     c.translate(px, py)
-    c.rotate(i % 2 === 0 ? -0.22 : 0.24)
-    icon(c, 'paw', 0, 0, 22, 'rgba(182,146,174,.11)')
+    c.rotate(i % 2 === 0 ? -0.22 : 0.2)
+    icon(c, 'paw', 0, 0, 17, 'rgba(222,174,196,.13)')
     c.restore()
   }
 }
 
-function drawLeaf(c: Ctx, x: number, y: number, angle: number, size: number, light = false) {
+// 天空 + 树干 + 枝桠 + 串灯 + 猫耳徽章一体化无缝水彩卷轴绘制（随 scrollY 1:1 无限平滑拼接）。
+function drawUnifiedTreeScroll(
+  c: Ctx,
+  img: HTMLImageElement,
+  bounds: Rect,
+  tile0BottomY: number
+) {
+  const iw = img.width
+  const ih = img.height
+  if (!(iw > 0 && ih > 0)) return
+
+  const topEdge = bounds.y
+  const botEdge = bounds.y + bounds.h
+  const minTile = Math.floor((tile0BottomY - botEdge) / TREE_TILE_H) - 1
+  const maxTile = Math.ceil((tile0BottomY - topEdge) / TREE_TILE_H)
+
   c.save()
-  c.translate(x, y)
-  c.rotate(angle)
   c.beginPath()
-  c.moveTo(0, 0)
-  c.quadraticCurveTo(size * 0.55, -size * 0.52, size, 0)
-  c.quadraticCurveTo(size * 0.55, size * 0.52, 0, 0)
+  c.rect(bounds.x, bounds.y, bounds.w, bounds.h)
+  c.clip()
+
+  for (let k = minTile; k <= maxTile; k++) {
+    const rawTop = tile0BottomY - (k + 1) * TREE_TILE_H
+    const y0 = Math.floor(rawTop)
+    const y1 = Math.ceil(rawTop + TREE_TILE_H)
+    if (y1 <= topEdge || y0 >= botEdge) continue
+    c.drawImage(img, 0, 0, iw, ih, 0, y0, 390, y1 - y0)
+  }
+
+  // 宽屏桌面左右微羽化融入粉紫水彩底色，竖屏手机（390px）满幅直出无羽化。
+  if (bounds.w > 394) {
+    const feather = 26
+    const leftFade = c.createLinearGradient(0, 0, feather, 0)
+    leftFade.addColorStop(0, 'rgba(251,234,242,.92)')
+    leftFade.addColorStop(1, 'rgba(251,234,242,0)')
+    c.fillStyle = leftFade
+    c.fillRect(0, bounds.y, feather, bounds.h)
+
+    const rightFade = c.createLinearGradient(390 - feather, 0, 390, 0)
+    rightFade.addColorStop(0, 'rgba(251,234,242,0)')
+    rightFade.addColorStop(1, 'rgba(251,234,242,.92)')
+    c.fillStyle = rightFade
+    c.fillRect(390 - feather, bounds.y, feather, bounds.h)
+  }
+
+  c.restore()
+}
+
+// 绘制透明手绘水彩小猫精灵（与整体手绘树枝卷轴 1:1 滚动联动，自然呼吸感）。
+function drawWatercolorKitten(
+  c: Ctx,
+  img: HTMLImageElement | undefined,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  flipX: boolean,
+  now: number,
+  phase: number
+) {
+  if (!img || !(img.width > 0 && img.height > 0)) return
+  const bob = Math.sin(now / 1500 + phase) * 1.1
+  c.save()
+  c.translate(x + w / 2, y + h / 2 + bob)
+  if (flipX) c.scale(-1, 1)
+  c.drawImage(img, -w / 2, -h / 2, w, h)
+  c.restore()
+}
+
+// 树干表面柔和压花感迷你猫爪印（随机大小与微倾角，自然融进手绘奶桃木纹）。
+function drawTrunkEmbossedPaw(c: Ctx, cx: number, cy: number, scale: number, tilt: number) {
+  c.save()
+  c.translate(cx, cy)
+  c.rotate(tilt)
+  c.scale(scale, scale)
+  const fill = 'rgba(255,244,238,.66)'
+  const stroke = 'rgba(198,136,124,.58)'
+  const drawPad = (x: number, y: number, rx: number, ry: number, rot = 0) => {
+    c.save()
+    c.translate(x, y)
+    c.rotate(rot)
+    c.beginPath()
+    c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+    c.fillStyle = fill
+    c.fill()
+    c.strokeStyle = stroke
+    c.lineWidth = 0.9
+    c.stroke()
+    c.restore()
+  }
+  drawPad(0, 2.4, 4.0, 3.1, 0)
+  drawPad(-4.7, -1.6, 1.6, 2.05, -0.34)
+  drawPad(-1.7, -3.5, 1.6, 2.1, -0.1)
+  drawPad(1.7, -3.5, 1.6, 2.1, 0.1)
+  drawPad(4.7, -1.6, 1.6, 2.05, 0.34)
+  c.restore()
+}
+
+// 树干表面柔和压花感小桃心（暖粉/杏桃淡染 + 柔白高光点）。
+function drawTrunkEmbossedHeart(c: Ctx, cx: number, cy: number, scale: number, tilt: number, blush: boolean) {
+  c.save()
+  c.translate(cx, cy)
+  c.rotate(tilt)
+  c.scale(scale, scale)
+  c.beginPath()
+  c.moveTo(0, 4.6)
+  c.bezierCurveTo(-5.8, 0.8, -6.2, -4.4, -2.6, -4.8)
+  c.bezierCurveTo(-0.8, -5.0, 0, -3.3, 0, -2.5)
+  c.bezierCurveTo(0, -3.3, 0.8, -5.0, 2.6, -4.8)
+  c.bezierCurveTo(6.2, -4.4, 5.8, 0.8, 0, 4.6)
   c.closePath()
-  c.fillStyle = light ? '#CBEBB7' : '#A9DC9B'
+  c.fillStyle = blush ? 'rgba(250,192,208,.76)' : 'rgba(252,206,184,.80)'
   c.fill()
-  c.strokeStyle = '#7BB075'
-  c.lineWidth = 1.1
-  c.stroke()
-  c.beginPath()
-  c.moveTo(2, 0)
-  c.lineTo(size * 0.78, 0)
-  c.strokeStyle = 'rgba(255,255,255,.55)'
+  c.strokeStyle = 'rgba(198,136,126,.58)'
   c.lineWidth = 0.9
+  c.stroke()
+  oval(c, -1.8, -2.0, 1.0, 0.7, 'rgba(255,255,255,.72)')
+  c.restore()
+}
+
+// 缠绕在手绘树干上的暖金微闪小灯带（贴合树干曲面斜绕，随微风轻幅呼吸闪烁）。
+function drawTrunkFairyWrap(
+  c: Ctx,
+  cx: number,
+  y0: number,
+  y1: number,
+  halfW: number,
+  dir: 1 | -1,
+  now: number,
+  seed: number
+) {
+  const t = now / 1000
+  const sway = Math.sin(t * 1.7 + seed * 1.35) * 2.2
+  const xStart = cx - dir * (halfW - 0.5)
+  const xEnd = cx + dir * (halfW - 0.5)
+  const midX = cx + dir * 2.5 + sway
+  const midY = (y0 + y1) / 2 + 7.5 + Math.cos(t * 1.5 + seed) * 1.4
+
+  c.save()
+  // 极柔金光底晕 + 纤细暖金丝线
+  c.beginPath()
+  c.moveTo(xStart, y0)
+  c.quadraticCurveTo(midX, midY, xEnd, y1)
+  c.strokeStyle = 'rgba(255,232,168,.38)'
+  c.lineWidth = 2.4
+  c.lineCap = 'round'
+  c.stroke()
+
+  c.beginPath()
+  c.moveTo(xStart, y0)
+  c.quadraticCurveTo(midX, midY, xEnd, y1)
+  c.strokeStyle = 'rgba(222,174,114,.74)'
+  c.lineWidth = 1.0
+  c.stroke()
+
+  // 3 颗沿树干灯带柔和闪烁的迷你暖金小灯泡
+  const stops = [0.22, 0.52, 0.80] as const
+  for (let b = 0; b < stops.length; b++) {
+    const u = stops[b]
+    const inv = 1 - u
+    const bx = inv * inv * xStart + 2 * inv * u * midX + u * u * xEnd
+    const by = inv * inv * y0 + 2 * inv * u * midY + u * u * y1 + 1.8
+    const pulse = 0.65 + 0.35 * Math.sin(t * 2.3 + seed * 1.7 + b * 2.1)
+    drawBloom(c, bx, by, 8.2, '#FFE89B', 0.52 * pulse)
+    oval(c, bx, by, 2.3, 2.3, '#FFF3B6')
+    c.beginPath()
+    c.arc(bx, by, 2.3, 0, Math.PI * 2)
+    c.strokeStyle = 'rgba(220,172,102,.52)'
+    c.lineWidth = 0.6
+    c.stroke()
+    oval(c, bx - 0.5, by - 0.6, 0.95, 0.95, '#FFFFFF')
+  }
+  c.restore()
+}
+
+// 挂在手绘枝桠下方的随风轻摆暖金灯带（两端锚定于手绘枝桠，悬链与灯泡随微风波浪自然摇曳）。
+function drawSwayingGarland(
+  c: Ctx,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  now: number,
+  levelIndex: number
+) {
+  const t = now / 1000
+  const gust = Math.sin(t * 1.85 + levelIndex * 1.15) * 7.8 + Math.sin(t * 3.15 + levelIndex * 2.2) * 2.8
+  const lift = Math.cos(t * 1.55 + levelIndex * 1.45) * 3.4
+  const ctrlX = (x0 + x1) / 2 + gust
+  const ctrlY = Math.max(y0, y1) + 27 + lift
+
+  c.save()
+  // 柔金微光底层线 + 纤细暖金灯丝
+  c.beginPath()
+  c.moveTo(x0, y0)
+  c.quadraticCurveTo(ctrlX, ctrlY, x1, y1)
+  c.strokeStyle = 'rgba(255,232,168,.38)'
+  c.lineWidth = 2.6
+  c.lineCap = 'round'
+  c.stroke()
+
+  c.beginPath()
+  c.moveTo(x0, y0)
+  c.quadraticCurveTo(ctrlX, ctrlY, x1, y1)
+  c.strokeStyle = 'rgba(222,174,114,.74)'
+  c.lineWidth = 1.05
+  c.stroke()
+
+  // 4 颗随风小幅摆动、呼吸闪烁的暖金水彩小灯泡
+  const stops = [0.20, 0.42, 0.64, 0.84] as const
+  for (let b = 0; b < stops.length; b++) {
+    const u = stops[b]
+    const inv = 1 - u
+    const wx = inv * inv * x0 + 2 * inv * u * ctrlX + u * u * x1
+    const wy = inv * inv * y0 + 2 * inv * u * ctrlY + u * u * y1
+    const pendSway = (gust * 0.34 + Math.sin(t * 2.7 + levelIndex + b * 1.4) * 1.6) * Math.sin(u * Math.PI)
+    const bx = wx + pendSway
+    const by = wy + 3.8 + Math.abs(pendSway) * 0.08
+    const pulse = 0.68 + 0.32 * Math.sin(t * 2.4 + levelIndex * 1.3 + b * 1.9)
+
+    c.beginPath()
+    c.moveTo(wx, wy)
+    c.lineTo(bx, by - 2.0)
+    c.strokeStyle = 'rgba(220,172,112,.72)'
+    c.lineWidth = 0.8
+    c.stroke()
+
+    drawBloom(c, bx, by, 10.5, '#FFE89B', 0.56 * pulse)
+    oval(c, bx, by, 2.8, 2.8, '#FFF3B6')
+    c.beginPath()
+    c.arc(bx, by, 2.8, 0, Math.PI * 2)
+    c.strokeStyle = 'rgba(222,174,104,.55)'
+    c.lineWidth = 0.65
+    c.stroke()
+    oval(c, bx - 0.6, by - 0.7, 1.15, 1.15, '#FFFFFF')
+  }
+  c.restore()
+}
+
+// 位于树枝与树干交接处的柔和手绘水彩风猫耳猫爪徽章（每关随机错落大小 + 轻微自然倾角）。
+function drawJunctionPawMedallion(c: Ctx, cx: number, cy: number, r: number, tilt: number) {
+  c.save()
+  c.translate(cx, cy)
+  c.rotate(tilt)
+
+  // 柔和奶桃漫反射投影，自然融进树干水彩笔触
+  c.save()
+  c.shadowColor = 'rgba(196,134,122,.28)'
+  c.shadowBlur = 7
+  c.shadowOffsetY = 1.8
+  c.beginPath()
+  c.arc(0, 0, r, 0, Math.PI * 2)
+  c.fillStyle = '#FFF8F3'
+  c.fill()
+  c.restore()
+
+  // 顶部两枚圆润水彩猫耳
+  for (const side of [-1, 1]) {
+    c.beginPath()
+    c.moveTo(side * (r * 0.18), -r * 0.86)
+    c.quadraticCurveTo(side * (r * 0.72), -r * 1.44, side * (r * 0.90), -r * 0.40)
+    c.closePath()
+    c.fillStyle = '#FEF3EB'
+    c.fill()
+    c.strokeStyle = '#D3A091'
+    c.lineWidth = Math.max(0.95, r * 0.095)
+    c.stroke()
+    c.beginPath()
+    c.moveTo(side * (r * 0.34), -r * 0.80)
+    c.quadraticCurveTo(side * (r * 0.64), -r * 1.16, side * (r * 0.74), -r * 0.52)
+    c.closePath()
+    c.fillStyle = '#FAD3DD'
+    c.fill()
+  }
+
+  // 主体柔光奶桃圆徽章
+  c.beginPath()
+  c.arc(0, 0, r, 0, Math.PI * 2)
+  c.fillStyle = enamel(c, -r, r * 2, '#FFFBF8', '#FBE2D9')
+  c.fill()
+  c.strokeStyle = '#D3A091'
+  c.lineWidth = Math.max(1.0, r * 0.1)
+  c.stroke()
+
+  // 内环微柔白高光
+  c.beginPath()
+  c.arc(0, 0, Math.max(2, r - 2.1), 0, Math.PI * 2)
+  c.strokeStyle = 'rgba(255,255,255,.78)'
+  c.lineWidth = 0.95
+  c.stroke()
+
+  // 中央柔嫩手绘粉猫爪肉垫（随 r 等比缩放）
+  const padStroke = 'rgba(218,136,158,.72)'
+  const padFill = '#F8BFD0'
+  const pad = (px: number, py: number, rx: number, ry: number, rot = 0) => {
+    c.save()
+    c.translate(px, py)
+    c.rotate(rot)
+    c.beginPath()
+    c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+    c.fillStyle = padFill
+    c.fill()
+    c.strokeStyle = padStroke
+    c.lineWidth = Math.max(0.55, r * 0.055)
+    c.stroke()
+    c.restore()
+  }
+  pad(0, r * 0.22, r * 0.34, r * 0.26, 0)
+  pad(-r * 0.38, -r * 0.12, r * 0.13, r * 0.17, -0.34)
+  pad(-r * 0.14, -r * 0.29, r * 0.13, r * 0.175, -0.1)
+  pad(r * 0.14, -r * 0.29, r * 0.13, r * 0.175, 0.1)
+  pad(r * 0.38, -r * 0.12, r * 0.13, r * 0.17, 0.34)
+  oval(c, -r * 0.08, r * 0.16, r * 0.08, r * 0.05, 'rgba(255,255,255,.68)')
+  c.restore()
+}
+
+// 持续随风往下飘落的水彩绿叶、樱花瓣与微闪星光（含速度分层、风摆与轻盈翻转）。
+function drawAmbientDrift(c: Ctx, h: number, now: number, scrollY: number, overPhoto: boolean) {
+  const spanY = Math.max(240, h - MAP_VIEW_TOP - MAP_NAV_H + 36)
+  const t = now / 1000
+
+  // 1) 轻盈微闪星光
+  const starCount = overPhoto ? 7 : 8
+  for (let i = 0; i < starCount; i++) {
+    const px = ((i * 101 + 24) % 348) + 20 + 2.2 * Math.sin(t * 0.9 + i)
+    const py = MAP_VIEW_TOP + 18 + ((i * 89 + 38 + scrollY * 0.11) % Math.max(200, spanY - 40))
+    const twinkle = (overPhoto ? 0.54 : 0.66) + 0.34 * Math.sin(t * 2.1 + i * 1.9)
+    c.save()
+    c.globalAlpha = twinkle
+    oval(c, px, py, 2.0, 2.0, 'rgba(255,253,246,.52)')
+    sparkle(c, px, py, 2.5 + (i % 3) * 0.75, i % 3 === 0 ? '#FDE79B' : 'rgba(255,255,255,.94)')
+    c.restore()
+  }
+
+  // 2) 随风持续向下飘落的水彩嫩绿树叶（仅在树地图主屏及图鉴轻盈飘落）
+  const leafCount = overPhoto ? 10 : 5
+  for (let i = 0; i < leafCount; i++) {
+    const speed = 26 + (i % 5) * 6.5 // 26..52 px/s 柔和自然下落
+    const rawY = (t * speed + i * 87 + scrollY * 0.16) % spanY
+    const prog = rawY / spanY
+    const fade = prog < 0.09 ? prog / 0.09 : prog > 0.87 ? (1 - prog) / 0.13 : 1
+    const baseX = ((i * 79 + 32) % 336) + 26
+    const sway = Math.sin(t * (1.15 + (i % 4) * 0.22) + i * 1.7) * (14 + (i % 3) * 6)
+    const px = baseX + sway
+    const py = MAP_VIEW_TOP - 14 + rawY
+    const angle = (i % 2 === 0 ? 0.4 : -0.4) + Math.sin(t * 1.65 + i * 2.1) * 0.62 + prog * (i % 2 === 0 ? 1.4 : -1.2)
+    const flip = 0.56 + 0.44 * Math.abs(Math.cos(t * 1.45 + i * 1.5))
+    const size = 5.4 + (i % 4) * 1.15
+    c.save()
+    c.globalAlpha = Math.max(0, Math.min(1, fade)) * (overPhoto ? 0.88 : 0.72)
+    drawWatercolorLeaf(c, px, py, size, angle, flip, i)
+    c.restore()
+  }
+
+  // 3) 随风持续向下飘落的淡粉樱花瓣
+  const petalCount = overPhoto ? 8 : 6
+  for (let i = 0; i < petalCount; i++) {
+    const speed = 21 + (i % 4) * 5.5
+    const rawY = (t * speed + i * 113 + 42 + scrollY * 0.14) % spanY
+    const prog = rawY / spanY
+    const fade = prog < 0.09 ? prog / 0.09 : prog > 0.87 ? (1 - prog) / 0.13 : 1
+    const baseX = ((i * 93 + 22) % 344) + 22
+    const sway = Math.sin(t * (1.0 + (i % 3) * 0.25) + i * 2.1) * (12 + (i % 3) * 5)
+    const px = baseX + sway
+    const py = MAP_VIEW_TOP - 10 + rawY
+    const angle = 0.45 * i + Math.sin(t * 1.4 + i) * 0.55 + prog * 1.6
+    const flip = 0.62 + 0.38 * Math.abs(Math.cos(t * 1.3 + i * 1.8))
+    c.save()
+    c.globalAlpha = Math.max(0, Math.min(1, fade)) * (overPhoto ? 0.82 : 0.78)
+    drawPetal(c, px, py, 3.8 + (i % 3) * 0.65, angle, i % 2 === 0 ? '#FAD2E0' : '#FCE4ED', flip)
+    c.restore()
+  }
+}
+
+// 底部导航「可爱猫耳圆角按钮」：
+// 左右（图鉴/猫窝）为一体成型圆萌双猫耳奶白圆角廓形；中间（主页）为饱满温润奶桃胶囊（零虚线）。
+function traceCatEarButtonPath(c: Ctx, r: Rect, withEars: boolean) {
+  const { x, y, w, h } = r
+  const rad = 20
+  const cx = x + w / 2
+  if (!withEars) {
+    c.beginPath()
+    c.moveTo(x + rad, y)
+    c.lineTo(x + w - rad, y)
+    c.quadraticCurveTo(x + w, y, x + w, y + rad)
+    c.lineTo(x + w, y + h - rad)
+    c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
+    c.lineTo(x + rad, y + h)
+    c.quadraticCurveTo(x, y + h, x, y + h - rad)
+    c.lineTo(x, y + rad)
+    c.quadraticCurveTo(x, y, x + rad, y)
+    c.closePath()
+    return
+  }
+
+  // 一体流畅猫耳上沿：左耳弧峰 -> 温和眉心凹弧 -> 右耳弧峰 -> 圆润侧底
+  const earPeakY = y - 10.5
+  const earOuterX = x + 9.5
+  const earInnerX = cx - 15.5
+  const earPeakL = x + 23.5
+  const earPeakR = x + w - 23.5
+  const earInnerR = cx + 15.5
+  const earOuterR = x + w - 9.5
+
+  c.beginPath()
+  c.moveTo(x + rad, y + h)
+  c.quadraticCurveTo(x, y + h, x, y + h - rad)
+  c.lineTo(x, y + 16)
+  c.quadraticCurveTo(x, y + 4.5, earOuterX, y - 0.5)
+  c.quadraticCurveTo(earPeakL - 6, earPeakY, earPeakL, earPeakY)
+  c.quadraticCurveTo(earPeakL + 7.5, earPeakY, earInnerX, y - 0.5)
+  c.quadraticCurveTo(cx, y + 2.5, earInnerR, y - 0.5)
+  c.quadraticCurveTo(earPeakR - 7.5, earPeakY, earPeakR, earPeakY)
+  c.quadraticCurveTo(earPeakR + 6, earPeakY, earOuterR, y - 0.5)
+  c.quadraticCurveTo(x + w, y + 4.5, x + w, y + 16)
+  c.lineTo(x + w, y + h - rad)
+  c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
+  c.closePath()
+}
+
+function drawCatEarNavButton(c: Ctx, r: Rect, withEars: boolean, active: boolean) {
+  const topCol = active ? '#FFFDFB' : 'rgba(255,253,251,.96)'
+  const botCol = active ? '#FCE3EA' : '#FBF2EE'
+  const rimCol = active ? '#DC859F' : '#DFC0B6'
+  const innerRim = active ? 'rgba(244,175,196,.65)' : 'rgba(235,212,204,.62)'
+
+  // 1) 选中态柔和暖粉光晕 + 轻盈投影
+  c.save()
+  c.shadowColor = active ? 'rgba(224,132,160,.36)' : 'rgba(186,144,140,.18)'
+  c.shadowBlur = active ? 12 : 7
+  c.shadowOffsetY = active ? 3 : 2
+  traceCatEarButtonPath(c, r, withEars)
+  c.fillStyle = enamel(c, r.y - 8, r.h + 10, topCol, botCol)
+  c.fill()
+  c.restore()
+
+  // 2) 外描边
+  traceCatEarButtonPath(c, r, withEars)
+  c.strokeStyle = rimCol
+  c.lineWidth = active ? 2.0 : 1.55
+  c.stroke()
+
+  // 3) 精致内描边高光框（呼应参考图绘本双线精致感，零虚线）
+  c.save()
+  c.translate(r.x + r.w / 2, r.y + r.h / 2)
+  c.scale((r.w - 7.5) / r.w, (r.h - 7.5) / r.h)
+  c.translate(-(r.x + r.w / 2), -(r.y + r.h / 2))
+  traceCatEarButtonPath(c, r, withEars)
+  c.strokeStyle = innerRim
+  c.lineWidth = 1.15
   c.stroke()
   c.restore()
 }
 
-function drawBlossom(c: Ctx, x: number, y: number, r: number, color: string) {
+// 底部导航简洁治愈图标（清爽图鉴画框 / 精致主页书签 / 软萌粉色猫爪）。
+function drawNavCatIcon(c: Ctx, kind: 'album' | 'map' | 'home', cx: number, cy: number, active: boolean) {
+  const stroke = active ? '#9B4863' : '#856570'
   c.save()
-  c.translate(x, y)
-  for (let i = 0; i < 5; i++) {
-    const a = (i * Math.PI * 2) / 5
-    oval(c, Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72, r * 0.52, r * 0.52, color)
+  c.translate(cx, cy)
+  c.lineJoin = 'round'
+  c.lineCap = 'round'
+
+  if (kind === 'album') {
+    box(c, -10.5, -8, 21, 16, 3.6, '#FFFDFB', stroke, 1.55)
+    c.beginPath()
+    c.moveTo(-7.8, 5.2)
+    c.lineTo(-2.5, -0.4)
+    c.lineTo(1.6, 3.6)
+    c.lineTo(4.8, 0.8)
+    c.lineTo(8.0, 5.2)
+    c.strokeStyle = stroke
+    c.lineWidth = 1.45
+    c.stroke()
+    oval(c, 4.6, -3.8, 1.8, 1.8, '#E995AD')
+  } else if (kind === 'map') {
+    const frameCol = active ? '#D96D86' : '#C97C8E'
+    box(c, -8.5, -9, 17, 18, 3.4, active ? '#FFEBF0' : '#FFF8F6', frameCol, 1.7)
+    c.beginPath()
+    c.moveTo(-1.2, -9)
+    c.lineTo(-1.2, 9)
+    c.strokeStyle = frameCol
+    c.lineWidth = 1.5
+    c.stroke()
+    c.beginPath()
+    c.moveTo(2.4, -3.6)
+    c.lineTo(5.6, -3.6)
+    c.moveTo(2.4, 0.4)
+    c.lineTo(5.6, 0.4)
+    c.strokeStyle = frameCol
+    c.lineWidth = 1.3
+    c.stroke()
+  } else {
+    const padFill = active ? '#F39CB5' : '#F8BCCB'
+    const padStroke = active ? '#C96F8A' : '#DF96A9'
+    const pad = (px: number, py: number, rx: number, ry: number, rot = 0) => {
+      c.save()
+      c.translate(px, py)
+      c.rotate(rot)
+      c.beginPath()
+      c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+      c.fillStyle = padFill
+      c.fill()
+      c.strokeStyle = padStroke
+      c.lineWidth = 1.15
+      c.stroke()
+      c.restore()
+    }
+    pad(0, 3.5, 6.2, 4.8, 0)
+    pad(-7.0, -2.5, 2.3, 3.0, -0.35)
+    pad(-2.5, -5.6, 2.3, 3.1, -0.1)
+    pad(2.5, -5.6, 2.3, 3.1, 0.1)
+    pad(7.0, -2.5, 2.3, 3.0, 0.35)
   }
-  oval(c, 0, 0, r * 0.36, r * 0.36, macaron.starGold)
   c.restore()
+}
+
+function drawMiniPaw(c: Ctx, x: number, y: number, rx = 9, ry = 6.5) {
+  c.save(); c.translate(x, y)
+  c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+  c.fillStyle = '#FFF9F2'; c.fill()
+  c.strokeStyle = '#8A6A72'; c.lineWidth = 1.4; c.stroke()
+  oval(c, 0, 1.1, rx * 0.34, ry * 0.36, macaron.coralSoft)
+  oval(c, -rx * 0.36, -ry * 0.22, 1.8, 1.5, macaron.coralSoft)
+  oval(c, 0, -ry * 0.38, 1.8, 1.5, macaron.coralSoft)
+  oval(c, rx * 0.36, -ry * 0.22, 1.8, 1.5, macaron.coralSoft)
+  c.restore()
+}
+
+function drawPawSwitch(c: Ctx, r: Rect, on: boolean) {
+  const trackGrad = enamel(c, r.y + 3, r.h - 6, on ? macaron.mint : '#E2D7E6', on ? '#89C98E' : '#CFC2D8')
+  box(c, r.x, r.y + 3, r.w, r.h - 6, 17, trackGrad, on ? '#6EAE77' : '#B5A6BF', 1.6)
+  box(c, r.x + 2, r.y + 4.5, r.w - 4, r.h - 9, 15, '', 'rgba(255,255,255,.45)', 1)
+  if (on) sparkle(c, r.x + 19, r.y + r.h / 2, 4.5, 'rgba(255,255,255,.88)')
+  else oval(c, r.x + r.w - 19, r.y + r.h / 2, 3.5, 3.5, 'rgba(255,255,255,.48)')
+  const kx = on ? r.x + r.w - 20 : r.x + 20, cy = r.y + r.h / 2
+  oval(c, kx, cy + 1.8, 16.5, 16.5, on ? 'rgba(89,145,98,.36)' : 'rgba(128,110,138,.26)')
+  oval(c, kx, cy, 16, 16, macaron.white)
+  box(c, kx - 14.5, cy - 14.5, 29, 29, 14.5, '', on ? '#98D49E' : '#CFC2D8', 1.2)
+  icon(c, 'paw', kx, cy + 0.5, 15, on ? '#6EAE77' : '#B2A3BC')
 }
 
 function thumbnail(c: Ctx, img: HTMLImageElement | undefined, r: Rect, radius = 9) {
@@ -157,16 +735,11 @@ function thumbnail(c: Ctx, img: HTMLImageElement | undefined, r: Rect, radius = 
     c.restore()
     return
   }
-  // 缩略图取中心画幅，赏析另按原始宽高完整装裱。
   const scale = Math.max(r.w / img.width, r.h / img.height)
   const sw = r.w / scale
   const sh = r.h / scale
   c.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, r.x, r.y, r.w, r.h)
   c.restore()
-}
-
-function trunkCenterX(worldHeight: number) {
-  return 195 + Math.sin(worldHeight / 185) * 14
 }
 
 export class HomeMapScene {
@@ -194,9 +767,19 @@ export class HomeMapScene {
     return h - MAP_NAV_H
   }
 
+  private tile0BottomBase(h: number): number {
+    return this.viewBottom(h) - BOTTOM_PAD + (1 - BRANCH_SLOTS[0].shelfRatio) * TREE_TILE_H
+  }
+
+  private levelCardBaseY(index: number, h: number): number {
+    const tileIdx = Math.floor(index / 4)
+    const slot = index % 4
+    const tileTop = this.tile0BottomBase(h) - (tileIdx + 1) * TREE_TILE_H
+    return tileTop + BRANCH_SLOTS[slot].shelfRatio * TREE_TILE_H - CARD_H
+  }
+
   maxScroll(h = this.viewportH): number {
-    const viewH = Math.max(120, this.viewBottom(h) - MAP_VIEW_TOP)
-    return Math.max(0, (levels.length - 1) * STEP_Y + BOTTOM_PAD + CARD_H + TOP_PAD - viewH)
+    return Math.max(0, MAP_VIEW_TOP + TOP_PAD - this.levelCardBaseY(levels.length - 1, h))
   }
 
   private clampScroll(value: number, h = this.viewportH): number {
@@ -204,19 +787,18 @@ export class HomeMapScene {
   }
 
   levelCardY(index: number, h = this.viewportH): number {
-    return this.viewBottom(h) - BOTTOM_PAD - CARD_H - index * STEP_Y + this.scrollY
+    return this.levelCardBaseY(index, h) + this.scrollY
   }
 
   levelCardRect(index: number, h = this.viewportH): Rect {
-    return { x: index % 2 === 0 ? 22 : 220, y: this.levelCardY(index, h), w: CARD_W, h: CARD_H }
+    return { x: BRANCH_SLOTS[index % 4].x, y: this.levelCardY(index, h), w: CARD_W, h: CARD_H }
   }
 
   targetScrollFor(levelId: number, h = this.viewportH): number {
     const i = Math.max(0, Math.min(levels.length - 1, levelId - 1))
     const viewH = Math.max(120, this.viewBottom(h) - MAP_VIEW_TOP)
     const desiredY = MAP_VIEW_TOP + (viewH - CARD_H) * 0.54
-    const baseCardY = this.viewBottom(h) - BOTTOM_PAD - CARD_H - i * STEP_Y
-    return this.clampScroll(desiredY - baseCardY, h)
+    return this.clampScroll(desiredY - this.levelCardBaseY(i, h), h)
   }
 
   setViewport(h: number) {
@@ -318,9 +900,16 @@ export class HomeMapScene {
   get mapPage(): number {
     const h = this.viewportH
     const midY = (MAP_VIEW_TOP + this.viewBottom(h)) / 2
-    const rawIdx = Math.round((this.viewBottom(h) - BOTTOM_PAD - CARD_H / 2 + this.scrollY - midY) / STEP_Y)
-    const levelId = Math.max(1, Math.min(levels.length, rawIdx + 1))
-    return Math.max(1, Math.min(pages(4), Math.ceil(levelId / 4)))
+    let bestIdx = 0
+    let bestDist = Infinity
+    for (let i = 0; i < levels.length; i++) {
+      const dist = Math.abs(this.levelCardY(i, h) + CARD_H / 2 - midY)
+      if (dist < bestDist) {
+        bestDist = dist
+        bestIdx = i
+      }
+    }
+    return Math.max(1, Math.min(pages(4), Math.ceil((bestIdx + 1) / 4)))
   }
 
   get visibleLevels(): Level[] {
@@ -329,15 +918,15 @@ export class HomeMapScene {
       const start = (this.albumPage - 1) * 6
       return levels.slice(start, start + 6)
     }
-    // 按当前 scrollY 与视口高度动态计算可见区间及上下各 1 关预加载缓冲带（约 6–8 关）。
     const h = this.viewportH
-    const topY = MAP_VIEW_TOP - STEP_Y
-    const botY = this.viewBottom(h) + STEP_Y
-    // 节点等距且编号向上递增，直接用首关中心反推区间，逐帧绘制无需扫描百关。
-    const firstCenter = this.levelCardY(0, h) + CARD_H / 2
-    const first = Math.max(0, Math.ceil((firstCenter - botY) / STEP_Y))
-    const last = Math.floor((firstCenter - topY) / STEP_Y)
-    return levels.slice(first, last + 1)
+    const topY = MAP_VIEW_TOP - 80
+    const botY = this.viewBottom(h) + 80
+    const list: Level[] = []
+    for (let i = 0; i < levels.length; i++) {
+      const y = this.levelCardY(i, h)
+      if (y + CARD_H >= topY && y <= botY) list.push(levels[i])
+    }
+    return list
   }
 
   turn(delta: number) {
@@ -362,10 +951,9 @@ export class HomeMapScene {
   }
 
   private shortcuts() {
-    // 首页仅保留轻盈马卡龙「七日签到」与「福利礼包」，领养中心已移入猫窝、侧边栏礼已移除。
     return [
-      { action: 'checkIn', title: '七日签到', x: 10, y: 70 },
-      { action: 'welfare', title: '福利礼包', x: 322, y: 70 }
+      { action: 'checkIn', title: '七日签到', x: 10, y: 56 },
+      { action: 'welfare', title: '福利礼包', x: 322, y: 56 }
     ] as const
   }
 
@@ -375,6 +963,10 @@ export class HomeMapScene {
       buttons.push({ action, title, r: { x: 52, y: h / 2 + y, w: 286, h: 40 }, enabled, tone })
     const room = this.save.stamina.hearts < MAX_HEARTS
     const quota = this.save.daily.shopAdCount < 3
+    if (this.panel === 'settings') {
+      add('panel-close', '完成设置', 86, true, 'peach')
+      return buttons
+    }
     if (this.panel === 'checkIn') {
       const ready = canCheckIn(this.save, todayKey(now))
       add('claim-checkIn', ready ? '领取今日奖励' : this.save.checkIn.claimedDays === 7 ? '七日奖励已领完' : '今日已领取', 76, ready, 'peach')
@@ -394,15 +986,18 @@ export class HomeMapScene {
     this.viewportH = h
     if (this.panel) {
       if (inside(p, { x: 306, y: h / 2 - 146, w: 44, h: 44 })) return 'panel-close'
+      if (this.panel === 'settings') {
+        if (inside(p, homeMusicSwitch(h))) return 'toggle-music'
+        if (inside(p, homeSfxSwitch(h))) return 'toggle-sfx'
+      }
       return this.panelButtons(h, now).find(b => b.enabled && inside(p, b.r))?.action
     }
     if (this.artwork) return 'art-close'
-    if (inside(p, sound)) return 'sound'
-    if (inside(p, stamina)) return 'stamina'
     if (p.y >= h - MAP_NAV_H && p.y <= h && p.x >= 0 && p.x < 390) return navigation[Math.floor(p.x / 130)]
 
     const album = this.section === 'album'
     if (album) {
+      // 图鉴页面顶部不显示也不响应设置、精力、金币。
       if (inside(p, tab(false))) return 'art-tab'
       if (inside(p, tab(true))) return 'cat-tab'
       if (this.cats) {
@@ -420,8 +1015,12 @@ export class HomeMapScene {
       return
     }
 
+    // 首页地图顶部栏：左设置齿轮按钮 + 精力胶囊。
+    if (inside(p, settingsBtn)) return 'home-settings'
+    if (inside(p, stamina)) return 'stamina'
+
     // 地图模式：先检查悬浮快捷入口与定位胶囊，再在裁剪可视区内命中树枝关卡卡。
-    const quick = this.shortcuts().find(q => inside(p, { x: q.x, y: q.y, w: 58, h: 54 }))
+    const quick = this.shortcuts().find(q => inside(p, { x: q.x, y: q.y, w: 58, h: 52 }))
     if (quick) return quick.action
     if (this.showLocatePill(h) && inside(p, locatePillRect(h))) return 'locate-current'
     if (p.y < MAP_VIEW_TOP || p.y > this.viewBottom(h)) return
@@ -431,243 +1030,215 @@ export class HomeMapScene {
   }
 
   private drawTopHud(c: Ctx, now: number) {
-    // 1) 左音符静音按钮（香芋马卡龙）
-    raised(c, sound, 19, macaron.taroLight, macaron.taro, '#9E82B8', 2.5)
-    innerHighlight(c, sound, 19, 2.5)
-    icon(c, this.save.muted ? 'mute' : 'sound', 31, 32, 20, macaron.white)
+    // 顶部猫爪主题装饰边框（x=6..256 <= 258，y=4..48 <= MAP_VIEW_TOP，严格避让抖音右上角胶囊）
+    const frame: Rect = { x: 6, y: 4, w: 250, h: 44 }
 
-    // 2) 精力/爱心胶囊在前（奶桃草莓马卡龙，x=56..170）
-    raised(c, stamina, 18, macaron.peachLight, macaron.peach, '#DD978E', 2.5)
-    innerHighlight(c, stamina, 18, 2.5)
-    heart(c, stamina.x + 20, stamina.y + 19, 13.5, macaron.coral)
-    label(c, String(this.save.stamina.hearts), stamina.x + 20, stamina.y + 18, 13.5, macaron.white, true, 'center')
-    label(c, formatHeartCountdown(this.save.stamina, now), stamina.x + 73, stamina.y + 18.5, 13.5, macaron.ink, true, 'center', 72)
+    // 边框顶角两枚微圆小猫耳装饰（柔和探出约 3px，稳居安全区内）
+    for (const [ex, dir] of [[frame.x + 22, -1], [frame.x + frame.w - 22, 1]] as const) {
+      c.save()
+      c.beginPath()
+      c.moveTo(ex - 9, frame.y + 3)
+      c.quadraticCurveTo(ex + dir * 2, frame.y - 9, ex + 9, frame.y + 3)
+      c.closePath()
+      c.fillStyle = '#FFF7FA'
+      c.fill()
+      c.strokeStyle = '#EBA8B8'
+      c.lineWidth = 1.4
+      c.stroke()
+      c.beginPath()
+      c.moveTo(ex - 4.8, frame.y + 3.2)
+      c.quadraticCurveTo(ex + dir * 1.2, frame.y - 4.8, ex + 4.8, frame.y + 3.2)
+      c.closePath()
+      c.fillStyle = '#FAD0DF'
+      c.fill()
+      c.restore()
+    }
 
-    // 3) 金钱/小鱼干胶囊在后（奶油柠檬马卡龙，x=176..254，严格避让抖音胶囊）
-    raised(c, coinsPill, 18, macaron.lemonLight, macaron.lemon, '#D6B768', 2.5)
-    innerHighlight(c, coinsPill, 18, 2.5)
-    oval(c, coinsPill.x + 18, coinsPill.y + 18, 11.5, 11.5, '#F5C45D')
-    icon(c, 'fish', coinsPill.x + 18, coinsPill.y + 18, 16, macaron.ink)
-    label(c, String(this.save.coins), coinsPill.x + 51, coinsPill.y + 18.5, 14.5, macaron.ink, true, 'center', 44)
+    // 柔和半透奶白淡粉外框 + 粉色细描边 #EBA8B8
+    c.save()
+    c.shadowColor = 'rgba(222,150,174,.22)'
+    c.shadowBlur = 8
+    c.shadowOffsetY = 2
+    box(c, frame.x, frame.y, frame.w, frame.h, 22, enamel(c, frame.y, frame.h, 'rgba(255,253,255,.92)', 'rgba(253,236,243,.90)'), '#EBA8B8', 1.6)
+    c.restore()
+    innerHighlight(c, frame, 22, 2.2)
+
+    // 边框内隐约小猫爪装饰底纹
+    icon(c, 'paw', frame.x + 169, frame.y + 10, 8.5, 'rgba(235,168,184,.28)')
+    icon(c, 'paw', frame.x + 51, frame.y + 41, 8.5, 'rgba(235,168,184,.26)')
+
+    // 1) 左猫耳香芋设置齿轮按钮（热区 {x:12, y:8, w:36, h:36} 保持不变）
+    raised(c, settingsBtn, 18, '#F6EAFD', '#DFC4EC', '#B692CC', 2)
+    innerHighlight(c, settingsBtn, 18, 2.2)
+    icon(c, 'gear', settingsBtn.x + settingsBtn.w / 2, settingsBtn.y + settingsBtn.h / 2, 18.5, macaron.white)
+    oval(c, settingsBtn.x + settingsBtn.w / 2, settingsBtn.y + settingsBtn.h / 2, 2.6, 2.6, '#B895CF')
+
+    // 2) 精力/爱心胶囊在前（热区 {x:54, y:9, w:112, h:34} 保持不变）
+    raised(c, stamina, 17, '#FFF9FB', '#FCE3EC', '#E59BB0', 2)
+    innerHighlight(c, stamina, 17, 2)
+    heart(c, stamina.x + 19, stamina.y + 18, 12.5, macaron.coral)
+    label(c, String(this.save.stamina.hearts), stamina.x + 19, stamina.y + 17, 13, macaron.white, true, 'center')
+    label(c, formatHeartCountdown(this.save.stamina, now), stamina.x + 71, stamina.y + 17.5, 13, macaron.ink, true, 'center', 70)
+
+    // 3) 金钱/小鱼干胶囊在后（热区 {x:172, y:9, w:78, h:34} 保持不变）
+    raised(c, coinsPill, 17, macaron.lemonLight, macaron.lemon, '#D6B768', 2)
+    innerHighlight(c, coinsPill, 17, 2)
+    oval(c, coinsPill.x + 18, coinsPill.y + 17, 10.5, 10.5, '#F5C45D')
+    icon(c, 'fish', coinsPill.x + 18, coinsPill.y + 17, 15, macaron.ink)
+    label(c, String(this.save.coins), coinsPill.x + 51, coinsPill.y + 17.5, 14, macaron.ink, true, 'center', 44)
+
+    // 边框左下与右上精致迷你猫爪徽章点缀（右端严格 <= 258）
+    const cornerPaws: readonly [number, number, number][] = [
+      [frame.x + 4, frame.y + frame.h - 4, 5.6],
+      [frame.x + frame.w - 5, frame.y + 5, 6.0]
+    ]
+    for (const [px, py, pr] of cornerPaws) {
+      oval(c, px, py, pr, pr, '#FFFDFB')
+      c.beginPath()
+      c.arc(px, py, pr, 0, Math.PI * 2)
+      c.strokeStyle = '#EBA8B8'
+      c.lineWidth = 1.15
+      c.stroke()
+      icon(c, 'paw', px, py + 0.3, pr * 1.35, '#E995AC')
+    }
   }
 
   private drawTreeMap(c: Ctx, h: number, now: number, images: ReadonlyMap<string, HTMLImageElement>) {
     const viewBottom = this.viewBottom(h)
     const viewH = viewBottom - MAP_VIEW_TOP
-    const baseY = viewBottom - BOTTOM_PAD + this.scrollY
-    const groundY = baseY + 14
-    const summitY = this.levelCardY(levels.length - 1, h) - 24
 
-    // 严格裁剪在顶栏与底栏之间，滚动内容绝不遮挡顶栏 HUD 和底部导航栏。
+    // 严格裁剪在顶栏与底栏之间，滚动卡片与小猫绝不遮挡顶栏 HUD 和底部导航栏。
     c.save()
     c.beginPath()
     c.rect(0, MAP_VIEW_TOP, 390, viewH)
     c.clip()
 
-    // 1) 底部草地薄荷水彩小丘（随第 1 关树根一起滚动）
-    if (groundY < viewBottom + 130) {
-      c.save()
-      c.beginPath()
-      c.moveTo(-20, viewBottom + 80)
-      c.lineTo(-20, groundY + 12)
-      c.quadraticCurveTo(95, groundY - 26, 195, groundY - 8)
-      c.quadraticCurveTo(300, groundY - 28, 410, groundY + 14)
-      c.lineTo(410, viewBottom + 80)
-      c.closePath()
-      c.fillStyle = enamel(c, groundY - 26, 90, '#D7F0C7', '#BEE3B0')
-      c.fill()
-      c.strokeStyle = '#97C58D'
-      c.lineWidth = 1.4
-      c.stroke()
+    // 0) 树干表面丰富细节：压花随机小猫爪、压花暖桃小爱心与斜绕树干的暖金小灯带（1:1 严格随卷轴滚动）
+    const tile0BottomY = this.tile0BottomBase(h) + this.scrollY
+    const minTile = Math.floor((tile0BottomY - viewBottom) / TREE_TILE_H) - 1
+    const maxTile = Math.ceil((tile0BottomY - MAP_VIEW_TOP) / TREE_TILE_H)
+    for (let k = minTile; k <= maxTile; k++) {
+      const tileTop = tile0BottomY - (k + 1) * TREE_TILE_H
+      for (let b = 0; b < TRUNK_BAYS.length; b++) {
+        const bay = TRUNK_BAYS[b]
+        const seed = Math.abs(k * 7 + b * 3 + 5)
+        const wy0 = tileTop + bay.wrapY0 * TREE_TILE_H
+        const wy1 = tileTop + bay.wrapY1 * TREE_TILE_H
+        if (wy1 < MAP_VIEW_TOP - 30 || wy0 > viewBottom + 30) continue
 
-      c.beginPath()
-      c.moveTo(-10, viewBottom + 80)
-      c.lineTo(-10, groundY + 26)
-      c.quadraticCurveTo(195, groundY - 4, 400, groundY + 26)
-      c.lineTo(400, viewBottom + 80)
-      c.closePath()
-      c.fillStyle = '#E5F6DA'
-      c.fill()
-      // 草地小花
-      drawBlossom(c, 58, groundY + 4, 5.5, macaron.peachLight)
-      drawBlossom(c, 128, groundY + 12, 4.5, macaron.white)
-      drawBlossom(c, 268, groundY + 10, 5, macaron.taroLight)
-      drawBlossom(c, 338, groundY + 3, 5.5, macaron.lemonLight)
-      c.restore()
-    }
+        const pawY = tileTop + bay.pawY * TREE_TILE_H
+        const pawScale = 0.72 + ((seed * 13) % 9) * 0.048 // 0.72..1.10 随机错落
+        const pawTilt = (((seed * 17) % 9) - 4) * 0.05
+        drawTrunkEmbossedPaw(c, bay.cx + (((seed % 3) - 1) * 1.4), pawY, pawScale, pawTilt)
 
-    // 2) 中央微曲水彩树干（仅绘制当前可视垂直段，百关零卡顿）
-    const yStart = Math.max(summitY, MAP_VIEW_TOP - 70)
-    const yEnd = Math.min(groundY + 26, viewBottom + 70)
-    if (yEnd > yStart) {
-      const leftPts: Point[] = []
-      const rightPts: Point[] = []
-      for (let sy = yStart; sy <= yEnd + 16; sy += 16) {
-        const y = Math.min(sy, yEnd)
-        const wh = baseY - y
-        const cx = trunkCenterX(wh)
-        const rootFlare = y > groundY - 46 ? ((y - (groundY - 46)) / 72) * 14 : 0
-        const topTaper = y < summitY + 60 ? (1 - Math.max(0, y - summitY) / 60) * 4 : 0
-        const halfW = 13.5 + rootFlare - topTaper
-        leftPts.push({ x: cx - halfW, y })
-        rightPts.push({ x: cx + halfW, y })
-        if (y >= yEnd) break
-      }
-      if (leftPts.length >= 2) {
-        c.beginPath()
-        c.moveTo(leftPts[0].x, leftPts[0].y)
-        for (let i = 1; i < leftPts.length; i++) c.lineTo(leftPts[i].x, leftPts[i].y)
-        for (let i = rightPts.length - 1; i >= 0; i--) c.lineTo(rightPts[i].x, rightPts[i].y)
-        c.closePath()
-        const trunkGrad = c.createLinearGradient(170, 0, 224, 0)
-        trunkGrad.addColorStop(0, '#E9CEAE')
-        trunkGrad.addColorStop(0.45, '#D4AC85')
-        trunkGrad.addColorStop(1, '#BC906C')
-        c.fillStyle = trunkGrad
-        c.fill()
-        c.strokeStyle = '#9D7557'
-        c.lineWidth = 1.6
-        c.stroke()
+        const heartY = tileTop + bay.heartY * TREE_TILE_H
+        const heartScale = 0.80 + ((seed * 11) % 8) * 0.045 // 0.80..1.12 随机错落
+        const heartTilt = (((seed * 23) % 7) - 3) * 0.055
+        drawTrunkEmbossedHeart(c, bay.cx + ((((seed + 1) % 3) - 1) * 1.4), heartY, heartScale, heartTilt, seed % 2 === 0)
 
-        // 左侧暖奶高光丝带
-        c.beginPath()
-        c.moveTo(leftPts[0].x + 4, leftPts[0].y)
-        for (let i = 1; i < leftPts.length; i++) c.lineTo(leftPts[i].x + 4, leftPts[i].y)
-        c.strokeStyle = 'rgba(255,250,242,.42)'
-        c.lineWidth = 3
-        c.lineCap = 'round'
-        c.stroke()
-
-        // 树皮暖纹与浅米麻绳缠绕（猫爬架特征）
-        const minWh = Math.max(0, baseY - yEnd)
-        const maxWh = Math.max(0, baseY - yStart)
-        const firstGrain = Math.floor(minWh / 56) * 56
-        c.strokeStyle = 'rgba(138,97,68,.26)'
-        c.lineWidth = 1.2
-        for (let wh = firstGrain; wh <= maxWh; wh += 56) {
-          const gy = baseY - wh
-          const gx = trunkCenterX(wh)
-          c.beginPath()
-          c.moveTo(gx - 5 + ((wh / 56) % 2) * 4, gy - 10)
-          c.quadraticCurveTo(gx + 3, gy, gx - 3, gy + 11)
-          c.stroke()
-        }
-        const ropeStep = 296
-        const firstRope = Math.max(105, Math.floor(minWh / ropeStep) * ropeStep + 105)
-        for (let wh = firstRope; wh <= maxWh; wh += ropeStep) {
-          const ry = baseY - wh
-          if (ry < summitY + 26 || ry > groundY - 26) continue
-          for (let k = -2; k <= 2; k++) {
-            const bandY = ry + k * 5.2
-            const bx = trunkCenterX(baseY - bandY)
-            box(c, bx - 14.5, bandY - 2.3, 29, 4.6, 2.3, k % 2 === 0 ? '#F7EAD2' : '#EFE0C2', '#C9B18D', 0.9)
-          }
-        }
+        const dir: 1 | -1 = (k + b) % 2 === 0 ? 1 : -1
+        drawTrunkFairyWrap(c, bay.cx, wy0, wy1, bay.halfW, dir, now, seed)
       }
     }
 
-    // 3) 第 100 关顶端的树冠繁叶与金星
-    if (summitY > MAP_VIEW_TOP - 130) {
-      const tx = trunkCenterX(baseY - summitY)
-      for (const [dx, dy, rx, ry, col] of [
-        [-48, -6, 36, 24, '#C6E9B6'],
-        [46, -4, 34, 24, '#BBE3AA'],
-        [-18, -24, 42, 28, '#D6F2C9'],
-        [20, -22, 38, 26, '#CBEBB8'],
-        [0, -10, 44, 26, '#E2F6D6']
-      ] as const) {
-        oval(c, tx + dx, summitY + dy, rx, ry, col)
-      }
-      drawBlossom(c, tx - 30, summitY - 20, 6, macaron.peachLight)
-      drawBlossom(c, tx + 28, summitY - 18, 5.5, macaron.taroLight)
-      sparkle(c, tx, summitY - 38, 8, macaron.starGold)
-    }
+    // 关卡卡片与 3 张手绘水彩小猫精灵（直接精准停靠在一幅整体无缝手绘水彩大树的枝桠上，零生硬矢量线条）
+    const catLounging = images.get(HOME_CAT_IMAGES[0])
+    const catSitting = images.get(HOME_CAT_IMAGES[1])
+    const catStepping = images.get(HOME_CAT_IMAGES[2])
 
-    // 4) 树枝跳台 + 嫩绿小叶 + 马卡龙关卡卡片
     for (const l of this.visibleLevels) {
       const i = l.id - 1
       const r = this.levelCardRect(i, h)
-      if (r.y + r.h < MAP_VIEW_TOP - 40 || r.y > viewBottom + 40) continue
+      if (r.y + r.h < MAP_VIEW_TOP - 90 || r.y > viewBottom + 90) continue
 
+      const tileIdx = Math.floor(i / 4)
+      const slot = BRANCH_SLOTS[i % 4]
+      const tileTop = this.tile0BottomBase(h) + this.scrollY - (tileIdx + 1) * TREE_TILE_H
       const right = i % 2 === 1
-      const shelfY = r.y + r.h - 2
-      const tx = trunkCenterX(baseY - shelfY)
-      const dir = right ? 1 : -1
 
-      // 树枝主枝丫（实心水彩曲线枝条，零虚线）
-      c.save()
-      c.beginPath()
-      c.moveTo(tx + dir * 6, shelfY + 20)
-      c.quadraticCurveTo(tx + dir * 32, shelfY + 14, right ? r.x + 28 : r.x + r.w - 28, shelfY + 3)
-      c.lineTo(right ? r.x + 48 : r.x + r.w - 48, shelfY + 3)
-      c.quadraticCurveTo(tx + dir * 34, shelfY + 24, tx + dir * 8, shelfY + 32)
-      c.closePath()
-      c.fillStyle = '#CFA57F'
-      c.fill()
-      c.strokeStyle = '#9D7557'
-      c.lineWidth = 1.3
-      c.stroke()
-      c.restore()
+      // 1) 挂在每根手绘树枝下方的随风摆动暖金灯带（1:1 严格锁死枝桠，随风波浪轻摇）
+      drawSwayingGarland(
+        c,
+        slot.gx0,
+        tileTop + slot.gy0Ratio * TREE_TILE_H,
+        slot.gx1,
+        tileTop + slot.gy1Ratio * TREE_TILE_H,
+        now,
+        i
+      )
 
-      // 猫爬架木质跳台托板
-      const ledge: Rect = { x: r.x - 5, y: shelfY - 3, w: r.w + 10, h: 12 }
-      raised(c, ledge, 6, '#EDD2B0', '#D1A882', '#9F7758', 2.5)
-      innerHighlight(c, ledge, 6, 2)
+      // 2) 位于每个树枝与树干交接处的随机错落大小猫耳猫爪徽章（1:1 锁定枝干分叉口）
+      const pawRadius = JUNCTION_PAW_RADII[(i * 3 + Math.floor(i / 4)) % JUNCTION_PAW_RADII.length]
+      const pawTilt = (right ? 0.08 : -0.08) + (((i * 19 + 5) % 7) - 3) * 0.025
+      drawJunctionPawMedallion(c, slot.jx, tileTop + slot.jyRatio * TREE_TILE_H, pawRadius, pawTilt)
 
-      // 枝梢马卡龙小叶片与偶发小花
-      const tipX = right ? ledge.x + ledge.w - 2 : ledge.x + 2
-      drawLeaf(c, tipX, shelfY + 2, right ? -0.45 : Math.PI + 0.45, 16, false)
-      drawLeaf(c, tipX, shelfY + 4, right ? 0.35 : Math.PI - 0.35, 13, true)
-      if (i % 3 === 1) {
-        drawBlossom(c, tx + dir * 18, shelfY + 12, 4.5, i % 2 === 0 ? macaron.peachLight : macaron.taroLight)
-      }
-
-      // 关卡卡片状态与绘制
       const done = this.save.completedLevels.includes(l.id)
       const current = !done && l.id === this.save.unlockedLevel
       const locked = l.id > this.save.unlockedLevel
 
+      // 卡片底部轻柔贴枝阴影，让卡片自然坐落在手绘水彩枝桠上
+      oval(c, r.x + r.w / 2, r.y + r.h + 1.5, r.w * 0.42, 4.2, 'rgba(154,104,98,.16)')
+
       if (current) {
         c.save()
-        c.shadowColor = 'rgba(238,108,97,.46)'
-        c.shadowBlur = 12 + 5 * Math.sin(now / 420)
-        box(c, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 16, 'rgba(249,197,176,.55)')
+        c.shadowColor = 'rgba(235,126,162,.44)'
+        c.shadowBlur = 14 + 4 * Math.sin(now / 440)
+        box(c, r.x - 2, r.y - 2, r.w + 4, r.h + 4, 16, 'rgba(252,202,220,.58)')
+        c.restore()
+      } else {
+        c.save()
+        c.shadowColor = 'rgba(156,112,120,.18)'
+        c.shadowBlur = 10
+        c.shadowOffsetY = 3
+        box(c, r.x, r.y, r.w, r.h, 14, 'rgba(255,253,254,.92)')
         c.restore()
       }
 
-      const topCol = current ? '#FFF1E8' : done ? '#FFFDFB' : '#F8F3FA'
-      const botCol = current ? macaron.peach : done ? '#F9EEF2' : '#ECE4F1'
-      const rimCol = current ? '#DF857B' : done ? '#CFAAB9' : '#C4B6CE'
-      raised(c, r, 14, topCol, botCol, rimCol, 3)
-      innerHighlight(c, r, 14, 2.5)
+      const topCol = current ? '#FFF9FB' : done ? '#FFFDFE' : '#FCF9FE'
+      const botCol = current ? '#FDE4EE' : done ? '#FCEFF4' : '#F4EEF8'
+      const rimCol = current ? '#E28BA6' : done ? '#DEB3C2' : '#D2C2DC'
+      raised(c, r, 14, topCol, botCol, rimCol, 2.4)
+      innerHighlight(c, r, 14, 2.2)
 
-      const photo: Rect = { x: r.x + 6, y: r.y + 6, w: r.w - 12, h: r.h - 34 }
+      const photo: Rect = { x: r.x + 6, y: r.y + 6, w: r.w - 12, h: r.h - 33 }
       thumbnail(c, images.get(l.image), photo, 9)
       if (locked) {
-        box(c, photo.x, photo.y, photo.w, photo.h, 9, 'rgba(245,238,250,.58)')
+        box(c, photo.x, photo.y, photo.w, photo.h, 9, 'rgba(248,244,253,.48)')
       }
 
       // 底部标签：关卡N 胶囊 + 关名
       const base = r.y + r.h - 14
-      const pillCol = current ? macaron.coral : done ? '#6DA97D' : '#9B89A8'
+      const pillCol = current ? '#EC7B97' : done ? '#72B585' : '#A996B8'
       box(c, r.x + 6, base - 9, 50, 18, 9, pillCol)
       label(c, '关卡' + l.id, r.x + 31, base + 0.5, 11, macaron.white, true, 'center', 44)
-      label(c, l.name, r.x + r.w - 7, base + 0.5, 12.5, locked ? '#887A92' : macaron.ink, true, 'right', r.w - 66)
+      label(c, l.name, r.x + r.w - 7, base + 0.5, 12.5, locked ? '#8B7D96' : macaron.ink, true, 'right', r.w - 66)
 
-      // 状态徽标：已通关薄荷绿对勾 / 当前关萌猫头+标签 / 未解锁轻锁
+      // 状态徽标：已通关薄荷绿对勾 / 当前关粉桃「当前」胶囊 / 未解锁精致小锁
       if (done) {
         oval(c, r.x + r.w - 14, r.y + 14, 12, 12, macaron.white)
         oval(c, r.x + r.w - 14, r.y + 14, 10, 10, '#72B582')
         icon(c, 'check', r.x + r.w - 14, r.y + 14, 14, macaron.white)
       } else if (current) {
-        const badgeX = right ? r.x + r.w - 16 : r.x + 16
-        catFace(c, breeds[0], badgeX, r.y - 2, 0.25, now)
         const tagX = right ? r.x + 8 : r.x + r.w - 46
-        box(c, tagX, r.y + 8, 38, 17, 8.5, macaron.coral, macaron.white, 1.2)
+        box(c, tagX, r.y + 8, 38, 17, 8.5, '#EC7B97', macaron.white, 1.2)
         label(c, '当前', tagX + 19, r.y + 16.5, 10.5, macaron.white, true, 'center')
       } else if (locked) {
-        oval(c, r.x + r.w - 16, r.y + 16, 11.5, 11.5, 'rgba(255,252,255,.90)')
+        oval(c, r.x + r.w - 16, r.y + 16, 11.5, 11.5, 'rgba(255,252,255,.94)')
         icon(c, 'lock', r.x + r.w - 16, r.y + 16, 15, '#9B87A8')
+      }
+
+      // 真实宫崎骏手绘水彩软萌小猫贴图（1:1 精准锁定卡片顶沿与树侧留白）
+      if (right) {
+        const useLounging = Math.floor(i / 2) % 2 === 1
+        if (useLounging) {
+          drawWatercolorKitten(c, catLounging, r.x + 8, r.y - 47, 80, 55, false, now, i * 1.1)
+        } else {
+          drawWatercolorKitten(c, catSitting, r.x + 20, r.y - 68, 55, 76, false, now, i * 1.1)
+        }
+      } else if (i % 4 === 0) {
+        const stepX = 96
+        const stepY = r.y - 96
+        drawWatercolorKitten(c, catStepping, stepX, stepY, 72, 72, false, now, i * 0.9)
       }
     }
 
@@ -676,38 +1247,38 @@ export class HomeMapScene {
     // 5) 轻量马卡龙悬浮快捷图标（仅保留「七日签到」与「福利礼包」）
     this.shortcuts().forEach(q => {
       const cx = q.x + 29
-      const cy = q.y + 19
+      const cy = q.y + 18
       const isCheckIn = q.action === 'checkIn'
       c.save()
-      c.shadowColor = 'rgba(116,84,114,.20)'
+      c.shadowColor = 'rgba(182,126,154,.22)'
       c.shadowBlur = 7
       c.shadowOffsetY = 2
-      oval(c, cx, cy, 19.5, 19.5, macaron.white)
+      oval(c, cx, cy, 18.5, 18.5, macaron.white)
       c.restore()
       c.beginPath()
-      c.arc(cx, cy, 17.5, 0, Math.PI * 2)
-      c.fillStyle = enamel(c, cy - 17.5, 35, isCheckIn ? macaron.taroLight : macaron.lemonLight, isCheckIn ? macaron.peach : macaron.peach)
+      c.arc(cx, cy, 16.5, 0, Math.PI * 2)
+      c.fillStyle = enamel(c, cy - 16.5, 33, isCheckIn ? '#F3E8FB' : macaron.lemonLight, isCheckIn ? '#FCDDE8' : macaron.peachLight)
       c.fill()
-      c.strokeStyle = isCheckIn ? '#B48EC2' : '#DF9B8A'
+      c.strokeStyle = isCheckIn ? '#C89ED4' : '#E6A0B0'
       c.lineWidth = 1.4
       c.stroke()
 
       if (isCheckIn) {
-        box(c, cx - 10, cy - 10, 20, 20, 4, '#FFFDFB', '#9D7B9B', 1.2)
-        box(c, cx - 10, cy - 10, 20, 6.5, 3, macaron.coralSoft)
-        icon(c, 'check', cx, cy + 3, 14, '#5A9B6D')
+        box(c, cx - 9.5, cy - 9.5, 19, 19, 4, '#FFFDFB', '#9D7B9B', 1.2)
+        box(c, cx - 9.5, cy - 9.5, 19, 6, 3, macaron.coralSoft)
+        icon(c, 'check', cx, cy + 3, 13, '#5A9B6D')
       } else {
-        box(c, cx - 10, cy - 4, 20, 14, 3, macaron.coralSoft, '#C4645B', 1.2)
-        box(c, cx - 12, cy - 7.5, 24, 5.5, 2.5, macaron.coral)
-        box(c, cx - 2, cy - 7.5, 4, 17.5, 1, macaron.lemonLight)
-        oval(c, cx - 3.5, cy - 10, 4.2, 2.6, macaron.starGold)
-        oval(c, cx + 3.5, cy - 10, 4.2, 2.6, macaron.starGold)
+        box(c, cx - 9.5, cy - 3.5, 19, 13, 3, macaron.coralSoft, '#C4645B', 1.2)
+        box(c, cx - 11.5, cy - 7, 23, 5, 2.5, macaron.coral)
+        box(c, cx - 2, cy - 7, 4, 16.5, 1, macaron.lemonLight)
+        oval(c, cx - 3.5, cy - 9.5, 4, 2.4, macaron.starGold)
+        oval(c, cx + 3.5, cy - 9.5, 4, 2.4, macaron.starGold)
       }
-      box(c, q.x, q.y + 33, 58, 19, 9.5, 'rgba(255,251,249,.94)', isCheckIn ? '#C9A8D2' : '#E3B0A2', 1.2)
-      label(c, q.title, cx, q.y + 42.5, 11.5, macaron.ink, true, 'center', 54)
+      box(c, q.x, q.y + 31, 58, 18.5, 9.2, 'rgba(255,252,254,.96)', isCheckIn ? '#D4B0DB' : '#EBA8B8', 1.2)
+      label(c, q.title, cx, q.y + 40.5, 11.5, macaron.ink, true, 'center', 54)
       if (isCheckIn && canCheckIn(this.save, todayKey(now))) {
-        oval(c, cx + 14, cy - 13, 5, 5, macaron.white)
-        oval(c, cx + 14, cy - 13, 3.6, 3.6, macaron.coral)
+        oval(c, cx + 13, cy - 12, 4.8, 4.8, macaron.white)
+        oval(c, cx + 13, cy - 12, 3.4, 3.4, macaron.coral)
       }
     })
 
@@ -716,9 +1287,9 @@ export class HomeMapScene {
       const r = locatePillRect(h)
       const target = this.targetScrollFor(this.save.unlockedLevel, h)
       const arrow = target > this.scrollY ? '↑ ' : '↓ '
-      raised(c, r, 17, macaron.lemonLight, macaron.peach, '#DA8F82', 2.5)
+      raised(c, r, 17, '#FFF7FA', '#FCDCE8', '#E497AE', 2.5)
       innerHighlight(c, r, 17, 2.5)
-      icon(c, 'paw', r.x + 17, r.y + r.h / 2, 13, macaron.coral)
+      icon(c, 'paw', r.x + 17, r.y + r.h / 2, 13, '#EC7B97')
       label(c, arrow + '当前关', r.x + 59, r.y + r.h / 2 + 0.5, 13, macaron.ink, true, 'center', 68)
     }
   }
@@ -767,42 +1338,65 @@ export class HomeMapScene {
     macaronButton(c, pager(false, h), '上一页', page > 1, 'sky')
     macaronButton(c, pager(true, h), '下一页', page < total, 'sky')
     macaronButton(c, fastPager(true, h), '5»', page < total, 'sky')
-    label(c, page + ' / ' + total, 195, h - 94, 16, macaron.ink, true, 'center', 86)
+    label(c, page + ' / ' + total, 195, h - 98, 16, macaron.ink, true, 'center', 86)
   }
 
   private drawBottomNav(c: Ctx, h: number) {
     const navTop = h - MAP_NAV_H
-    box(c, 0, navTop, 390, MAP_NAV_H + 2, 0, enamel(c, navTop, MAP_NAV_H, '#FFF8F6', '#F3E4EE'))
-    c.fillStyle = '#E2C3D4'
-    c.fillRect(0, navTop, 390, 1.4)
-    c.fillStyle = 'rgba(255,255,255,.78)'
-    c.fillRect(0, navTop + 1.4, 390, 1.2)
+    // 半透明奶油樱粉微玻璃底托，让原画底部的粉色花草轻柔微透（零虚线）。
+    box(
+      c,
+      0,
+      navTop + 10,
+      390,
+      MAP_NAV_H - 10,
+      0,
+      enamel(c, navTop + 10, MAP_NAV_H - 10, 'rgba(255,250,252,.76)', 'rgba(253,233,241,.86)')
+    )
+    c.fillStyle = 'rgba(232,164,184,.72)'
+    c.fillRect(0, navTop + 10, 390, 1.3)
+    c.fillStyle = 'rgba(255,255,255,.86)'
+    c.fillRect(0, navTop + 11.3, 390, 1.2)
+    icon(c, 'paw', 124, h - 9, 11.5, 'rgba(229,148,170,.24)')
+    icon(c, 'paw', 266, h - 9, 11.5, 'rgba(229,148,170,.24)')
 
+    // 三枚可爱猫耳圆角导航按钮（左右猫耳廓形 + 中间饱满奶桃胶囊，热区保持 0..130 / 130..260 / 260..390）
+    const baseRects: readonly Rect[] = [
+      { x: 14, y: navTop + 12, w: 98, h: 48 },
+      { x: 134, y: navTop + 9, w: 122, h: 52 },
+      { x: 278, y: navTop + 12, w: 98, h: 48 }
+    ]
+    const titles = ['图鉴', '主页', '猫窝'] as const
     navigation.forEach((name, i) => {
-      const x = i * 130
       const active = name === this.section
-      if (active) {
-        const pill: Rect = { x: x + 10, y: navTop + 5, w: 110, h: 52 }
-        raised(c, pill, 16, macaron.peachLight, macaron.taroLight, '#CDA6BC', 2)
-        innerHighlight(c, pill, 16, 2.5)
-      }
-      const ink = active ? macaron.ink : '#8C7484'
-      icon(c, (['picture', 'book', 'paw'] as const)[i], x + 65, h - 42, 22, active ? macaron.coral : ink)
-      label(c, ['图鉴', '主页', '猫窝'][i], x + 65, h - 18, 15.5, ink, true, 'center')
+      const base = baseRects[i]
+      const r: Rect = active ? { x: base.x, y: base.y - 2.5, w: base.w, h: base.h } : base
+      drawCatEarNavButton(c, r, i !== 1, active)
+      const cx = r.x + r.w / 2
+      drawNavCatIcon(c, name, cx, r.y + (i === 1 ? 17.5 : 16.5), active)
+      label(c, titles[i], cx, r.y + (i === 1 ? 39 : 37), i === 1 ? 14 : 13.5, active ? '#7D3B53' : '#7C5D68', true, 'center')
     })
   }
 
   draw(c: Ctx, h: number, bounds: Rect, now: number, images: ReadonlyMap<string, HTMLImageElement>) {
     this.viewportH = h
-    drawMacaronSky(c, bounds, h, now, this.section === 'map' ? this.scrollY : 0)
+    const isAlbum = this.section === 'album'
+    drawFallbackSky(c, bounds, h, isAlbum)
 
-    if (this.section === 'album') {
+    if (isAlbum) {
+      drawAmbientDrift(c, h, now, 0, false)
       this.drawAlbum(c, h, now, images)
     } else {
+      const homeBg = images.get(HOME_BG_IMAGE)
+      const hasHomeBg = !!(homeBg && homeBg.width > 0 && homeBg.height > 0)
+      if (hasHomeBg) {
+        drawUnifiedTreeScroll(c, homeBg, bounds, this.tile0BottomBase(h) + this.scrollY)
+      }
+      drawAmbientDrift(c, h, now, this.scrollY, hasHomeBg)
       this.drawTreeMap(c, h, now, images)
+      this.drawTopHud(c, now)
     }
 
-    this.drawTopHud(c, now)
     this.drawBottomNav(c, h)
 
     if (this.artwork) {
@@ -843,6 +1437,76 @@ export class HomeMapScene {
     const panel = this.panel
     c.fillStyle = 'rgba(76,56,88,.54)'
     c.fillRect(bounds.x, bounds.y, bounds.w, bounds.h)
+
+    if (panel === 'settings') {
+      const cardRect: Rect = { x: 27, y: y - 148, w: 336, h: 300 }
+      // 马卡龙猫耳设置卡片 + 探头小猫与双肉垫
+      for (const side of [-1, 1]) {
+        c.save()
+        c.translate(195 + side * 98, cardRect.y + 4)
+        c.beginPath()
+        c.moveTo(-22, 12); c.quadraticCurveTo(side * 6, -24, 22, 12); c.closePath()
+        c.fillStyle = macaron.peachLight; c.fill()
+        c.strokeStyle = '#D8B0C0'; c.lineWidth = 1.6; c.stroke()
+        c.beginPath()
+        c.moveTo(-12, 9); c.quadraticCurveTo(side * 4, -12, 12, 9); c.closePath()
+        c.fillStyle = macaron.peach; c.fill()
+        c.restore()
+      }
+      c.save()
+      c.shadowColor = 'rgba(78,56,92,.24)'
+      c.shadowBlur = 18; c.shadowOffsetY = 8
+      box(c, cardRect.x, cardRect.y, cardRect.w, cardRect.h, 24, '#FFF9F5')
+      c.restore()
+      c.save()
+      box(c, cardRect.x, cardRect.y, cardRect.w, cardRect.h, 24, '')
+      c.clip()
+      const cardGrad = c.createLinearGradient(cardRect.x, cardRect.y, cardRect.x, cardRect.y + cardRect.h)
+      cardGrad.addColorStop(0, macaron.peachLight)
+      cardGrad.addColorStop(0.42, '#FFFBF8')
+      cardGrad.addColorStop(0.75, macaron.taroLight)
+      cardGrad.addColorStop(1, macaron.skyLight)
+      c.fillStyle = cardGrad
+      c.fillRect(cardRect.x, cardRect.y, cardRect.w, cardRect.h)
+      drawBloom(c, cardRect.x + 48, cardRect.y + 52, 90, macaron.rose, 0.44)
+      drawBloom(c, cardRect.x + cardRect.w - 40, cardRect.y + cardRect.h - 40, 100, macaron.mint, 0.42)
+      c.restore()
+      box(c, cardRect.x, cardRect.y, cardRect.w, cardRect.h, 24, '', '#D8B0C0', 1.8)
+      innerHighlight(c, cardRect, 24, 3)
+
+      catFace(c, breeds[0], 195, cardRect.y - 4, 0.40, now)
+      drawMiniPaw(c, 168, cardRect.y + 11)
+      drawMiniPaw(c, 222, cardRect.y + 11)
+
+      const titlePill: Rect = { x: 118, y: cardRect.y + 28, w: 154, h: 34 }
+      const pillGrad = c.createLinearGradient(titlePill.x, titlePill.y, titlePill.x + titlePill.w, titlePill.y)
+      pillGrad.addColorStop(0, macaron.rose)
+      pillGrad.addColorStop(0.5, macaron.peachLight)
+      pillGrad.addColorStop(1, macaron.taroLight)
+      box(c, titlePill.x, titlePill.y, titlePill.w, titlePill.h, 17, pillGrad, '#DDA2B2', 1.3)
+      label(c, '游戏设置', 195, titlePill.y + 17.5, 19, macaron.ink, true, 'center')
+      icon(c, 'close', 328, y - 124, 18, macaron.inkSoft)
+
+      const mSw = homeMusicSwitch(h)
+      const sSw = homeSfxSwitch(h)
+      // 音乐行
+      box(c, 58, mSw.y - 10, 274, 60, 18, 'rgba(255,255,255,.80)', '#EAD6E2', 1.3)
+      oval(c, 92, mSw.y + 20, 18, 18, macaron.peachLight)
+      icon(c, 'music', 92, mSw.y + 20, 20, macaron.ink)
+      label(c, '音乐', 148, mSw.y + 20.5, 19, macaron.ink, true, 'center')
+      drawPawSwitch(c, mSw, !s.musicMuted)
+
+      // 音效行
+      box(c, 58, sSw.y - 10, 274, 60, 18, 'rgba(255,255,255,.80)', '#D8E5EE', 1.3)
+      oval(c, 92, sSw.y + 20, 18, 18, macaron.skyLight)
+      icon(c, s.sfxMuted ? 'mute' : 'sound', 92, sSw.y + 20, 20, macaron.ink)
+      label(c, '音效', 148, sSw.y + 20.5, 19, macaron.ink, true, 'center')
+      drawPawSwitch(c, sSw, !s.sfxMuted)
+
+      this.panelButtons(h, now).forEach(b => macaronButton(c, b.r, b.title, b.enabled, b.tone))
+      return
+    }
+
     const cardRect: Rect = { x: 27, y: y - 148, w: 336, h: 300 }
     raised(c, cardRect, 22, '#FFF9F5', macaron.taroLight, '#C8A3BA', 5)
     innerHighlight(c, cardRect, 22, 4)

@@ -1,0 +1,8 @@
+cardSlide1.ogg / cardPlace1.ogg
+Source: Kenney "Casino Audio" pack (https://kenney.nl/assets/casino-audio)
+License: Creative Commons Zero (CC0 1.0 Universal) — public domain, free for commercial use.
+Used by scripts/gen-audio.py to build public/audio/{lift,select}.mp3 (trimmed & normalized).
+
+swap-ref.wav
+Source: extracted from a user-provided screen recording (reference gameplay video).
+NOTE: third-party audio — replace with a licensed/original recording before public release.

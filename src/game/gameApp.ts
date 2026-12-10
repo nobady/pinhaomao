@@ -1,4 +1,5 @@
-import { HomeMapScene, MAP_NAV_H, MAP_VIEW_TOP } from '../render/homeMapScene'
+import { HOME_BG_IMAGE, HOME_CAT_IMAGES, HomeMapScene, MAP_NAV_H, MAP_VIEW_TOP } from '../render/homeMapScene'
+export { HOME_BG_IMAGE, HOME_CAT_IMAGES }
 import { claimCheckIn } from '../core/checkIn'
 import { addHeart, consumeHeart, MAX_HEARTS, syncStamina } from '../core/stamina'
 import { claimMultiClearReward, claimShareReward, claimShopAdReward, syncDaily, todayKey } from '../core/douyinGrowth'
@@ -139,6 +140,13 @@ export class GameApp {
     return request
   }
   private loadPage() {
+    for (const uiPath of [HOME_BG_IMAGE, ...HOME_CAT_IMAGES]) {
+      if (!this.images.has(uiPath)) {
+        void this.image(uiPath).then(()=>this.repaint()).catch(()=>{
+          // 首页背景或水彩小猫贴图加载失败时安全降级，不阻塞游戏。
+        })
+      }
+    }
     for (const level of this.map.visibleLevels) {
       if (!this.images.has(level.image)) void this.image(level.image).then(()=>this.repaint()).catch(()=>{
         // 缩略图失败保留纸底，下次翻回本页或打开原图时可以重试。
@@ -186,8 +194,11 @@ export class GameApp {
     this.load(this.scene)
   }
   private get usesCompactTop() {
-    // 拼图页顶部右侧留白避让抖音胶囊，无覆层时可将起点上移至 safeTop + 6px 兼顾呼吸留白与空间回收。
-    return !!this.scene && !this.home && !this.adoption && !this.map.panel
+    // 拼图页与首页地图顶部右侧均留白避让抖音胶囊，无覆层时可将起点上移至 safeTop + 6px 消除手机顶部过大空白；
+    // 图鉴页（全宽标签）与猫窝（右上静音钮）及覆层弹窗仍保持在胶囊下方安全区。
+    if (this.home || this.adoption || this.map.panel) return false
+    if (this.scene) return true
+    return !this.map.artwork && this.map.section === 'map'
   }
   private get canDragMap() {
     return !this.scene && !this.home && !this.adoption && !this.map.panel && !this.map.artwork && !this.busy && this.map.section==='map'
@@ -242,15 +253,17 @@ export class GameApp {
     this.platform.setMuted(this.save.muted)
     this.platform.setAudioMuted?.(this.save.musicMuted, this.save.sfxMuted)
   }
-  private sound(name: Sound) {
-    if (!this.save.sfxMuted) this.platform.play(name)
+  private sound(name: Sound, pitchScale?: number) {
+    if (this.save.sfxMuted) return
+    if (pitchScale !== undefined && pitchScale !== 1) this.platform.play(name, pitchScale)
+    else this.platform.play(name)
   }
   private tick(now: number) {
     const s=this.scene
     // 保存有效游戏时间的毫秒零头；广告、弹窗、后台没有帧也不会在恢复时补扣。
     this.updateSave(syncStamina(this.save,now))
     if (!s || this.map.panel || this.hidden || this.busy || this.home || this.adoption || s.modal ||
-        s.winTime!==undefined || !s.image || s.showDragGuide) {
+        s.winTime!==undefined || !s.image || s.showDragGuide || s.engine.steps===0) {
       this.clockAt=undefined
       return
     }
@@ -304,7 +317,8 @@ export class GameApp {
         }
         if (this.adoption) this.adoption.draw(c,this.height,bounds,now,full)
         else if (this.map.panel) this.map.drawPanel(c,this.height,bounds,now)
-        this.repaint(!mapAnimating && (!this.home || !!this.home.perksOpen || !!this.adoption))
+        const liveMap = !this.home && !s && !this.adoption && !this.map.panel && this.map.section === 'map'
+        this.repaint(!mapAnimating && !liveMap && (!this.home || !!this.home.perksOpen || !!this.adoption))
         return
       }
       if (s.winTime!==undefined && !s.modal && now-s.winTime>=WIN_CELEBRATION_MS) {
@@ -381,7 +395,7 @@ export class GameApp {
         // 用屏幕像素判断轻点，绘图缩放或 DPR 不应改变手势手感。
         const held = s.drag
         s.moveFinger(p,now,6/this.scale)
-        if (!held && s.drag) { this.finishPuzzleGuide(); this.sound('lift'); this.haptic('light') }
+        if (!held && s.drag) { this.finishPuzzleGuide(); this.haptic('light') }
       }
       if (e.kind==='up' || e.kind==='cancel') {
         const draggedMap=!!md?.dragging
@@ -396,7 +410,6 @@ export class GameApp {
           this.activate(this.pressed)
         } else if (!this.home && !this.adoption && e.kind==='up' && s?.selected !== prevSelected) {
           this.finishPuzzleGuide()
-          this.sound('select')
           this.haptic('light')
         }
         this.pointer=undefined
@@ -413,7 +426,9 @@ export class GameApp {
     this.finishPuzzleGuide()
     if (hint) this.sound('hint')
     if (result.newlyMergedEdges.length) {
-      this.sound('merge')
+      // 连续合体按自然上扬音阶逐步提亮音高，增强“越拼越爽”的解压正反馈（封顶 1.38 防刺耳）。
+      const comboPitch = [1, 1, 1.07, 1.14, 1.22, 1.3, 1.38][Math.min(6, Math.max(0, s.combo))]
+      this.sound('merge', comboPitch)
       if (!result.solved) this.haptic('light')
     } else if (!hint) {
       this.sound('drop')
@@ -599,8 +614,9 @@ export class GameApp {
     if (action==='page-prev' || action==='page-next') map.turn(action==='page-next'?1:-1)
     else if (action==='page-prev-5' || action==='page-next-5') map.turn(action==='page-next-5'?5:-5)
     else if (action==='locate-current') map.scrollToLevel(this.save.unlockedLevel,this.height,now)
-    else if (action==='map' || action==='album') map.section=action
+    else if (action==='map' || action==='album') { map.section=action; this.syncViewport(true) }
     else if (action==='art-tab' || action==='cat-tab') map.cats=action==='cat-tab'
+    else if (action==='home-settings') map.open('settings')
     else if (action==='stamina' || action==='checkIn' || action==='welfare') map.open(action)
     else if (action==='claim-checkIn') {
       if (this.updateSave(claimCheckIn(this.save,now))) this.sound('buy')

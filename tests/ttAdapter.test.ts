@@ -275,9 +275,10 @@ it('1-20 关直读主包，21-100 关按需加载抖音分包并缓存、失败�
     success?.()
   })
   const adapter = createTTAdapter(api)
+  await adapter.loadImage('ui/home-bg.jpg')
   await adapter.loadImage('puzzles/level-08.jpg')
   expect(loadSubpackage).not.toHaveBeenCalled()
-  expect(sources.at(-1)).toBe('puzzles/level-08.jpg')
+  expect(sources.slice(-2)).toEqual(['ui/home-bg.jpg', 'puzzles/level-08.jpg'])
 
   await adapter.loadImage('puzzles/level-24.jpg')
   await adapter.loadImage('puzzles/level-39.jpg')

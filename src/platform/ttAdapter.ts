@@ -24,6 +24,7 @@ export interface InnerAudioContext {
   src: string
   loop: boolean
   volume: number
+  playbackRate?: number
   play(): void
   pause(): void
   stop?(): void
@@ -320,7 +321,7 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
         syncBgm()
       }
     },
-    play(sound, _pitchScale) {
+    play(sound, pitchScale) {
       if (sfxMuted || hidden || !api.createInnerAudioContext) return
       try {
         const ctx = api.createInnerAudioContext()
@@ -335,6 +336,9 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
         ctx.src = audioFiles[sound]
         ctx.loop = false
         ctx.volume = SFX_VOLUME
+        if (typeof pitchScale === 'number' && Number.isFinite(pitchScale) && pitchScale !== 1 && 'playbackRate' in ctx) {
+          ctx.playbackRate = Math.max(0.5, Math.min(2, pitchScale))
+        }
         ctx.onEnded?.(cleanup)
         ctx.onError?.(cleanup)
         ctx.play()

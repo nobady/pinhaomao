@@ -6,7 +6,7 @@ import { breeds } from '../data/cats'
 import { levels } from '../data/levels'
 import { catFace } from './catArt'
 import { box, guideHand, heart, groupPath, icon, inside, kitten, label, oval, sparkle, spotlight, type Ctx, type Pose, type Rect } from './drawUtils'
-import { enamel, paper, raised, toolArt } from './storybook'
+import { enamel, raised, toolArt } from './storybook'
 import { macaron, theme as t } from './theme'
 
 export const WIN_CELEBRATION_MS = 700
@@ -153,7 +153,6 @@ export class PuzzleScene {
     if (this.modal === 'reward' || this.modal === 'hintIntro' || (this.showDragGuide && this.image)) return true
     if (this.modal) return false
     return !!this.transition
-      || !!this.selected
       || (!!this.drag && now - this.drag.since < 180)
       || this.winTime !== undefined
       || this.ripples.some(r => now < r.start + r.duration)
@@ -343,7 +342,7 @@ export class PuzzleScene {
     c.fillRect(offset - bandW, -diag, bandW * 2, diag * 2)
     c.restore()
   }
-  private paintGroup(c: Ctx, group: Piece[], offset: Point, lift = 0, preview = false, pulse = 0) {
+  private paintGroup(c: Ctx, group: Piece[], offset: Point, lift = 0, preview = false) {
     const {cellW,cellH,x,y} = this.board, p = group[0]
     c.save()
     // 绘图、边框和阴影共用一条外轮廓，凹形和包围空洞的连体也只采样一次原图。
@@ -353,20 +352,19 @@ export class PuzzleScene {
       const cy = group.reduce((sum,cell)=>sum+cell.origY+.5,0)*cellH/group.length
       c.translate(cx,cy); c.scale(1+lift,1+lift); c.translate(-cx,-cy)
     }
-    // 加宽未合体拼图块外轮廓间隔，形成清晰利落的黑色拼图缝隙；合体连体块内部仍保持 0px 无缝整图。
-    const inset = Math.max(1.5, Math.min(2.0, 1.35 + Math.min(cellW,cellH)/140))
+    // 紧凑贴合（参考图 2）：每个拼图紧挨相邻块（inset=0.5px 仅留纤细暗分隔线），内侧包覆加宽柔和白边，合体块内部仍 0px 无缝。
+    const inset = 0.5
     groupPath(c,this.cells(group),cellW,cellH,inset)
     if (preview) {
-      c.fillStyle='rgba(255,243,179,.54)'; c.fill()
       c.strokeStyle='#FFF7D4'; c.lineWidth=3; c.stroke()
     } else {
       if (lift > 0.01) {
         // 只有浮起的组需要柔和浮空投影，避免在密格棋盘上逐块计算模糊阴影。
         c.save()
-        c.shadowColor='rgba(20,20,20,.42)'
+        c.shadowColor='rgba(58,42,56,.34)'
         c.shadowOffsetY=2 + lift * 90
         c.shadowBlur=4 + lift * 135
-        c.fillStyle='#141414'; c.fill(); c.restore()
+        c.fillStyle='#FFFFFF'; c.fill(); c.restore()
       }
       c.save(); c.clip()
       const img = this.image!
@@ -380,9 +378,14 @@ export class PuzzleScene {
       } else {
         c.drawImage(img,sx,sy,w/scale,h/scale,0,0,w,h)
       }
+      // 裁切内侧加宽清晰白边（裁半后可见约 2.3~3.2px 柔和白框，久看不累）。
+      c.strokeStyle='#FFFFFF'
+      c.lineWidth=Math.min(6.4, Math.max(4.6, Math.min(cellW, cellH) * 0.085))
+      c.stroke()
       c.restore()
-      c.strokeStyle=pulse ? '#F4AB23' : '#141414'
-      c.lineWidth=pulse ? 2.8+pulse*1.8 : 2.8
+      // 外轮廓极细深墨分隔线令相邻块紧挨不露宽缝。
+      c.strokeStyle='#2A2A2A'
+      c.lineWidth=1.0
       c.stroke()
     }
     c.restore()
@@ -443,23 +446,23 @@ export class PuzzleScene {
   private drawBoard(c: Ctx, now: number) {
     const {x,y,w,h} = this.boardRect(), {cellW,cellH} = this.board
     if (!this.image) {
-      // 图片回调前保留可辨认的棋盘底纹，加载失败可直接点画面重试。
-      box(c,x,y,w,h,8,'#181818')
+      // 图片回调前保留可辨认的马卡龙轻白棋盘底纹，加载失败可直接点画面重试。
+      box(c,x,y,w,h,8,'rgba(255,253,250,.72)','#E5CDD8',1.2)
       for (let i=0;i<this.level.cols;i++) for (let j=0;j<this.level.rows;j++)
-        box(c,x+i*cellW+2,y+j*cellH+2,cellW-4,cellH-4,6,'#EAF0DE')
-      label(c,this.imageFailed?'插画加载失败，点此重试':'正在展开插画…',195,y+h/2,16,t.green,true,'center')
+        box(c,x+i*cellW+2,y+j*cellH+2,cellW-4,cellH-4,6,'#FBF2F6')
+      label(c,this.imageFailed?'插画加载失败，点此重试':'正在展开插画…',195,y+h/2,16,macaron.ink,true,'center')
       return
     }
     if (this.winTime!==undefined) {
       c.save()
-      box(c,x,y,w,h,8,'#141414')
+      box(c,x,y,w,h,8,'#FFFDFB')
       c.clip()
       this.coverImage(c,x,y,w,h)
       c.restore()
       return
     }
-    // 棋盘底垫柔和圆角黑色底框（仅覆在 boardRect 范围内，无外框突出），衬托加宽黑缝。
-    box(c,x,y,w,h,8,'#141414')
+    // 柔和奶白底托（无厚重黑框），让四周圆角交汇处自然呈现柔和微白点。
+    box(c,x,y,w,h,6,'rgba(255,253,251,.82)')
     const tr = this.transition
     const elapsed = tr ? now-tr.start : 0
     const postDur = tr?.edges.length ? 380 : 180
@@ -485,11 +488,28 @@ export class PuzzleScene {
         const bounce = isMerged
           ? mergeJelly(effect)*.48
           : isMoved ? 0.032 * Math.sin(effect * Math.PI * 1.5) * (1 - effect) : 0
-        const pulse = this.selected && group.includes(this.selected) ? .55+.45*Math.sin(now/180) : 0
-        this.paintGroup(c,group,zero,bounce,false,pulse)
+        this.paintGroup(c,group,zero,bounce,false)
       }
       if (tr && tr.edges.length && effect<1) this.drawSeams(c,tr.edges,effect)
       if (effect>=1) this.transition=undefined
+    }
+    // 在未完全连成一片的四格交汇点补一粒柔和微白点（参考图 2），减轻密格视觉疲劳。
+    if (!this.transition && !this.drag) {
+      c.fillStyle = '#FFFFFF'
+      for (let gx = 1; gx < this.level.cols; gx++) {
+        for (let gy = 1; gy < this.level.rows; gy++) {
+          const p0 = this.engine.pieceAt(gx - 1, gy - 1)
+          const p1 = this.engine.pieceAt(gx, gy - 1)
+          const p2 = this.engine.pieceAt(gx - 1, gy)
+          const p3 = this.engine.pieceAt(gx, gy)
+          if (!p0 || !p1 || !p2 || !p3) continue
+          const g0 = this.engine.groupOf(p0.id)
+          if (g0 && g0.includes(p1) && g0.includes(p2) && g0.includes(p3)) continue
+          c.beginPath()
+          c.arc(x + gx * cellW, y + gy * cellH, 1.35, 0, Math.PI * 2)
+          c.fill()
+        }
+      }
     }
     if (this.drag) {
       const {group,offset,since} = this.drag
@@ -559,13 +579,81 @@ export class PuzzleScene {
     c.restore()
   }
 
+  private drawPuzzleBackdrop(c: Ctx, bounds: Rect, now: number) {
+    const { x, y, w, h } = bounds
+    const bg = c.createLinearGradient(0, 0, 0, this.height)
+    bg.addColorStop(0, '#FCE9F1')
+    bg.addColorStop(0.28, '#F4EAF8')
+    bg.addColorStop(0.62, '#FFF9F5')
+    bg.addColorStop(1, '#E6F5E8')
+    c.fillStyle = bg
+    c.fillRect(x, y, w, h)
+
+    // 柔和马卡龙水彩光晕（与图 1 同色系，低对比不抢拼图画面）。
+    this.drawWatercolorBloom(c, 52, 86, 155, macaron.peachLight, 0.55)
+    this.drawWatercolorBloom(c, 344, 154, 150, macaron.taroLight, 0.52)
+    this.drawWatercolorBloom(c, 46, this.height * 0.54, 140, macaron.skyLight, 0.48)
+    this.drawWatercolorBloom(c, 346, this.height * 0.72, 160, macaron.mintLight, 0.52)
+    this.drawWatercolorBloom(c, 195, this.height - 60, 155, macaron.lemonLight, 0.44)
+
+    // 柔和淡雅的猫咪剪影与猫爪印图案，点缀四周留白区。
+    const drawCatWatermark = (cx: number, cy: number, r: number, rot: number, color: string) => {
+      c.save()
+      c.translate(cx, cy)
+      c.rotate(rot)
+      c.fillStyle = color
+      c.beginPath()
+      c.arc(0, 2, r, 0, Math.PI * 2)
+      c.moveTo(-r * 0.85, -r * 0.15); c.lineTo(-r * 0.72, -r * 1.15); c.lineTo(-r * 0.12, -r * 0.65)
+      c.moveTo(r * 0.85, -r * 0.15); c.lineTo(r * 0.72, -r * 1.15); c.lineTo(r * 0.12, -r * 0.65)
+      c.fill()
+      c.restore()
+    }
+    drawCatWatermark(334, 48, 12, 0.18, 'rgba(229,182,202,.28)')
+    drawCatWatermark(24, this.height - 102, 11, -0.22, 'rgba(196,174,218,.24)')
+    drawCatWatermark(364, this.height - 96, 10, 0.25, 'rgba(172,213,242,.28)')
+
+    for (const [px, py, size, rot, col] of [
+      [308, 22, 15, 0.25, 'rgba(235,176,192,.24)'],
+      [366, 72, 16, -0.30, 'rgba(198,172,218,.22)'],
+      [18, 84, 14, -0.22, 'rgba(243,182,168,.24)'],
+      [374, this.height - 46, 15, 0.28, 'rgba(176,204,174,.26)'],
+      [18, this.height - 18, 16, -0.18, 'rgba(232,184,196,.24)']
+    ] as const) {
+      c.save(); c.translate(px, py); c.rotate(rot)
+      icon(c, 'paw', 0, 0, size, col)
+      c.restore()
+    }
+
+    // 漂浮樱花小花瓣与轻盈星光点缀。
+    for (const [fx, fy, fr, rot] of [
+      [284, 58, 4.2, 0.4], [358, 36, 3.6, -0.5], [14, this.height * 0.42, 3.8, 0.6],
+      [378, this.height * 0.34, 4.0, -0.4], [362, this.height - 122, 3.5, 0.3]
+    ] as const) {
+      c.save()
+      c.translate(fx + Math.sin(now / 2600 + fx) * 2.5, fy + Math.cos(now / 2800 + fy) * 2)
+      c.rotate(rot + Math.sin(now / 3200 + fx) * 0.12)
+      oval(c, 0, 0, fr * 1.4, fr * 0.72, 'rgba(250,196,208,.56)')
+      c.restore()
+    }
+    for (const [sx, sy, sr, gold] of [
+      [272, 26, 4.2, false], [376, 56, 3.6, true], [94, 78, 3.2, false],
+      [296, 78, 3.4, true], [20, this.height - 134, 3.5, true], [370, this.height - 136, 3.8, false]
+    ] as const) {
+      const tw = 0.65 + 0.35 * Math.sin(now / 1500 + sx)
+      c.save(); c.globalAlpha = tw
+      sparkle(c, sx, sy, sr, gold ? macaron.starGold : macaron.white)
+      c.restore()
+    }
+  }
+
   draw(c: Ctx, now: number, pressed?: string, bounds: Rect = {x:0,y:0,w:390,h:this.height}, ambientOnly = false) {
     c.save()
     if (ambientOnly) {
       // 星光和猫咪都在画框顶沿以上；静止时保留棋盘像素，避免重复采样。
       c.beginPath(); c.rect(0,0,390,this.board.y-2); c.clip()
     }
-    paper(c,bounds,this.height,now)
+    this.drawPuzzleBackdrop(c, bounds, now)
     const shake = ambientOnly ? zero : this.boardShakeOffset(now)
     c.save()
     if (shake.x || shake.y) c.translate(shake.x, shake.y)

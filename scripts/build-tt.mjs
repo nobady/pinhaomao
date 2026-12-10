@@ -42,6 +42,8 @@ for (let pack = 2; pack <= 5; pack++) {
 
 await rm(new URL('audio/', dir), { recursive: true, force: true })
 await cp(new URL('../public/audio/', import.meta.url), new URL('audio/', dir), { recursive: true })
+await rm(new URL('ui/', dir), { recursive: true, force: true })
+await cp(new URL('../public/ui/', import.meta.url), new URL('ui/', dir), { recursive: true })
 const json = (name, value) => writeFile(new URL(name, dir), JSON.stringify(value, null, 2) + '\n')
 await json('game.json', { deviceOrientation: 'portrait', showStatusBar: false, subpackages })
 await json('project.config.json', {
