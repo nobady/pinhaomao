@@ -543,6 +543,40 @@ def gen_page_click(sr: int) -> list[float]:
     return normalize(fade_edges(out, sr, 1.5, 8.0), peak=0.76)
 
 
+def gen_cute_meow_click(sr: int) -> list[float]:
+    """
+    Snappy, happy, stress-relieving real cat '喵↑!' UI button click (~222ms), built from CC0 source
+    scripts/sfx-src/kitten-meow-cc0.mp3 (Freesound #385892 steffcaffrey cat-meow1, CC0).
+    Uses pitch-preserving atempo=2.0 time compression so the cheerful natural kitty timbre stays
+    intact while feeling crisp and lightweight on every button tap.
+    """
+    src = SFX_SRC / "kitten-meow-cc0.mp3"
+    if not src.exists():
+        raise FileNotFoundError(f"Missing CC0 meow source: {src}")
+    start_s = 0.035
+    dur_s = 0.445
+    tempo = 2.0
+    out_dur = dur_s / tempo
+    af = (
+        f"atrim=start={start_s}:duration={dur_s},asetpts=PTS-STARTPTS,"
+        f"atempo={tempo},"
+        f"highpass=f=180,lowpass=f=8000,"
+        f"afade=t=in:d=0.008,afade=t=out:st={out_dur - 0.032:.3f}:d=0.032"
+    )
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise SystemExit("解码 CC0 猫咪音效需要 ffmpeg")
+    with tempfile.NamedTemporaryFile(suffix=".wav") as tf:
+        subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-i", str(src), "-af", af, "-ac", "1", "-ar", str(sr), tf.name],
+            check=True,
+        )
+        with wave.open(tf.name, "rb") as wf:
+            n = wf.getnframes()
+            samples = [x / 32768.0 for x in struct.unpack(f"<{n}h", wf.readframes(n))]
+    return normalize(samples, peak=0.74)
+
+
 def gen_page_drop(sr: int) -> list[float]:
     """Signature crisp glossy book page turn ('唰——', ~88ms): silky sweeping air whoosh + soft flat lay."""
     raw = page_swoosh(sr, 88.0, f_start=880.0, f_peak=3150.0, f_end=1480.0, seed=204, peak_pos=0.36, q=1.30, settle_hz=620.0)
@@ -780,8 +814,8 @@ def gen_eat(sr: int) -> list[float]:
 
 def sounds(sr: int):
     yield "bgm", gen_bgm(sr), "80k"
-    # UI 按钮：轻柔纸角一划“唰”
-    yield "click", gen_page_click(sr), "64k"
+    # UI 按钮：软萌小奶猫“喵~”声（声道双共振峰合成 m->i->a->o，约 210ms）
+    yield "click", gen_cute_meow_click(sr), "64k"
     # 参考《烧脑拼图达人》切换拼图手感：改用真实录制的卡片桌面滑动音（CC0），短促干净的“唰”。
     # 选中拼图：卡片轻轻搂起
     yield "select", foley(sr, "cardPlace1", max_ms=70.0, peak=0.84), "64k"

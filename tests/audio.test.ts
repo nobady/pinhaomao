@@ -42,7 +42,7 @@ describe('音频资产清单与格式校验', () => {
       expect(buf.toString('ascii',info,info+4)).toBe('Info')
       const duration=buf.readUInt32BE(info+8)*1152/44100
       const target: Record<string, [number, number]>={
-        bgm:[16,24], click:[.02,.12], select:[.02,.12], lift:[.03,.14], drop:[.03,.24], merge:[.20,.45]
+        bgm:[16,24], click:[.16,.35], select:[.02,.12], lift:[.03,.14], drop:[.03,.24], merge:[.20,.45]
       }
       const name=relPath.slice(6,-4)
       if (name==='lift') {

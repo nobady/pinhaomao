@@ -128,23 +128,23 @@ it('原图轻点关闭、锁关不可选、拖动整组与取消手势均走真�
   expect(g.save).toMatchObject({musicMuted:true,sfxMuted:true,muted:true})
 })
 
-it('100 块实盘支持跨屏点选、组内取消、边缘夹紧和拖拽接管',async()=>{
+it('64 块典藏实盘支持跨屏点选、组内取消、边缘夹紧和拖拽接管',async()=>{
   const outline=vi.spyOn(drawUtils,'groupPath')
-  const g=puzzleGame({...returningSave(),unlockedLevel:30})
+  const g=puzzleGame({...returningSave(),unlockedLevel:100})
   await g.settle()
-  const x=(col:number)=>13+(col+.5)*364/10, y=(row:number)=>94+(row+.5)*648/10
+  const x=(col:number)=>13+(col+.5)*364/8, y=(row:number)=>94+(row+.5)*648/8
   const tap=(col:number,row:number)=>g.tap(x(col),y(row))
   const goldBorder=()=>g.strokes.includes('#F4AB23')
-  expect(g.images).toHaveLength(100)
+  expect(g.images).toHaveLength(64)
   // 全盘起始为独立单块，真实裁切应保留 0.5px 紧挨内缩、加宽白边与细黑外缘。
-  expect(outline).toHaveBeenCalledTimes(100)
+  expect(outline).toHaveBeenCalledTimes(64)
   for (const call of outline.mock.calls) {
     expect(call[4]).toBeCloseTo(0.5)
   }
-  expect(g.strokes.filter(color=>color==='#FFFFFF')).toHaveLength(100)
-  expect(g.strokes.filter(color=>color==='#2A2A2A')).toHaveLength(100)
+  expect(g.strokes.filter(color=>color==='#FFFFFF')).toHaveLength(64)
+  expect(g.strokes.filter(color=>color==='#2A2A2A')).toHaveLength(64)
   // 关号决定开局，从相同的默认盘取得左上两块，再通过真实触点组成顶行连体。
-  const [first,second]=new PuzzleEngine(levels[29]).pieces
+  const [first,second]=new PuzzleEngine(levels[99]).pieces
   g.play.mockClear()
   g.send('down',x(first.curX),y(first.curY)); g.send('up',x(first.curX)+3,y(first.curY)+4); g.step()
   expect(goldBorder()).toBe(false)
@@ -155,20 +155,20 @@ it('100 块实盘支持跨屏点选、组内取消、边缘夹紧和拖拽接管
   tap(second.curX,second.curY); tap(1,0); g.step(600)
   expect(debug()).toMatchObject({mergedEdges:1,steps:2})
   expect(g.vibrate).toHaveBeenLastCalledWith('light')
-  expect(g.images).toHaveLength(99)
+  expect(g.images).toHaveLength(63)
   // 两块合并后仅沿整组外轮廓采样一次，共边上没有第二张纹理或黑边。
   expect(g.samples.filter(sample=>sample[6]===364 && sample[7]===648)).toHaveLength(1)
   tap(0,0); tap(1,0)
   expect(goldBorder()).toBe(false)
   expect(debug()).toMatchObject({mergedEdges:1,steps:2})
   // 从连体右端点向左下角，横向位移必须夹为零，两个成员在底行仍属于同一组。
-  tap(1,0); tap(0,9); g.step(600)
+  tap(1,0); tap(0,7); g.step(600)
   expect(debug()).toMatchObject({mergedEdges:1,steps:3})
-  tap(1,9); tap(0,9)
+  tap(1,7); tap(0,7)
   expect(goldBorder()).toBe(false)
   tap(4,5)
   g.play.mockClear()
-  g.send('down',x(0),y(9)); g.send('move',x(0)+6,y(9)); g.step()
+  g.send('down',x(0),y(7)); g.send('move',x(0)+6,y(7)); g.step()
   expect(goldBorder()).toBe(false)
   expect(g.fills).not.toContain('rgba(255,243,179,.54)')
   expect(g.play).not.toHaveBeenCalledWith('lift')
@@ -290,7 +290,7 @@ it.each(levels)('第 $id 关的分片完整覆盖同一画框，源图居中等�
 })
 
 it('纵向半格阈值按格高取整，功能坞按下与取消均有反馈', async()=>{
-  const g=puzzleGame({...returningSave(),unlockedLevel:3})
+  const g=puzzleGame({...returningSave(),unlockedLevel:5})
   await g.settle()
   // 4×5 在 364×648 下的半格宽为 45.5px、半格高为 64.8px；用 64px 与 65px 区分两轴取整。
   g.send('down',54,150); g.send('up',54,214); g.step(400)
@@ -455,7 +455,7 @@ it('主页猫爬架自动定位到最高解锁关，支持连续竖向拖拽与�
   expect(g.labels).not.toContain('侧边栏礼')
   const copy=debug()
   copy.grid.cols=50; copy.daily.shopAdCount=100
-  expect(debug().grid.cols).toBe(9); expect(debug().daily.shopAdCount).toBe(0)
+  expect(debug().grid.cols).toBe(4); expect(debug().daily.shopAdCount).toBe(0)
   g.tapLabel('关卡24'); expect(g.labels).toContain('请先完成第 23 关'); g.tapLabel('知道啦')
   // 手指向下拖动（dy > 0）向上攀爬至更高关卡，拖动过程不触发进关，滑远后显示「当前关」定位胶囊。
   for (let i=0;i<26;i++) {
@@ -468,7 +468,7 @@ it('主页猫爬架自动定位到最高解锁关，支持连续竖向拖拽与�
   g.tapLabel('↓ 当前关'); g.step(500)
   expect(debug()).toMatchObject({mode:'map',mapPage:6})
   g.tapLabel('关卡23'); await g.settle()
-  expect(debug()).toMatchObject({mode:'puzzle',levelId:23,remainingSec:330})
+  expect(debug()).toMatchObject({mode:'puzzle',levelId:23,remainingSec:210})
   g.tap(28,34); g.tapLabel('返回首页'); expect(debug()).toMatchObject({mode:'map',mapPage:6,hearts:5})
 })
 
@@ -534,11 +534,11 @@ it('顶栏左侧爱心命中补给，右侧余额和两者间隙均不触发补�
 })
 
 it('三档限时生效，侧边栏礼已移除且领养中心常驻猫窝',async()=>{
-  const mid=puzzleGame({...returningSave(),unlockedLevel:9})
+  const mid=puzzleGame({...returningSave(),unlockedLevel:15})
   await mid.settle()
   expect(mid.labels).toContain('04:30')
   expect(debug().remainingSec).toBe(270)
-  const hard=puzzleGame({...returningSave(),unlockedLevel:19})
+  const hard=puzzleGame({...returningSave(),unlockedLevel:40})
   await hard.settle()
   expect(hard.labels).toContain('05:30')
   expect(debug().remainingSec).toBe(330)
@@ -680,12 +680,12 @@ it('首次交互解锁音频并同步静音，点选静默且全场景 click/buy
 })
 
 it('连续合体只播放原速卡榫声和轻触感，棋盘无浮字，非合体移动归零连击',async()=>{
-  const g=puzzleGame({...returningSave(),unlockedLevel:30})
+  const g=puzzleGame({...returningSave(),unlockedLevel:100})
   await g.settle()
-  const x=(col:number)=>13+(col+.5)*364/10, y=(row:number)=>94+(row+.5)*648/10
+  const x=(col:number)=>13+(col+.5)*364/8, y=(row:number)=>94+(row+.5)*648/8
   const tap=(col:number,row:number)=>g.tap(x(col),y(row))
-  // 用同构引擎找出第 30 关顶行前四块 (0,0),(1,0),(2,0),(3,0) 的初始坐标，依次归位触发连续 3 次合体。
-  const sim = new PuzzleEngine(levels[29])
+  // 用同构引擎找出第 100 关顶行前四块 (0,0),(1,0),(2,0),(3,0) 的初始坐标，依次归位触发连续 3 次合体。
+  const sim = new PuzzleEngine(levels[99])
   const movePieceTo = (origId: number, tx: number, ty: number) => {
     const p = sim.pieces[origId]
     const cx = p.curX, cy = p.curY
@@ -730,7 +730,7 @@ it('连续合体只播放原速卡榫声和轻触感，棋盘无浮字，非合�
   g.step(700)
 
   // 5) 随便做一次不会产生新合体的交换（将 (0,0..3) 整组向下移或交换底部两块）-> combo 归零。
-  const a = sim.pieceAt(0, 9)!, b = sim.pieceAt(9, 9)!
+  const a = sim.pieceAt(0, 7)!, b = sim.pieceAt(7, 7)!
   tap(a.curX, a.curY); tap(b.curX, b.curY)
   expect(debug()).toMatchObject({ combo: 0 })
 })
@@ -909,7 +909,7 @@ it('拖动中归零拦住迟到松手，完整观看才续 120 秒，重挑战�
 })
 
 it('短屏最扁的 4×5 关仍为竖卡片，HUD 只展示倒计时与一行入口',async()=>{
-  const g=puzzleGame({...returningSave(),unlockedLevel:3},{
+  const g=puzzleGame({...returningSave(),unlockedLevel:5},{
     screen:()=>({width:390,height:600,dpr:2,left:0,right:390,top:0,bottom:600})
   })
   await g.settle()
@@ -1295,11 +1295,11 @@ it.each([667,844])('%i 高度下地图、图鉴翻页、完整原画、分品种
   })
   await g.settle()
   expect(g.images.length).toBeGreaterThanOrEqual(5)
-  // 顶部栏压缩至 50px 后，同步预取首页原画、3 张水彩小猫贴图与当前视口关卡缩略图（667 屏前 5 关、844 屏前 6 关），不额外加载离屏大图。
+  // 抬高底部导航至 92px 后，同步预取首页原画、3 张水彩小猫贴图与当前视口关卡缩略图（667 屏前 4 关、844 屏前 6 关），不额外加载离屏大图。
   expect(g.loadImage.mock.calls).toEqual([
     [HOME_BG_IMAGE],
     ...HOME_CAT_IMAGES.map(src => [src]),
-    ...levels.slice(0,height===667?5:6).map(level=>[level.image])
+    ...levels.slice(0,height===667?4:6).map(level=>[level.image])
   ])
   expect(g.labels).not.toContain('领养中心')
   g.tapLabel('图鉴'); await g.settle()
@@ -1486,4 +1486,34 @@ it('首页背景原画 ui/home-bg.jpg 预加载一次并缓存，滑动/切页�
   expect(fallback.labels).toContain('关卡1')
   fallback.tapLabel('关卡1'); await fallback.settle()
   expect(debug()).toMatchObject({mode:'puzzle',levelId:1})
+})
+
+it('按住原图在棋盘上 1:1 半透明叠影透视并暂停计时，松手恢复不弹窗；轻点仍开全屏原图',async()=>{
+  const g=puzzleGame({...returningSave(),unlockedLevel:3})
+  await g.settle()
+  expect(g.labels).toContain('按住透视')
+  // 先走一步开启倒计时
+  g.tap(58,175); g.tap(149,175); g.step(600)
+  expect(debug().steps).toBe(1)
+  const beforeSec=debug().remainingSec
+
+  // 按住「原图」超过 150ms：棋盘叠显半透明原图与提示条，且期间倒计时暂停。
+  g.send('down',195,803); g.step(180)
+  expect(debug().modal).toBeNull()
+  expect(g.labels).toContain('原图透视中 · 松手恢复')
+  expect(g.images.length).toBeGreaterThanOrEqual(17) // 16 块拼图 + 1 次全盘半透明原图叠影
+  g.step(5000)
+  expect(debug().remainingSec).toBe(beforeSec)
+
+  // 松手立即关闭透视且不弹出全屏原图弹窗。
+  g.send('up',195,803); g.step()
+  expect(debug().modal).toBeNull()
+  expect(g.labels).not.toContain('原图透视中 · 松手恢复')
+
+  // 快速轻点「原图」（< 150ms）仍正常打开全屏原图预览弹窗。
+  g.send('down',195,803); g.step(40); g.send('up',195,803); g.step()
+  expect(debug().modal).toBe('original')
+  expect(g.labels).toContain('轻点任意处收起原图')
+  g.tap(195,400)
+  expect(debug().modal).toBeNull()
 })

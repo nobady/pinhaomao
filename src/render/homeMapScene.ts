@@ -26,7 +26,7 @@ export const HOME_CAT_IMAGES = [
   'ui/tree-cat-3.png'
 ] as const
 export const MAP_VIEW_TOP = 50
-export const MAP_NAV_H = 68
+export const MAP_NAV_H = 92
 const TREE_TILE_H = 572
 const CARD_W = 148
 const CARD_H = 124
@@ -559,126 +559,131 @@ function drawAmbientDrift(c: Ctx, h: number, now: number, scrollY: number, overP
   }
 }
 
-// 底部导航「可爱猫耳圆角按钮」：
-// 左右（图鉴/猫窝）为一体成型圆萌双猫耳奶白圆角廓形；中间（主页）为饱满温润奶桃胶囊（零虚线）。
-function traceCatEarButtonPath(c: Ctx, r: Rect, withEars: boolean) {
-  const { x, y, w, h } = r
-  const rad = 20
-  const cx = x + w / 2
-  if (!withEars) {
-    c.beginPath()
-    c.moveTo(x + rad, y)
-    c.lineTo(x + w - rad, y)
-    c.quadraticCurveTo(x + w, y, x + w, y + rad)
-    c.lineTo(x + w, y + h - rad)
-    c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
-    c.lineTo(x + rad, y + h)
-    c.quadraticCurveTo(x, y + h, x, y + h - rad)
-    c.lineTo(x, y + rad)
-    c.quadraticCurveTo(x, y, x + rad, y)
-    c.closePath()
-    return
-  }
-
-  // 一体流畅猫耳上沿：左耳弧峰 -> 温和眉心凹弧 -> 右耳弧峰 -> 圆润侧底
-  const earPeakY = y - 10.5
-  const earOuterX = x + 9.5
-  const earInnerX = cx - 15.5
-  const earPeakL = x + 23.5
-  const earPeakR = x + w - 23.5
-  const earInnerR = cx + 15.5
-  const earOuterR = x + w - 9.5
-
+// 底部导航「参考图同款立体双层香槟奶油猫头按钮」：
+// 左右（图鉴/猫窝）为圆鼓鼓软萌猫头剪影（宽颊 + 自然一体圆耳 + 厚实香槟奶油外圈 + 奶白粉晕内枕）；
+// 中间（主页）为同款厚实双层香槟奶油圆枕胶囊（顶部带柔和圆弧小拱丘，完整复刻参考图立体糖果质感）。
+function traceCatHeadSilhouette(c: Ctx, x: number, y: number, w: number, h: number) {
+  // 坐标系 u=0..1（左到右）, v=0..1（耳尖顶到下巴底），严格复刻参考图猫头胖圆脸颊与圆润双耳比例。
+  const px = (u: number) => x + w * u
+  const py = (v: number) => y + h * v
   c.beginPath()
-  c.moveTo(x + rad, y + h)
-  c.quadraticCurveTo(x, y + h, x, y + h - rad)
-  c.lineTo(x, y + 16)
-  c.quadraticCurveTo(x, y + 4.5, earOuterX, y - 0.5)
-  c.quadraticCurveTo(earPeakL - 6, earPeakY, earPeakL, earPeakY)
-  c.quadraticCurveTo(earPeakL + 7.5, earPeakY, earInnerX, y - 0.5)
-  c.quadraticCurveTo(cx, y + 2.5, earInnerR, y - 0.5)
-  c.quadraticCurveTo(earPeakR - 7.5, earPeakY, earPeakR, earPeakY)
-  c.quadraticCurveTo(earPeakR + 6, earPeakY, earOuterR, y - 0.5)
-  c.quadraticCurveTo(x + w, y + 4.5, x + w, y + 16)
-  c.lineTo(x + w, y + h - rad)
-  c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h)
+  // 从左耳尖顺时针绕行：左耳顶 -> 眉心微凹 -> 右耳顶 -> 右胖颊 -> 柔弧下巴 -> 左胖颊 -> 回左耳顶
+  c.moveTo(px(0.22), py(0.03))
+  c.bezierCurveTo(px(0.30), py(0.01), px(0.36), py(0.11), px(0.50), py(0.12))
+  c.bezierCurveTo(px(0.64), py(0.11), px(0.70), py(0.01), px(0.78), py(0.03))
+  c.bezierCurveTo(px(0.86), py(0.05), px(0.88), py(0.20), px(0.92), py(0.30))
+  c.bezierCurveTo(px(1.01), py(0.44), px(1.02), py(0.72), px(0.91), py(0.86))
+  c.bezierCurveTo(px(0.82), py(0.98), px(0.66), py(1.00), px(0.50), py(1.00))
+  c.bezierCurveTo(px(0.34), py(1.00), px(0.18), py(0.98), px(0.09), py(0.86))
+  c.bezierCurveTo(px(-0.02), py(0.72), px(-0.01), py(0.44), px(0.08), py(0.30))
+  c.bezierCurveTo(px(0.12), py(0.20), px(0.14), py(0.05), px(0.22), py(0.03))
+  c.closePath()
+}
+
+function traceCenterPillSilhouette(c: Ctx, x: number, y: number, w: number, h: number) {
+  // 参考图中央「主页」按钮：宽厚圆角软枕，顶部居中带一枚柔和弧丘，与两侧猫耳呼应。
+  const px = (u: number) => x + w * u
+  const py = (v: number) => y + h * v
+  c.beginPath()
+  c.moveTo(px(0.18), py(0.13))
+  c.lineTo(px(0.34), py(0.13))
+  c.bezierCurveTo(px(0.41), py(0.13), px(0.44), py(0.02), px(0.50), py(0.02))
+  c.bezierCurveTo(px(0.56), py(0.02), px(0.59), py(0.13), px(0.66), py(0.13))
+  c.lineTo(px(0.82), py(0.13))
+  c.bezierCurveTo(px(0.96), py(0.13), px(1.00), py(0.27), px(1.00), py(0.56))
+  c.bezierCurveTo(px(1.00), py(0.86), px(0.94), py(1.00), px(0.80), py(1.00))
+  c.lineTo(px(0.20), py(1.00))
+  c.bezierCurveTo(px(0.06), py(1.00), px(0.00), py(0.86), px(0.00), py(0.56))
+  c.bezierCurveTo(px(0.00), py(0.27), px(0.04), py(0.13), px(0.18), py(0.13))
   c.closePath()
 }
 
 function drawCatEarNavButton(c: Ctx, r: Rect, withEars: boolean, active: boolean) {
-  const topCol = active ? '#FFFDFB' : 'rgba(255,253,251,.96)'
-  const botCol = active ? '#FCE3EA' : '#FBF2EE'
-  const rimCol = active ? '#DC859F' : '#DFC0B6'
-  const innerRim = active ? 'rgba(244,175,196,.65)' : 'rgba(235,212,204,.62)'
+  const trace = (bx: number, by: number, bw: number, bh: number) => {
+    if (withEars) traceCatHeadSilhouette(c, bx, by, bw, bh)
+    else traceCenterPillSilhouette(c, bx, by, bw, bh)
+  }
 
-  // 1) 选中态柔和暖粉光晕 + 轻盈投影
+  // 1) 外层立体香槟奶油厚圈 + 柔和桃粉投影（复刻参考图饼干般软糯厚边）
   c.save()
-  c.shadowColor = active ? 'rgba(224,132,160,.36)' : 'rgba(186,144,140,.18)'
-  c.shadowBlur = active ? 12 : 7
-  c.shadowOffsetY = active ? 3 : 2
-  traceCatEarButtonPath(c, r, withEars)
-  c.fillStyle = enamel(c, r.y - 8, r.h + 10, topCol, botCol)
+  c.shadowColor = active ? 'rgba(218,136,128,.34)' : 'rgba(198,144,132,.24)'
+  c.shadowBlur = active ? 13 : 9
+  c.shadowOffsetY = active ? 4.5 : 3.5
+  trace(r.x, r.y, r.w, r.h)
+  const bezelGrad = c.createLinearGradient(0, r.y, 0, r.y + r.h)
+  bezelGrad.addColorStop(0, '#FFF8F0')
+  bezelGrad.addColorStop(.52, active ? '#FBE0C9' : '#F9E4CF')
+  bezelGrad.addColorStop(1, active ? '#F0C7A8' : '#F0CEB3')
+  c.fillStyle = bezelGrad
   c.fill()
   c.restore()
 
-  // 2) 外描边
-  traceCatEarButtonPath(c, r, withEars)
-  c.strokeStyle = rimCol
-  c.lineWidth = active ? 2.0 : 1.55
+  // 外廓清晰暖焦糖柔线描边
+  trace(r.x, r.y, r.w, r.h)
+  c.strokeStyle = active ? '#D49482' : '#D9AA98'
+  c.lineWidth = active ? 1.55 : 1.3
   c.stroke()
 
-  // 3) 精致内描边高光框（呼应参考图绘本双线精致感，零虚线）
-  c.save()
-  c.translate(r.x + r.w / 2, r.y + r.h / 2)
-  c.scale((r.w - 7.5) / r.w, (r.h - 7.5) / r.h)
-  c.translate(-(r.x + r.w / 2), -(r.y + r.h / 2))
-  traceCatEarButtonPath(c, r, withEars)
-  c.strokeStyle = innerRim
-  c.lineWidth = 1.15
+  // 2) 内嵌鼓鼓奶白粉晕软枕芯（均匀内缩 4.2px，完整跟随猫头/圆枕廓形）
+  const padX = 4.2, padY = 4.0
+  const ix = r.x + padX, iy = r.y + padY, iw = r.w - padX * 2, ih = r.h - padY * 2
+  trace(ix, iy, iw, ih)
+  const faceGrad = c.createLinearGradient(0, iy, 0, iy + ih)
+  faceGrad.addColorStop(0, '#FFFFFF')
+  faceGrad.addColorStop(.58, active ? '#FFF7F4' : '#FFFBF8')
+  faceGrad.addColorStop(1, active ? '#FBE3DF' : '#FCECE7')
+  c.fillStyle = faceGrad
+  c.fill()
+
+  // 顶部柔光高光与精致内嵌细描边
+  trace(ix, iy, iw, ih)
+  c.strokeStyle = active ? 'rgba(229,165,152,.78)' : 'rgba(229,186,172,.70)'
+  c.lineWidth = 1.05
   c.stroke()
-  c.restore()
 }
 
-// 底部导航简洁治愈图标（清爽图鉴画框 / 精致主页书签 / 软萌粉色猫爪）。
+// 底部导航简洁治愈图标（暖咖图鉴画框 / 珊瑚粉主页画册书签 / 软萌粉嫩猫爪）。
 function drawNavCatIcon(c: Ctx, kind: 'album' | 'map' | 'home', cx: number, cy: number, active: boolean) {
-  const stroke = active ? '#9B4863' : '#856570'
+  const stroke = active ? '#8E4855' : '#73535D'
   c.save()
   c.translate(cx, cy)
   c.lineJoin = 'round'
   c.lineCap = 'round'
 
   if (kind === 'album') {
-    box(c, -10.5, -8, 21, 16, 3.6, '#FFFDFB', stroke, 1.55)
+    box(c, -10.5, -8, 21, 16, 3.8, active ? '#FFF1EC' : '#FFFDFB', stroke, 1.6)
     c.beginPath()
-    c.moveTo(-7.8, 5.2)
-    c.lineTo(-2.5, -0.4)
-    c.lineTo(1.6, 3.6)
-    c.lineTo(4.8, 0.8)
-    c.lineTo(8.0, 5.2)
+    c.moveTo(-7.6, 5.0)
+    c.lineTo(-2.4, -0.5)
+    c.lineTo(1.7, 3.5)
+    c.lineTo(4.9, 0.7)
+    c.lineTo(8.0, 5.0)
     c.strokeStyle = stroke
-    c.lineWidth = 1.45
-    c.stroke()
-    oval(c, 4.6, -3.8, 1.8, 1.8, '#E995AD')
-  } else if (kind === 'map') {
-    const frameCol = active ? '#D96D86' : '#C97C8E'
-    box(c, -8.5, -9, 17, 18, 3.4, active ? '#FFEBF0' : '#FFF8F6', frameCol, 1.7)
-    c.beginPath()
-    c.moveTo(-1.2, -9)
-    c.lineTo(-1.2, 9)
-    c.strokeStyle = frameCol
     c.lineWidth = 1.5
     c.stroke()
+    oval(c, 4.7, -3.7, 1.8, 1.8, active ? '#E87E8B' : '#E997A2')
+  } else if (kind === 'map') {
+    // 呼应参考图中央按钮的圆润珊瑚粉画册/书签图标
+    const frameCol = active ? '#DF6F75' : '#C97B80'
+    box(c, -9.2, -9.2, 18.4, 18.4, 4.2, active ? '#FFE8E4' : '#FFF7F4', frameCol, 1.75)
     c.beginPath()
-    c.moveTo(2.4, -3.6)
-    c.lineTo(5.6, -3.6)
-    c.moveTo(2.4, 0.4)
-    c.lineTo(5.6, 0.4)
+    c.moveTo(-2.0, -9.2)
+    c.lineTo(-2.0, 9.2)
     c.strokeStyle = frameCol
-    c.lineWidth = 1.3
+    c.lineWidth = 1.55
+    c.stroke()
+    c.beginPath()
+    c.moveTo(1.8, -3.5)
+    c.lineTo(5.8, -3.5)
+    c.moveTo(1.8, 0.8)
+    c.lineTo(5.8, 0.8)
+    c.strokeStyle = frameCol
+    c.lineWidth = 1.35
     c.stroke()
   } else {
-    const padFill = active ? '#F39CB5' : '#F8BCCB'
-    const padStroke = active ? '#C96F8A' : '#DF96A9'
+    // 呼应参考图右侧按钮的饱满软萌粉嫩猫爪
+    const padFill = active ? '#F5A1AF' : '#F8B9C4'
+    const padStroke = active ? '#CE7182' : '#DF92A0'
     const pad = (px: number, py: number, rx: number, ry: number, rot = 0) => {
       c.save()
       c.translate(px, py)
@@ -692,12 +697,51 @@ function drawNavCatIcon(c: Ctx, kind: 'album' | 'map' | 'home', cx: number, cy: 
       c.stroke()
       c.restore()
     }
-    pad(0, 3.5, 6.2, 4.8, 0)
-    pad(-7.0, -2.5, 2.3, 3.0, -0.35)
-    pad(-2.5, -5.6, 2.3, 3.1, -0.1)
-    pad(2.5, -5.6, 2.3, 3.1, 0.1)
-    pad(7.0, -2.5, 2.3, 3.0, 0.35)
+    pad(0, 3.6, 6.4, 4.9, 0)
+    pad(-7.1, -2.5, 2.35, 3.05, -0.35)
+    pad(-2.5, -5.8, 2.35, 3.15, -0.1)
+    pad(2.5, -5.8, 2.35, 3.15, 0.1)
+    pad(7.1, -2.5, 2.35, 3.05, 0.35)
   }
+  c.restore()
+}
+
+// 底部波浪托盘上的镂空淡桃小猫爪印与暖奶毛线球点缀（呼应参考图底栏背景装饰）。
+function drawSoftDockPaw(c: Ctx, x: number, y: number, scale = 1, rot = 0) {
+  c.save()
+  c.translate(x, y); c.rotate(rot); c.scale(scale, scale)
+  const fill = 'rgba(247,209,200,.42)', stroke = 'rgba(218,166,156,.58)'
+  const dot = (px: number, py: number, rx: number, ry: number, a = 0) => {
+    c.save(); c.translate(px, py); c.rotate(a)
+    c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+    c.fillStyle = fill; c.fill()
+    c.strokeStyle = stroke; c.lineWidth = 1; c.stroke()
+    c.restore()
+  }
+  dot(0, 2.6, 4.8, 3.7, 0)
+  dot(-5.4, -2.0, 1.8, 2.3, -0.35)
+  dot(-1.9, -4.4, 1.8, 2.4, -0.1)
+  dot(1.9, -4.4, 1.8, 2.4, 0.1)
+  dot(5.4, -2.0, 1.8, 2.3, 0.35)
+  c.restore()
+}
+
+function drawDockYarnBall(c: Ctx, x: number, y: number) {
+  c.save()
+  c.translate(x, y)
+  c.beginPath()
+  c.moveTo(8, 6); c.quadraticCurveTo(17, 9, 23, 5)
+  c.strokeStyle = 'rgba(222,175,148,.68)'; c.lineWidth = 1.6; c.lineCap = 'round'; c.stroke()
+  oval(c, 0, 0, 9.5, 9.5, '#FBE2CE')
+  c.beginPath(); c.arc(0, 0, 9.5, 0, Math.PI * 2)
+  c.strokeStyle = 'rgba(210,162,138,.72)'; c.lineWidth = 1.2; c.stroke()
+  c.save()
+  c.beginPath(); c.arc(0, 0, 9.2, 0, Math.PI * 2); c.clip()
+  c.strokeStyle = 'rgba(216,166,138,.55)'; c.lineWidth = 1
+  for (const dy of [-4, 0, 4]) {
+    c.beginPath(); c.ellipse(0, dy, 10, 3.2, -0.35, 0, Math.PI * 2); c.stroke()
+  }
+  c.restore()
   c.restore()
 }
 
@@ -1341,40 +1385,65 @@ export class HomeMapScene {
     label(c, page + ' / ' + total, 195, h - 98, 16, macaron.ink, true, 'center', 86)
   }
 
-  private drawBottomNav(c: Ctx, h: number) {
+  private drawBottomNav(c: Ctx, h: number, bounds: Rect) {
     const navTop = h - MAP_NAV_H
-    // 半透明奶油樱粉微玻璃底托，让原画底部的粉色花草轻柔微透（零虚线）。
-    box(
-      c,
-      0,
-      navTop + 10,
-      390,
-      MAP_NAV_H - 10,
-      0,
-      enamel(c, navTop + 10, MAP_NAV_H - 10, 'rgba(255,250,252,.76)', 'rgba(253,233,241,.86)')
-    )
-    c.fillStyle = 'rgba(232,164,184,.72)'
-    c.fillRect(0, navTop + 10, 390, 1.3)
-    c.fillStyle = 'rgba(255,255,255,.86)'
-    c.fillRect(0, navTop + 11.3, 390, 1.2)
-    icon(c, 'paw', 124, h - 9, 11.5, 'rgba(229,148,170,.24)')
-    icon(c, 'paw', 266, h - 9, 11.5, 'rgba(229,148,170,.24)')
+    // 抬高后的粉桃奶油底托：顶沿在 h - 74，两侧轻轻上扬，底部留足 26px 展示毛线球与小猫爪印（严格对标参考图）
+    const shelfY = h - 74
+    const leftX = Math.min(0, bounds.x)
+    const rightX = Math.max(390, bounds.x + bounds.w)
 
-    // 三枚可爱猫耳圆角导航按钮（左右猫耳廓形 + 中间饱满奶桃胶囊，热区保持 0..130 / 130..260 / 260..390）
+    c.save()
+    c.beginPath()
+    c.moveTo(leftX, shelfY - 6)
+    c.quadraticCurveTo(22, shelfY + 1, 56, shelfY)
+    c.lineTo(334, shelfY)
+    c.quadraticCurveTo(368, shelfY + 1, rightX, shelfY - 6)
+    c.lineTo(rightX, bounds.y + bounds.h)
+    c.lineTo(leftX, bounds.y + bounds.h)
+    c.closePath()
+    const dockGrad = c.createLinearGradient(0, shelfY - 6, 0, h)
+    dockGrad.addColorStop(0, 'rgba(255,239,240,.94)')
+    dockGrad.addColorStop(.55, 'rgba(255,227,230,.97)')
+    dockGrad.addColorStop(1, 'rgba(253,217,223,.99)')
+    c.fillStyle = dockGrad
+    c.fill()
+    // 顶部柔和白光丝边 + 淡桃粉细边线
+    c.beginPath()
+    c.moveTo(leftX, shelfY - 6)
+    c.quadraticCurveTo(22, shelfY + 1, 56, shelfY)
+    c.lineTo(334, shelfY)
+    c.quadraticCurveTo(368, shelfY + 1, rightX, shelfY - 6)
+    c.strokeStyle = 'rgba(255,255,255,.94)'
+    c.lineWidth = 2.6
+    c.stroke()
+    c.strokeStyle = 'rgba(229,182,175,.55)'
+    c.lineWidth = 1.0
+    c.stroke()
+    c.restore()
+
+    // 底栏下方留白区的装饰周边：左下暖奶毛线球 + 居中对称双淡桃猫爪 + 两侧小星光
+    drawDockYarnBall(c, 26, h - 13)
+    drawSoftDockPaw(c, 117, h - 13, 1.08, -0.08)
+    drawSoftDockPaw(c, 273, h - 13, 1.08, 0.08)
+    sparkle(c, 10, h - 25, 4.2, 'rgba(255,244,210,.92)')
+    sparkle(c, 379, h - 15, 4.6, 'rgba(255,244,210,.92)')
+    oval(c, 355, h - 24, 2.2, 2.2, 'rgba(255,255,255,.78)')
+
+    // 三枚抬高后的立体双层香槟奶油按钮（耳尖探出底托顶沿，底部高于屏底 26px，热区保持 0..130 / 130..260 / 260..390）
     const baseRects: readonly Rect[] = [
-      { x: 14, y: navTop + 12, w: 98, h: 48 },
-      { x: 134, y: navTop + 9, w: 122, h: 52 },
-      { x: 278, y: navTop + 12, w: 98, h: 48 }
+      { x: 18, y: navTop + 2, w: 96, h: 64 },
+      { x: 136, y: navTop + 1, w: 118, h: 64 },
+      { x: 276, y: navTop + 2, w: 96, h: 64 }
     ]
     const titles = ['图鉴', '主页', '猫窝'] as const
     navigation.forEach((name, i) => {
       const active = name === this.section
       const base = baseRects[i]
-      const r: Rect = active ? { x: base.x, y: base.y - 2.5, w: base.w, h: base.h } : base
+      const r: Rect = active ? { x: base.x, y: base.y - 2, w: base.w, h: base.h } : base
       drawCatEarNavButton(c, r, i !== 1, active)
       const cx = r.x + r.w / 2
-      drawNavCatIcon(c, name, cx, r.y + (i === 1 ? 17.5 : 16.5), active)
-      label(c, titles[i], cx, r.y + (i === 1 ? 39 : 37), i === 1 ? 14 : 13.5, active ? '#7D3B53' : '#7C5D68', true, 'center')
+      drawNavCatIcon(c, name, cx, r.y + (i === 1 ? 26 : 25.5), active)
+      label(c, titles[i], cx, r.y + (i === 1 ? 47.5 : 46.5), i === 1 ? 15 : 14.5, active ? '#6F3D49' : '#71515B', true, 'center')
     })
   }
 
@@ -1397,7 +1466,7 @@ export class HomeMapScene {
       this.drawTopHud(c, now)
     }
 
-    this.drawBottomNav(c, h)
+    this.drawBottomNav(c, h, bounds)
 
     if (this.artwork) {
       const l = this.artwork

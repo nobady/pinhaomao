@@ -81,6 +81,8 @@ export class PuzzleScene {
   board!: Pose
   height = 844
   selected?: Piece
+  peekOriginal = false
+  peekSince = 0
   private pending?: {piece: Piece; start: Point}
   image?: HTMLImageElement
   imageFailed = false
@@ -135,6 +137,7 @@ export class PuzzleScene {
     const width=Math.min(364, cellH*this.level.cols/1.30)
     this.board = {x:(390-width)/2, y:94, cellW:width/this.level.cols, cellH}
     this.pending = this.drag = this.selected = this.transition = undefined
+    this.peekOriginal = false
     this.ripples = []
     this.shake = undefined
   }
@@ -154,6 +157,7 @@ export class PuzzleScene {
     if (this.modal) return false
     return !!this.transition
       || (!!this.drag && now - this.drag.since < 180)
+      || (this.peekOriginal && now - this.peekSince < 220)
       || this.winTime !== undefined
       || this.ripples.some(r => now < r.start + r.duration)
       || (!!this.shake && now < this.shake.start + this.shake.duration)
@@ -518,6 +522,22 @@ export class PuzzleScene {
       this.paintGroup(c,group,offset,liftPop(now-since))
     }
     this.drawRipples(c, now)
+    if (this.peekOriginal && this.image) {
+      const fade = Math.min(1, Math.max(0, (now - this.peekSince) / 140))
+      c.save()
+      box(c, x, y, w, h, 6, '')
+      c.clip()
+      c.globalAlpha = 0.36 * fade
+      this.coverImage(c, x, y, w, h)
+      c.restore()
+      box(c, x, y, w, h, 6, '', `rgba(107,160,199,${(0.85 * fade).toFixed(2)})`, 2.4)
+      c.save()
+      c.globalAlpha = fade
+      const pillW = 152, pillH = 24, px = x + (w - pillW) / 2, py = y + 10
+      box(c, px, py, pillW, pillH, 12, 'rgba(43,74,99,.78)', 'rgba(255,255,255,.75)', 1)
+      label(c, '原图透视中 · 松手恢复', x + w / 2, py + pillH / 2 + .5, 11.5, '#FFFFFF', true, 'center')
+      c.restore()
+    }
   }
   private drawVictoryOverlay(c: Ctx, now: number) {
     if (this.winTime === undefined || this.modal) return
@@ -664,7 +684,7 @@ export class PuzzleScene {
     }
     if (this.modal==='reward') {
       // 暗罩下仅保留已完成的画面，避免旧顶栏和功能坞与结算按钮重叠。
-      this.drawReward(c,bounds,now)
+      this.drawReward(c,bounds,now,pressed)
       c.restore()
       return
     }
@@ -793,10 +813,11 @@ export class PuzzleScene {
       c.save(); c.translate(cx-25,y+h/2); c.scale(.74,.74); toolArt(c,tool.action,0,0); c.restore()
       label(c,tool.title,cx+15,y+h/2+.5,16,tool.ink,true,'center')
       const badge=tool.action==='hint'?(this.save.hintsLeft?String(this.save.hintsLeft):'广告+2'):
-        tool.action==='magnet'?(this.save.magnetsLeft?String(this.save.magnetsLeft):'广告+1'):''
+        tool.action==='magnet'?(this.save.magnetsLeft?String(this.save.magnetsLeft):'广告+1'):
+        tool.action==='original'?'按住透视':''
       if (badge) {
         const bw=Math.max(22,badge.length*6.8+11), bx=rect.x+rect.w-bw
-        box(c,bx,y-4,bw,16,8,macaron.coral,'#FFF9F2',1.3)
+        box(c,bx,y-4,bw,16,8,tool.action==='original'?'#5D98C4':macaron.coral,'#FFF9F2',1.3)
         label(c,badge,bx+bw/2,y+4,10,macaron.white,true,'center',bw-5)
       }
     })
@@ -837,7 +858,193 @@ export class PuzzleScene {
   }
   private get rewardScale() { return Math.min(1,this.height/740) }
 
-  private drawReward(c: Ctx, bounds: Rect, now: number) {
+  private drawRibbonBow(c: Ctx, x: number, y: number, scale = 1, rot = 0) {
+    c.save()
+    c.translate(x, y); c.rotate(rot); c.scale(scale, scale)
+    // 飘带尾
+    for (const side of [-1, 1]) {
+      c.beginPath()
+      c.moveTo(side * 2, 3)
+      c.quadraticCurveTo(side * 10, 14, side * 14, 21)
+      c.lineTo(side * 7, 19); c.lineTo(side * 4, 23)
+      c.quadraticCurveTo(side * 2, 13, 0, 4)
+      c.closePath()
+      c.fillStyle = '#F7A4B8'; c.fill()
+      c.strokeStyle = '#C96F86'; c.lineWidth = 1.1; c.stroke()
+    }
+    // 左右蝴蝶结耳
+    for (const side of [-1, 1]) {
+      c.beginPath()
+      c.moveTo(0, 0)
+      c.bezierCurveTo(side * 12, -13, side * 22, -4, side * 17, 6)
+      c.bezierCurveTo(side * 13, 12, side * 4, 6, 0, 2)
+      c.closePath()
+      c.fillStyle = '#FFC2D1'; c.fill()
+      c.strokeStyle = '#C96F86'; c.lineWidth = 1.2; c.stroke()
+    }
+    oval(c, 0, 1, 4.2, 4.2, '#FF8FA8')
+    c.beginPath(); c.arc(0, 1, 4.2, 0, Math.PI * 2); c.strokeStyle = '#C96F86'; c.lineWidth = 1; c.stroke()
+    // 挂在蝴蝶结下的金色迷你小铃铛
+    oval(c, 0, 11, 5.2, 5.2, macaron.starGold)
+    c.beginPath(); c.arc(0, 11, 5.2, 0, Math.PI * 2); c.strokeStyle = '#C48E2E'; c.lineWidth = 1.1; c.stroke()
+    oval(c, -1.6, 9.2, 1.5, 1.1, 'rgba(255,255,255,.85)')
+    c.beginPath(); c.moveTo(-3.2, 12.2); c.lineTo(3.2, 12.2); c.strokeStyle = '#B57B1C'; c.lineWidth = 1; c.stroke()
+    c.restore()
+  }
+
+  private drawYarnProp(c: Ctx, x: number, y: number, now: number) {
+    const sway = Math.sin(now / 700) * 0.08
+    c.save()
+    c.translate(x, y); c.rotate(sway)
+    // 俏皮绕出的毛线尾
+    c.beginPath()
+    c.moveTo(-12, 11)
+    c.bezierCurveTo(-24, 16, -28, 4, -18, -2)
+    c.strokeStyle = '#F7A8C4'; c.lineWidth = 2.6; c.lineCap = 'round'; c.stroke()
+    // 软萌马卡龙粉紫毛线球本体
+    oval(c, 0, 2, 15.5, 15.5, 'rgba(54,36,72,.28)')
+    const g = c.createRadialGradient(-5, -5, 2, 0, 0, 16)
+    g.addColorStop(0, '#FFD8E6'); g.addColorStop(.55, '#F5A9C7'); g.addColorStop(1, '#D384AD')
+    c.beginPath(); c.arc(0, 0, 15, 0, Math.PI * 2); c.fillStyle = g; c.fill()
+    c.save()
+    c.beginPath(); c.arc(0, 0, 15, 0, Math.PI * 2); c.clip()
+    c.strokeStyle = 'rgba(255,250,252,.65)'; c.lineWidth = 1.5
+    for (const [rx, ry, a] of [[0, -6, -.35], [2, 2, -.35], [4, 9, -.35], [-6, 1, .65], [3, -2, .65]] as const) {
+      c.save(); c.translate(rx, ry); c.rotate(a)
+      c.beginPath(); c.ellipse(0, 0, 15, 5.5, 0, 0, Math.PI * 2); c.stroke()
+      c.restore()
+    }
+    c.restore()
+    c.beginPath(); c.arc(0, 0, 15, 0, Math.PI * 2); c.strokeStyle = '#BA6F99'; c.lineWidth = 1.4; c.stroke()
+    oval(c, -5, -6, 3.2, 2, 'rgba(255,255,255,.78)')
+    icon(c, 'paw', 14, -13, 11, 'rgba(255,232,238,.82)')
+    c.restore()
+  }
+
+  private drawFishCookieProp(c: Ctx, x: number, y: number, now: number) {
+    const bob = Math.sin(now / 620 + 1.2) * 2.5
+    c.save()
+    c.translate(x, y + bob); c.rotate(-0.14)
+    // 金黄香脆小鱼干饼干周边
+    c.save()
+    c.shadowColor = 'rgba(54,36,72,.30)'; c.shadowBlur = 8; c.shadowOffsetY = 3
+    c.beginPath()
+    c.ellipse(-2, 0, 16, 10.5, 0, 0, Math.PI * 2)
+    c.moveTo(11, 0); c.lineTo(22, -9); c.quadraticCurveTo(18, 0, 22, 9); c.closePath()
+    const g = c.createLinearGradient(0, -11, 0, 11)
+    g.addColorStop(0, '#FFF0B8'); g.addColorStop(.55, '#F9C96B'); g.addColorStop(1, '#E29E44')
+    c.fillStyle = g; c.fill()
+    c.strokeStyle = '#B9782D'; c.lineWidth = 1.4; c.stroke()
+    c.restore()
+    // 饼干微笑小脸与糖霜点缀
+    oval(c, -9, -1.5, 1.8, 1.8, macaron.ink)
+    oval(c, -11.5, 2.2, 2.2, 1.3, 'rgba(242,135,146,.72)')
+    c.beginPath(); c.arc(-6, 1.2, 2.2, .15 * Math.PI, .85 * Math.PI); c.strokeStyle = macaron.ink; c.lineWidth = 1.1; c.stroke()
+    c.beginPath(); c.arc(2, 0, 4.5, -.4 * Math.PI, .4 * Math.PI); c.strokeStyle = 'rgba(255,250,235,.72)'; c.lineWidth = 1.4; c.stroke()
+    heart(c, 13, -15, 5.5, macaron.coralSoft)
+    sparkle(c, -17, -11, 5, macaron.white)
+    c.restore()
+  }
+
+  private drawCatEarButton(
+    c: Ctx, r: Rect, caption: string,
+    top: string, bottom: string, rim: string, ink: string,
+    opts: {
+      now: number
+      pressed?: boolean
+      pulse?: boolean
+      video?: boolean
+      leftIcon?: 'paw' | 'heart' | 'fish'
+      earInner?: string
+      whiskers?: boolean
+    }
+  ) {
+    const down = opts.pressed ? 2.5 : 0
+    const breathe = opts.pulse && !opts.pressed ? 1 + 0.014 * Math.sin(opts.now / 300) : 1
+    const cx = r.x + r.w / 2, cy = r.y + r.h / 2 + down
+    c.save()
+    c.translate(cx, cy); c.scale(breathe, breathe); c.translate(-cx, -cy)
+    const br: Rect = { x: r.x, y: r.y + down, w: r.w, h: r.h }
+
+    // 按钮顶部一对圆润软萌小猫耳
+    const earOffset = Math.min(34, r.w * 0.24)
+    const earWiggle = Math.sin(opts.now / 520 + r.x * 0.03) * 0.05
+    for (const side of [-1, 1]) {
+      const ex = cx + side * (r.w / 2 - earOffset), ey = br.y + 5
+      c.save()
+      c.translate(ex, ey); c.rotate(side * (0.14 + earWiggle))
+      c.beginPath()
+      c.moveTo(-13, 2)
+      c.quadraticCurveTo(-5, -16, 0, -15)
+      c.quadraticCurveTo(5, -16, 13, 2)
+      c.closePath()
+      c.fillStyle = top; c.fill()
+      c.strokeStyle = rim; c.lineWidth = 1.8; c.stroke()
+      // 粉嫩内耳肉垫色
+      c.beginPath()
+      c.moveTo(-7, 0)
+      c.quadraticCurveTo(-2, -9.5, 0, -9)
+      c.quadraticCurveTo(2, -9.5, 7, 0)
+      c.closePath()
+      c.fillStyle = opts.earInner ?? '#F8B6C8'; c.fill()
+      c.restore()
+    }
+
+    // 饱满糖果软胶囊底座 + 内部奶油高光描边 + 顶部反光糖霜点
+    const radius = Math.min(24, Math.floor(br.h / 2))
+    raised(c, br, radius, top, bottom, rim, Math.max(2, 5 - down))
+    box(c, br.x + 3.5, br.y + 3.5, br.w - 7, br.h - 7, Math.max(10, radius - 3), '', 'rgba(255,255,255,.72)', 1.3)
+    oval(c, br.x + 22, br.y + 9.5, 8.5, 2.5, 'rgba(255,255,255,.65)')
+    oval(c, br.x + 35, br.y + 9.5, 2.4, 2.0, 'rgba(255,255,255,.65)')
+
+    // 主按钮左右脸颊可爱小猫胡须点缀
+    if (opts.whiskers) {
+      c.save()
+      c.strokeStyle = 'rgba(255,252,248,.78)'; c.lineWidth = 1.5; c.lineCap = 'round'
+      for (const side of [-1, 1]) {
+        const wx = side < 0 ? br.x + 6 : br.x + br.w - 6
+        c.beginPath()
+        c.moveTo(wx, cy - 4); c.lineTo(wx + side * 8, cy - 6.5)
+        c.moveTo(wx, cy + 3); c.lineTo(wx + side * 8, cy + 4.5)
+        c.stroke()
+      }
+      c.restore()
+    }
+
+    // 右下角柔和猫爪/小鱼干暗纹装饰
+    c.save()
+    c.globalAlpha = 0.22
+    icon(c, opts.video ? 'fish' : 'paw', br.x + br.w - 19, br.y + br.h - 15, 16, ink)
+    c.restore()
+
+    let textShift = 0
+    if (opts.video) {
+      box(c, br.x + 15, cy - 9, 22, 18, 6, macaron.white, rim, 1.1)
+      c.beginPath(); c.moveTo(br.x + 23, cy - 4.5); c.lineTo(br.x + 31, cy); c.lineTo(br.x + 23, cy + 4.5)
+      c.closePath(); c.fillStyle = '#5E9A5B'; c.fill()
+      textShift = 10
+    } else if (opts.leftIcon === 'paw') {
+      oval(c, br.x + 24, cy, 11.5, 11.5, 'rgba(255,255,255,.62)')
+      icon(c, 'paw', br.x + 24, cy + .5, 14, macaron.coral)
+      textShift = 10
+    } else if (opts.leftIcon === 'heart') {
+      oval(c, br.x + 25, cy, 10.5, 10.5, 'rgba(255,255,255,.58)')
+      heart(c, br.x + 25, cy + .5, 6.2, macaron.coralSoft)
+      textShift = 9
+    } else if (opts.leftIcon === 'fish') {
+      oval(c, br.x + 24, cy, 11, 11, 'rgba(255,255,255,.58)')
+      icon(c, 'fish', br.x + 24, cy, 14, ink)
+      textShift = 10
+    }
+
+    label(c, caption, br.x + br.w / 2 + textShift, cy + .5, 18.5, ink, true, 'center', br.w - (textShift ? 46 : 22))
+    if (opts.pulse) {
+      sparkle(c, br.x + br.w - 14, br.y + 8, 5 + Math.sin(opts.now / 260), macaron.white)
+    }
+    c.restore()
+  }
+
+  private drawReward(c: Ctx, bounds: Rect, now: number, pressed?: string) {
     const age=Math.max(0,now-(this.rewardOpenedAt??now))
     const fade=progress(age,220)
     // 马卡龙水墨暮色半透背景（柔和薰衣草墨紫渐变 + 奶桃/薄荷/天蓝水彩光晕）。
@@ -895,7 +1102,29 @@ export class PuzzleScene {
     c.fillStyle=titleGrad; c.fillText('通关成功',0,0)
     c.restore()
 
-    // 无白边满幅圆角完整原画 + 柔和外阴影 + 光泽扫光 + 顶沿欢呼软萌小猫头。
+    // 左右探头应援的小萌猫伙伴（陪着主角一起鼓掌庆祝通关）
+    const mascot = this.mascotBreed()
+    const cheers = breeds.filter(b => b.id !== mascot.id)
+    const leftBuddy = cheers[0] ?? breeds[0]
+    const rightBuddy = cheers[1] ?? breeds[2] ?? breeds[0]
+    const buddyBobL = Math.sin(now / 420) * 3.5
+    const buddyBobR = Math.sin(now / 420 + 1.8) * 3.5
+    c.save()
+    c.translate(44, 386 + buddyBobL); c.rotate(0.12)
+    catFace(c, leftBuddy, 0, 0, .25, now, 'pet')
+    this.drawMiniPaw(c, 16, 12, 6, 4.4)
+    heart(c, -8, -28, 5.2, macaron.coralSoft)
+    sparkle(c, 14, -24, 4.2, macaron.starGold)
+    c.restore()
+    c.save()
+    c.translate(346, 336 + buddyBobR); c.rotate(-0.12)
+    catFace(c, rightBuddy, 0, 0, .25, now, 'pet')
+    this.drawMiniPaw(c, -16, 12, 6, 4.4)
+    heart(c, 10, -28, 5.2, macaron.peachLight)
+    sparkle(c, -14, -22, 4.5, macaron.white)
+    c.restore()
+
+    // 无白边满幅圆角完整原画 + 柔和外阴影 + 奶油柔金细框 + 蝴蝶结小铃铛与顶部欢呼软萌小猫头。
     c.save(); c.translate(195,322)
     const zoom=springScale(progress(age,460),.78,1.035)
     c.scale(zoom,zoom)
@@ -909,8 +1138,14 @@ export class PuzzleScene {
     this.coverImage(c,-112,-168,224,336)
     this.drawSheenBand(c,-112,-168,224,336,Math.min(1,((age+260)%3100)/1150),.38)
     c.restore()
+    box(c,-112,-168,224,336,12,'','rgba(255,244,230,.82)',2.2)
+    // 左上角奶油粉蝴蝶结+小铃铛、右下角粉嫩小肉垫贴纸
+    this.drawRibbonBow(c, -104, -158, .88, -0.32 + Math.sin(now / 650) * 0.05)
+    oval(c, 102, 158, 13, 13, '#FFF5EC')
+    box(c, 89, 145, 26, 26, 13, '', '#F2B8C6', 1.4)
+    icon(c, 'paw', 102, 158.5, 14, macaron.coralSoft)
     // 顶部欢呼小猫头 + 粉嫩小肉垫 + 马卡龙星光
-    catFace(c,this.mascotBreed(),0,-172,.37,now,'pet')
+    catFace(c,mascot,0,-172,.37,now,'pet')
     this.drawMiniPaw(c,-26,-162,7.5,5.5)
     this.drawMiniPaw(c,26,-162,7.5,5.5)
     sparkle(c,-44,-184,5.5,macaron.starGold)
@@ -921,36 +1156,42 @@ export class PuzzleScene {
     const count=(n:number,elapsed:number)=>Math.round(n*(1-(1-progress(elapsed,600))**3))
     const extra=this.multiClaimedAt===undefined?0:this.prize*4
     const shown=count(this.prize,age)+count(extra,now-(this.multiClaimedAt??now))
+    // 柔和奶白半透奖励托盘胶囊 + 两侧迷你小猫爪
+    box(c,62,506,266,40,20,'rgba(255,247,241,.17)','rgba(255,233,222,.46)',1.2)
+    icon(c,'paw',77,526,12,'rgba(255,222,228,.55)')
+    icon(c,'paw',313,526,12,'rgba(255,222,228,.55)')
     if (this.prize) {
       oval(c,109,526,14.5,14.5,macaron.starGold); oval(c,109,526,12,12,'#F5BD52')
       icon(c,'fish',109,526,20,macaron.ink)
       sparkle(c,119,514,4+Math.sin(now/180),macaron.white)
       label(c,'+'+shown,160,527,29,macaron.white,true,'center',78)
       if (this.itemAwarded) {
-        box(c,204,512,106,30,15,enamel(c,512,30,macaron.peachLight,macaron.lemonLight),macaron.coralSoft,1.3)
-        label(c,'· '+this.level.item+' ×1',257,527,14,macaron.ink,true,'center',98)
+        box(c,200,511,106,30,15,enamel(c,511,30,macaron.peachLight,macaron.lemonLight),macaron.coralSoft,1.3)
+        label(c,'· '+this.level.item+' ×1',253,526.5,14,macaron.ink,true,'center',96)
       }
       // 原有固定掉落角标独立保留，同名零食也让玩家看清额外的一份。
-      if (this.extraSnack) label(c,'亲密加赠 · '+this.extraSnack+' ×1',195,552,14,macaron.lemonLight,true,'center')
-    } else label(c,'本关首通奖励已领取',195,527,18,macaron.peachLight,true,'center')
+      if (this.extraSnack) label(c,'亲密加赠 · '+this.extraSnack+' ×1',195,551,13.5,macaron.lemonLight,true,'center')
+    } else label(c,'本关首通奖励已领取',195,526.5,17,macaron.peachLight,true,'center')
+
+    // 可爱猫咪主题糖果按钮（顶部猫耳 + 奶油高光 + 肉垫/爱心/小鱼干萌系元素）
     const active=this.prize>0 && this.multiClaimedAt===undefined
-    const button=(r:Rect,caption:string,top:string,bottom:string,rim:string,ink:string,video=false)=>{
-      raised(c,r,18,top,bottom,rim,5)
-      box(c,r.x+4,r.y+4,r.w-8,r.h-8,14,'','rgba(255,255,255,.68)',1.2)
-      const cy=r.y+r.h/2
-      if (video) {
-        box(c,r.x+15,cy-8,20,16,4,macaron.white)
-        c.beginPath(); c.moveTo(r.x+22,cy-4); c.lineTo(r.x+29,cy); c.lineTo(r.x+22,cy+4)
-        c.closePath(); c.fillStyle='#5E9A5B'; c.fill()
-      }
-      label(c,caption,r.x+r.w/2+(video?10:0),cy,19,ink,true,'center',r.w-(video?45:20))
-    }
-    button(multiButton,this.multiClaimedAt!==undefined?'已五倍领取 ✓':'五倍领取',
-      active?macaron.mintLight:'#E2D7E6',active?'#A8DC94':'#C8BBD0',active?'#6BA668':'#978AA3',
-      active?'#2D5237':macaron.inkSoft,active)
-    button(nextButton,this.firstAdoption?'领养小猫':this.level.id===levels.length?'返回主页':'下一关',
-      macaron.lemonLight,macaron.peach,'#D88D80',macaron.ink)
-    button(shareButton,'分享录屏',macaron.skyLight,macaron.sky,'#70A4CC','#2D4A64')
+    this.drawCatEarButton(c, multiButton,
+      this.multiClaimedAt!==undefined?'已五倍领取 ✓':'五倍领取',
+      active?macaron.mintLight:'#E2D7E6', active?'#A8DC94':'#C8BBD0', active?'#6BA668':'#978AA3',
+      active?'#2D5237':macaron.inkSoft,
+      { now, pressed: pressed==='multi', video: active, earInner: active?'#F9C2CF':'#DFC6D4' })
+    this.drawCatEarButton(c, nextButton,
+      this.firstAdoption?'领养小猫':this.level.id===levels.length?'返回主页':'下一关',
+      macaron.lemonLight, macaron.peach, '#D88D80', macaron.ink,
+      { now, pressed: pressed==='next' || pressed==='adoption' || pressed==='reward-levels',
+        pulse: true, leftIcon: 'paw', earInner: '#FF9EB5', whiskers: true })
+    this.drawCatEarButton(c, shareButton,
+      '分享录屏',
+      macaron.skyLight, macaron.sky, '#70A4CC', '#2D4A64',
+      { now, pressed: pressed==='share', leftIcon: 'heart', earInner: '#F9BACB' })
+    // 分享按钮两侧的可爱猫咪小周边：左侧粉紫毛线球、右侧金黄小鱼干饼干
+    this.drawYarnProp(c, 58, 667, now)
+    this.drawFishCookieProp(c, 330, 667, now)
     if (this.rewardNote) label(c,this.rewardNote,195,718,14,macaron.lemonLight,false,'center')
     c.restore()
     if (this.multiClaimedAt!==undefined) {
@@ -964,7 +1205,18 @@ export class PuzzleScene {
         oval(c,x,y,7,7,macaron.starGold); icon(c,'fish',x,y,10,macaron.ink)
       }
     }
+    // 左上角猫耳返回圆钮（与设置页猫耳视觉统一）
+    for (const side of [-1, 1]) {
+      c.save()
+      c.translate(37 + side * 12, 16)
+      c.beginPath()
+      c.moveTo(-6, 4); c.quadraticCurveTo(0, -8, side * 3, -7); c.quadraticCurveTo(6, -5, 6, 4); c.closePath()
+      c.fillStyle = macaron.peachLight; c.fill()
+      c.strokeStyle = '#B28EC1'; c.lineWidth = 1.2; c.stroke()
+      c.restore()
+    }
     raised(c,rewardBack,22,macaron.peachLight,macaron.taro,'#B28EC1',3)
+    oval(c,29,21,3.2,2,'rgba(255,255,255,.65)')
     c.save(); c.translate(37,34); c.scale(-1,1); icon(c,'arrow',0,0,22,macaron.ink); c.restore()
     raised(c,{x:69,y:17,w:94,h:32},16,macaron.lemonLight,macaron.lemon,'#D7BC69',2)
     icon(c,'fish',88,33,20,macaron.ink)

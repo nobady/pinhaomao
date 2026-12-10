@@ -5,10 +5,10 @@ export const chapters = [
   '秋日烘焙', '冬日暖炉', '猫咪街巷', '云端奇旅', '殿堂典藏'
 ]
 
-// 按关卡方块数（cols * rows）分三档限时：
-// 正常（<= 42 块，1–8 关）：210 秒（3 分半 / 03:30）
-// 中等（43–72 块，9–18 关）：270 秒（4 分半 / 04:30）
-// 高难（>= 73 块，19–100 关）：330 秒（5 分半 / 05:30）
+// 按关卡方块数（cols * rows）分三档限时，给休闲玩家更充裕的观察与思考时间：
+// 轻松（<= 25 块，3×3 / 4×4 / 4×5 / 5×5）：210 秒（3 分半 / 03:30）
+// 进阶（26–42 块，5×6 / 6×6 / 6×7）：270 秒（4 分半 / 04:30）
+// 挑战（>= 43 块，7×7 / 7×8 / 8×8）：330 秒（5 分半 / 05:30）
 export const NORMAL_LEVEL_TIME_SEC = 210
 export const MEDIUM_LEVEL_TIME_SEC = 270
 export const HARD_LEVEL_TIME_SEC = 330
@@ -16,8 +16,8 @@ export const DEFAULT_LEVEL_TIME_SEC = NORMAL_LEVEL_TIME_SEC
 
 export function levelTimeLimitSec(cols: number, rows: number): number {
   const count = cols * rows
-  if (count <= 42) return NORMAL_LEVEL_TIME_SEC
-  if (count <= 72) return MEDIUM_LEVEL_TIME_SEC
+  if (count <= 25) return NORMAL_LEVEL_TIME_SEC
+  if (count <= 42) return MEDIUM_LEVEL_TIME_SEC
   return HARD_LEVEL_TIME_SEC
 }
 
@@ -52,40 +52,61 @@ const extendedItems = [
   '彩虹编织毯', '木质猫爬架', '暖阳吊篮', '花架绿植', '彩旗吊灯'
 ]
 
-// 前 30 关保持原有关卡编号、名称、梯度与掉落不变，确保老存档无缝沿用；全 100 关按方块数三档限时（210s / 270s / 330s）。
+// 波浪式网格节奏（每章起伏穿插轻松爽关，章末设小高潮/典藏挑战，告别手机端过密的 10×10 蚂蚁块）：
+// 第 4–6 章（31–60 关）常规波浪模板与章末 Boss
+const midWave: Array<[number, number]> = [
+  [5, 5], [5, 6], [6, 6], [4, 5], [6, 6], [6, 7], [5, 5], [6, 7], [6, 6]
+]
+// 第 7–10 章（61–100 关）进阶波浪模板与章末典藏 Boss（上限 8×8 = 64 块）
+const lateWave: Array<[number, number]> = [
+  [5, 6], [6, 6], [6, 7], [5, 5], [6, 7], [7, 7], [5, 6], [7, 7], [6, 7]
+]
+const chapterBossGrids: Array<[number, number]> = [
+  [7, 7], [7, 7], [7, 8], [7, 8], [8, 8], [8, 8], [8, 8]
+]
+
+// 前 30 关保持原有编号、名称与掉落不变，升级为更舒缓的波浪式块数节奏；全 100 关三档限时（210s / 270s / 330s）。
 export const levels: Level[] = [
+  // 第一章·暖阳初遇（1–10 关：9 → 9 → 16 → 16 → 20 → 16爽关 → 20 → 20 → 25小高潮 → 20收尾）
   level(1, '初见小猫', 3, 3, '猫条'),
-  level(2, '鱼干下午茶', 4, 4, '小鱼干零食'),
-  level(3, '布偶花房', 4, 5, '冻干'),
-  level(4, '奶牛猫书房', 5, 5, '毛线球'),
-  level(5, '暹罗甜品师', 5, 6, '逗猫棒'),
-  level(6, '猫猫温泉日', 6, 6, '蝴蝶结'),
-  level(7, '雨夜猫咪书店', 6, 6, '软垫'),
-  level(8, '猫咪野餐日', 6, 7, '草帽'),
-  level(9, '豪华猫爬架乐园', 7, 7, '项圈'),
-  level(10, '星夜猫咪咖啡馆', 7, 7, '小橘帽'),
-  level(11, '窗台午睡', 7, 7, '猫条'),
-  level(12, '鱼铺小掌柜', 7, 8, '小领结'),
-  level(13, '绣球花下', 7, 8, '蝴蝶结'),
-  level(14, '藏书捉迷藏', 8, 8, '毛线球'),
-  level(15, '草莓茶会', 8, 8, '草莓披风'),
-  level(16, '泡汤小憩', 8, 8, '冻干'),
-  level(17, '雨后寻书', 8, 9, '逗猫棒'),
-  level(18, '草地追蝶', 8, 9, '草帽'),
-  level(19, '高台瞭望', 9, 9, '软垫'),
-  level(20, '黄昏咖啡座', 9, 9, '小橘帽'),
-  level(21, '月下初逢', 9, 9, '项圈'),
-  level(22, '银河鱼市', 9, 9, '冻干'),
-  level(23, '夜兰花房', 9, 10, '草莓披风'),
-  level(24, '星图藏书阁', 9, 10, '小领结'),
-  level(25, '月光甜点师', 9, 10, '蝴蝶结'),
-  level(26, '流星温泉', 10, 10, '软垫'),
-  level(27, '夜读守望者', 10, 10, '项圈'),
-  level(28, '逐星原野', 10, 10, '草帽'),
-  level(29, '云端猫城', 10, 10, '草莓披风'),
-  level(30, '星夜典藏馆', 10, 10, '小橘帽'),
+  level(2, '鱼干下午茶', 3, 3, '小鱼干零食'),
+  level(3, '布偶花房', 4, 4, '冻干'),
+  level(4, '奶牛猫书房', 4, 4, '毛线球'),
+  level(5, '暹罗甜品师', 4, 5, '逗猫棒'),
+  level(6, '猫猫温泉日', 4, 4, '蝴蝶结'),
+  level(7, '雨夜猫咪书店', 4, 5, '软垫'),
+  level(8, '猫咪野餐日', 4, 5, '草帽'),
+  level(9, '豪华猫爬架乐园', 5, 5, '项圈'),
+  level(10, '星夜猫咪咖啡馆', 4, 5, '小橘帽'),
+  // 第二章·午后喵趣（11–20 关：16–30 块波浪，穿插 3 关轻松爽关）
+  level(11, '窗台午睡', 4, 5, '猫条'),
+  level(12, '鱼铺小掌柜', 5, 5, '小领结'),
+  level(13, '绣球花下', 5, 5, '蝴蝶结'),
+  level(14, '藏书捉迷藏', 4, 4, '毛线球'),
+  level(15, '草莓茶会', 5, 6, '草莓披风'),
+  level(16, '泡汤小憩', 4, 5, '冻干'),
+  level(17, '雨后寻书', 5, 5, '逗猫棒'),
+  level(18, '草地追蝶', 5, 6, '草帽'),
+  level(19, '高台瞭望', 4, 5, '软垫'),
+  level(20, '黄昏咖啡座', 5, 6, '小橘帽'),
+  // 第三章·星夜大师（21–30 关：20–42 块波浪，章末双 6×7 收官）
+  level(21, '月下初逢', 5, 5, '项圈'),
+  level(22, '银河鱼市', 5, 6, '冻干'),
+  level(23, '夜兰花房', 4, 5, '草莓披风'),
+  level(24, '星图藏书阁', 6, 6, '小领结'),
+  level(25, '月光甜点师', 5, 5, '蝴蝶结'),
+  level(26, '流星温泉', 6, 6, '软垫'),
+  level(27, '夜读守望者', 5, 6, '项圈'),
+  level(28, '逐星原野', 4, 5, '草帽'),
+  level(29, '云端猫城', 6, 7, '草莓披风'),
+  level(30, '星夜典藏馆', 6, 7, '小橘帽'),
   ...extendedNames.map((name, i) => {
     const id = 31 + i
-    return level(id, name, 10, 10, extendedItems[i % extendedItems.length])
+    const chapterOffset = Math.floor(i / 10) // 0..6 对应第 4–10 章
+    const slot = i % 10
+    const [cols, rows] = slot === 9
+      ? chapterBossGrids[chapterOffset]
+      : (chapterOffset < 3 ? midWave[slot] : lateWave[slot])
+    return level(id, name, cols, rows, extendedItems[i % extendedItems.length])
   })
 ]

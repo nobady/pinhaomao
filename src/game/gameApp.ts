@@ -45,6 +45,7 @@ export class GameApp {
   private pressed?: string
   private mapDrag?: { axis: 'x' | 'y'; startX: number; startY: number; lastX: number; lastY: number; lastAt: number; moved: number; dragging: boolean; velocity: number; velocityY?: number }
   private decorHold?: { slot: RoomSlot; pointerId: number; rawX: number; rawY: number; timer: ReturnType<typeof setTimeout> }
+  private peekHold?: { pointerId: number; timer: ReturnType<typeof setTimeout> }
   private touches = new Map<number, { x: number; y: number }>()
   private pinch?: { startDist: number; startZoom: number }
   private audioUnlocked = false
@@ -70,6 +71,7 @@ export class GameApp {
       this.touches.clear()
       this.pinch=undefined
       this.cancelDecorHold(true)
+      this.cancelPeekHold()
     })
     platform.onShow(info => {
       this.hidden=false
@@ -206,7 +208,18 @@ export class GameApp {
   private get hasActivePuzzle() { return !!this.scene && this.scene.winTime===undefined }
   private pausePuzzleClock() {
     this.clockAt=undefined
+    this.cancelPeekHold()
     this.scene?.cancelGesture()
+  }
+  private cancelPeekHold() {
+    if (this.peekHold) {
+      clearTimeout(this.peekHold.timer)
+      this.peekHold = undefined
+    }
+    if (this.scene?.peekOriginal) {
+      this.scene.peekOriginal = false
+      this.fullPaint = true
+    }
   }
   private cancelDecorHold(cancelActiveDrag = false) {
     if (this.decorHold) {
@@ -222,6 +235,7 @@ export class GameApp {
   }
   private goMap(id=this.save.unlockedLevel) {
     this.cancelDecorHold(true)
+    this.cancelPeekHold()
     this.touches.clear()
     this.pinch=undefined
     this.clockAt=undefined
@@ -314,6 +328,7 @@ export class GameApp {
     this.touches.clear()
     this.pinch=undefined
     this.cancelDecorHold(true)
+    this.cancelPeekHold()
     this.repaint()
   }
   private persist() { this.platform.write(saveKey,JSON.stringify(this.save)) }
@@ -337,7 +352,7 @@ export class GameApp {
     // 保存有效游戏时间的毫秒零头；广告、弹窗、后台没有帧也不会在恢复时补扣。
     this.updateSave(syncStamina(this.save,now))
     if (!s || this.map.panel || this.hidden || this.busy || this.home || this.adoption || s.modal ||
-        s.winTime!==undefined || !s.image || s.showDragGuide || s.engine.steps===0) {
+        s.peekOriginal || s.winTime!==undefined || !s.image || s.showDragGuide || s.engine.steps===0) {
       this.clockAt=undefined
       return
     }
@@ -436,6 +451,7 @@ export class GameApp {
         // 双指同时落屏进入镜头缩放模式（自动中断单指滑屏或家具长按，绝不误触）
         if (this.touches.size===2 && this.home) {
           this.cancelDecorHold(true)
+      this.cancelPeekHold()
           this.mapDrag=undefined
           this.pressed=undefined
           const [t1,t2]=[...this.touches.values()]
@@ -476,8 +492,21 @@ export class GameApp {
           },360)
           this.decorHold={slot,pointerId,rawX:e.x,rawY:e.y,timer}
         }
-      } else if(s && !this.map.panel && !this.busy && !this.home && !this.adoption && !this.pressed && !s.modal && s.winTime===undefined) {
-        s.press(p,now)
+      } else if(s && !this.map.panel && !this.busy && !this.home && !this.adoption && !s.modal && s.winTime===undefined) {
+        if (this.pressed==='original' && s.image) {
+          const pointerId=e.id
+          const timer=setTimeout(()=>{
+            if (this.hidden || this.pointer!==pointerId || this.peekHold?.pointerId!==pointerId || !this.scene || this.scene.modal || !this.scene.image) return
+            this.peekHold=undefined
+            this.scene.peekOriginal=true
+            this.scene.peekSince=Date.now()
+            this.haptic('light')
+            this.repaint()
+          },150)
+          this.peekHold={pointerId,timer}
+        } else if (!this.pressed) {
+          s.press(p,now)
+        }
       }
     } else {
       if (e.kind==='move' && this.touches.has(e.id)) {
@@ -567,6 +596,9 @@ export class GameApp {
         md.lastY=e.y
         md.lastAt=now
       }
+      if (this.peekHold && e.kind==='move' && this.actionAt(p,now)!=='original') {
+        this.cancelPeekHold()
+      }
       if (s && !this.map.panel && !this.home && !this.adoption && e.kind!=='cancel') {
         // 用屏幕像素判断轻点，绘图缩放或 DPR 不应改变手势手感。
         const held = s.drag
@@ -574,7 +606,9 @@ export class GameApp {
         if (!held && s.drag) { this.finishPuzzleGuide(); this.haptic('light') }
       }
       if (e.kind==='up' || e.kind==='cancel') {
+        const wasPeeking = !!s?.peekOriginal
         this.cancelDecorHold()
+        this.cancelPeekHold()
         const draggedMap=!!md?.dragging
         if (draggedMap && e.kind==='up' && md && now-md.lastAt<120) {
           if (md.axis==='x' && this.canDragFloorRoom && this.home) this.home.flingRoom(md.velocity,md.velocityY??0)
@@ -585,7 +619,7 @@ export class GameApp {
         const prevSelected = s?.selected
         const result = this.home || this.adoption || this.map.panel ? undefined : s?.release(e.kind==='cancel')
         if (result) this.finish(result,now)
-        else if (!draggedMap && e.kind==='up' && this.pressed && this.pressed===this.actionAt(p,now)) {
+        else if (!wasPeeking && !draggedMap && e.kind==='up' && this.pressed && this.pressed===this.actionAt(p,now)) {
           this.activate(this.pressed)
         } else if (!this.home && !this.adoption && e.kind==='up' && s?.selected !== prevSelected) {
           this.finishPuzzleGuide()

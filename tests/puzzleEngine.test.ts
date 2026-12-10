@@ -107,8 +107,8 @@ it.each(levels)('第 $id 关连续移动、重叠平移与提示保持双射，�
   expect(e.hint()).toEqual({moved:false,solved:true,moves:[],steps:e.steps,newlyMergedEdges:[]})
 })
 
-it('160 块大盘的大连体跨行夹紧并覆盖自身，所有成员保持相对位置',()=>{
-  const e=new PuzzleEngine(levels[29],41)
+it('100 块大盘的大连体跨行夹紧并覆盖自身，所有成员保持相对位置',()=>{
+  const e=new PuzzleEngine({...levels[29],cols:10,rows:10},41)
   // 用提示拼出横跨棋盘的大连体，再推动与原位置重叠的整组，覆盖随机走子不易形成的大连体。
   while (e.groupOf(0)!.length<e.level.cols*8) e.hint()
   const group=e.groupOf(0)!
