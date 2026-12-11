@@ -7,22 +7,22 @@ export const chapters = [
   '暖秋拾光', '冬夜炉火', '街巷烟火', '云端秘境', '校园时光', '庆典华章', '殿堂典藏'
 ]
 
-// 按关卡方块数（N×N 等比网格）分三档限时：
-// 轻巧（<= 25 块，3×3 / 4×4 / 5×5）：210 秒（3 分半 / 03:30）
-// 进阶（26–42 块，6×6）：270 秒（4 分半 / 04:30）
-// 挑战（>= 43 块，7×7 / 8×8 / 9×9）：330 秒（5 分半 / 05:30）
+// 按星级难度与 9×9 大盘规格分三档限时：
+// - 普通关（1–3★）：210 秒（3 分半 / 03:30）
+// - 困难/超难关（4–5★，非 9×9）：240 秒（4 分钟 / 04:00）
+// - 困难/超难 9×9 关（4–5★ 且 9×9）：300 秒（5 分钟 / 05:00）
 export const NORMAL_LEVEL_TIME_SEC = 210
-export const MEDIUM_LEVEL_TIME_SEC = 270
-export const HARD_LEVEL_TIME_SEC = 330
+export const MEDIUM_LEVEL_TIME_SEC = 240
+export const HARD_LEVEL_TIME_SEC = 300
 export const DEFAULT_LEVEL_TIME_SEC = NORMAL_LEVEL_TIME_SEC
 
 export type LevelDifficulty = 'normal' | 'hard' | 'superHard'
 
-export function levelTimeLimitSec(cols: number, rows: number): number {
-  const count = cols * rows
-  if (count <= 25) return NORMAL_LEVEL_TIME_SEC
-  if (count <= 42) return MEDIUM_LEVEL_TIME_SEC
-  return HARD_LEVEL_TIME_SEC
+export function levelTimeLimitSec(cols: number, rows: number, stars?: LevelStars): number {
+  const effectiveStars = stars ?? levelStars(cols, rows)
+  if (effectiveStars <= 3) return NORMAL_LEVEL_TIME_SEC
+  if (cols >= 9 && rows >= 9) return HARD_LEVEL_TIME_SEC
+  return MEDIUM_LEVEL_TIME_SEC
 }
 
 // 1–5 星难度评级以「画作视觉拼图难易度」为主（相似块混淆度、低纹理纯色留白占比、色调集中度），
@@ -52,7 +52,7 @@ function level(
   stars: LevelStars,
   item: string,
   picture = id,
-  timeLimitSec = levelTimeLimitSec(cols, rows)
+  timeLimitSec = levelTimeLimitSec(cols, rows, stars)
 ): Level {
   // 全部 139 关一对一绑定独立高清竖版猫咪插画（level-01.jpg ~ level-139.jpg），绝无重复。
   const image = 'puzzles/level-' + String(picture).padStart(2, '0') + '.jpg'

@@ -185,8 +185,11 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId, cdn
     if (src.startsWith('cats/sub/')) {
       return { pack: 'cathome', resolved: 'subpackages/cathome/' + src.slice('cats/sub/'.length) }
     }
-    if (src.startsWith('puzzles/thumbs/')) {
-      return { pack: 'thumbs', resolved: 'subpackages/thumbs/' + src.slice('puzzles/thumbs/'.length) }
+    const tm = /^puzzles\/thumbs\/level-(\d+)\.jpg$/.exec(src)
+    if (tm) {
+      const id = Number(tm[1])
+      const pack = 'thumbs' + Math.max(1, Math.ceil((id - 10) / 65))
+      return { pack, resolved: `subpackages/${pack}/level-${tm[1]}.jpg` }
     }
     const m = /^puzzles\/level-(\d+)\.jpg$/.exec(src)
     if (!m) return { resolved: src }

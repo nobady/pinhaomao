@@ -48,6 +48,9 @@ export class GameApp {
   private albumSwipe?: { startX: number; startY: number }
   private decorHold?: { slot: RoomSlot; pointerId: number; rawX: number; rawY: number; timer: ReturnType<typeof setTimeout> }
   private peekHold?: { pointerId: number; timer: ReturnType<typeof setTimeout> }
+  private viewportHdTimer?: ReturnType<typeof setTimeout>
+  private readonly hdPrewarmQueue: string[] = []
+  private hdPrewarmInFlight = 0
   private touches = new Map<number, { x: number; y: number }>()
   private pinch?: { startDist: number; startZoom: number }
   private audioUnlocked = false
@@ -74,6 +77,7 @@ export class GameApp {
       this.pinch=undefined
       this.cancelDecorHold(true)
       this.cancelPeekHold()
+      this.cancelViewportHdPrewarm()
     })
     platform.onShow(info => {
       this.hidden=false
@@ -278,13 +282,55 @@ export class GameApp {
         // 缩略图失败保留纸底，下次翻回本页或打开原图时可以重试。
       })
     }
-    // 首页地图静默预热「当前关 + 下一关」的高清 CDN 原画（仅 11 关及以上），点进当前关即可秒出超清图。
+    // 首页地图静默预热「当前关 + 下一关」的高清 CDN 原画（仅 11 关及以上），点进当前关即可秒出超清图；
+    // 停稳 220ms 后再按队列限流预热当前屏幕可见的可进关卡，滑到任意高关看一眼再点也能大幅减少等待。
     if (this.map.section === 'map') {
       for (const id of [this.save.unlockedLevel, this.save.unlockedLevel + 1]) {
         const lv = levels[id - 1]
         if (!lv || lv.id <= 10 || this.images.has(lv.image)) continue
-        void this.image(lv.image).then(()=>this.repaint()).catch(()=>{ /* 进关时仍会以本地缩略图兜底并重试高清。 */ })
+        void this.image(lv.image).then(()=>this.repaint()).catch(()=>{ /* 进关时仍会以本地底图兜底并重试高清。 */ })
       }
+      this.scheduleViewportHdPrewarm()
+    } else {
+      this.cancelViewportHdPrewarm()
+    }
+  }
+  private cancelViewportHdPrewarm() {
+    if (this.viewportHdTimer) {
+      clearTimeout(this.viewportHdTimer)
+      this.viewportHdTimer = undefined
+    }
+  }
+  private scheduleViewportHdPrewarm() {
+    this.cancelViewportHdPrewarm()
+    this.viewportHdTimer = setTimeout(() => {
+      this.viewportHdTimer = undefined
+      if (this.hidden || this.scene || this.home || this.adoption || this.map.section !== 'map' || this.map.isScrolling) return
+      const now = Date.now()
+      const candidates = this.map.visibleLevels
+        .filter(lv => lv.id > 10 && !this.images.has(lv.image) && isLevelAccessible(this.save, lv.id, now))
+        .map(lv => lv.image)
+      this.enqueueHdPrewarm(candidates)
+    }, 220)
+  }
+  private enqueueHdPrewarm(paths: string[]) {
+    for (const p of paths) {
+      if (this.images.has(p) || this.loading.has(p) || this.hdPrewarmQueue.includes(p)) continue
+      this.hdPrewarmQueue.push(p)
+    }
+    this.pumpHdPrewarm()
+  }
+  private pumpHdPrewarm() {
+    while (this.hdPrewarmInFlight < 2 && this.hdPrewarmQueue.length > 0) {
+      const next = this.hdPrewarmQueue.shift()!
+      if (this.images.has(next) || this.loading.has(next)) continue
+      this.hdPrewarmInFlight++
+      void this.image(next).then(() => {
+        if (!this.scene && !this.home && this.map.section === 'map') this.repaint()
+      }).catch(() => {}).finally(() => {
+        this.hdPrewarmInFlight--
+        this.pumpHdPrewarm()
+      })
     }
   }
   private get hasActivePuzzle() { return !!this.scene && this.scene.winTime===undefined }
@@ -337,13 +383,14 @@ export class GameApp {
     const cachedHd = this.images.get(hdPath)
     if (cachedHd) {
       scene.image = cachedHd
+      this.prewarmFollowingLevels(scene.level.id)
       return
     }
     const thumbPath = levelThumbImage(scene.level)
     if (thumbPath !== hdPath) {
       const cachedThumb = this.images.get(thumbPath)
       if (cachedThumb) {
-        // 先用本地缩略图秒铺满棋盘，待远端高清图就绪后原地无缝替换为 810×1440 超清原画。
+        // 先用本地 360×640 清晰底图秒铺满棋盘，待远端高清图就绪后原地无缝替换为 810×1440 超清原画。
         scene.image = cachedThumb
       } else {
         void this.image(thumbPath).then(thumb => {
@@ -352,13 +399,14 @@ export class GameApp {
             this.fullPaint = true
             this.repaint()
           }
-        }).catch(() => { /* 本地缩略图缺席时直接等待高清图返回。 */ })
+        }).catch(() => { /* 本地底图缺席时直接等待高清图返回。 */ })
       }
     }
     void this.image(hdPath).then(image => {
       // 快速切换时只把图片交给发起请求的场景，迟到的旧图不会覆盖当前关卡。
       scene.image = image
       scene.imageFailed = false
+      if (this.scene === scene) this.prewarmFollowingLevels(scene.level.id)
     }).catch(() => {
       if (!scene.image) scene.imageFailed = true
     }).finally(() => {
@@ -368,6 +416,15 @@ export class GameApp {
       }
     })
   }
+  /** 当前关高清图就绪后，趁玩家拼图期间后台静默预热下 2 关 CDN 高清原画，点「下一关」0 秒直出超清。 */
+  private prewarmFollowingLevels(currentId: number) {
+    const nextPaths: string[] = []
+    for (const id of [currentId + 1, currentId + 2]) {
+      const lv = levels[id - 1]
+      if (lv && lv.id > 10 && !this.images.has(lv.image)) nextPaths.push(lv.image)
+    }
+    if (nextPaths.length) this.enqueueHdPrewarm(nextPaths)
+  }
   private enter(id: number) {
     this.updateSave(syncStamina(this.save,Date.now()))
     if (this.save.stamina.hearts===0) {
@@ -376,6 +433,7 @@ export class GameApp {
       this.map.open('stamina')
       return
     }
+    this.cancelViewportHdPrewarm()
     this.map.close()
     this.clockAt=undefined
     this.scene = new PuzzleScene(levels[id-1], this.save)

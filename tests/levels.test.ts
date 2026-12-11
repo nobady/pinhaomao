@@ -29,7 +29,7 @@ it('139 关十四章节编号连续且命名唯一，按画作视觉难易度评
   expect(levels.every(l => l.cols === l.rows && l.cols <= 9)).toBe(true)
   expect(levels.some(l => l.cols === 9 && l.rows === 9 && levelStars(l) <= 3)).toBe(true)
   expect(levels.some(l => l.cols * l.rows <= 49 && levelStars(l) >= 4)).toBe(true)
-  expect(levels.every(l => l.timeLimitSec === levelTimeLimitSec(l.cols, l.rows))).toBe(true)
+  expect(levels.every(l => l.timeLimitSec === levelTimeLimitSec(l.cols, l.rows, l.stars))).toBe(true)
   // 前十关掉落顺序保持稳定，且首关保留标志性开篇名称（其余关卡跨风格交错混排，相邻关主题与色调不重复）。
   expect(first.map(l => l.item)).toEqual(['猫条', '小鱼干零食', '冻干', '毛线球', '逗猫棒', '蝴蝶结', '软垫', '草帽', '项圈', '小橘帽'])
   expect(first[0].name).toBe('初见小猫')
@@ -50,15 +50,24 @@ it.each([
   }
 )
 
-// 26 和 43 块单独守住三档限时的边界。
-it.each([[5, 5, 210], [1, 26, 270], [6, 7, 270], [1, 43, 330]])('%i × %i 块限时 %i 秒', (cols, rows, seconds) => {
-  expect(levelTimeLimitSec(cols, rows)).toBe(seconds)
+// 三档限时边界：普通（1–3★）统一 3 分半（210s）；困难/超难（4–5★）中 9×9 为 5 分钟（300s），其他规格为 4 分钟（240s）。
+it.each([
+  [3, 3, 1, 210],
+  [6, 6, 3, 210],
+  [9, 9, 3, 210],
+  [5, 5, 4, 240],
+  [7, 7, 4, 240],
+  [8, 8, 5, 240],
+  [9, 9, 4, 300],
+  [9, 9, 5, 300]
+] as const)('%i × %i（%i★）限时 %i 秒', (cols, rows, stars, seconds) => {
+  expect(levelTimeLimitSec(cols, rows, stars)).toBe(seconds)
 })
 
 it.each(levels)('第 $id 关具备完整配置和真实 JPEG 插画', level => {
   expect(() => validateLevel(level)).not.toThrow()
   expect((648 / level.rows) / (364 / level.cols)).toBeGreaterThanOrEqual(1.30)
-  expect(level.timeLimitSec).toBe(levelTimeLimitSec(level.cols, level.rows))
+  expect(level.timeLimitSec).toBe(levelTimeLimitSec(level.cols, level.rows, level.stars))
   expect(level.image).toBe('puzzles/level-' + String(level.id).padStart(2, '0') + '.jpg')
   // 读取首尾标志也能拦住空文件、误命名的 PNG 和截断文件。
   expect(findItem(level.item)).toBeDefined()

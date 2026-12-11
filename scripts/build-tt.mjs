@@ -9,7 +9,7 @@ await build({
   // 构建时替换常量，抖音运行时无需 Node 环境变量。
   define: {
     __TT_AD_UNIT_ID__: JSON.stringify(process.env.TT_AD_UNIT_ID || ''),
-    __TT_CDN_BASE_URL__: JSON.stringify(process.env.TT_CDN_BASE_URL ?? 'https://louis2ufei.com/pinhaomao')
+    __TT_CDN_BASE_URL__: JSON.stringify(process.env.TT_CDN_BASE_URL ?? 'https://cdn.louis2ufei.com/pinhaomao')
   },
   target: 'es2020', bundle: true, minify: true, legalComments: 'none'
 })
@@ -36,14 +36,28 @@ for (const file of puzzleFiles) {
   }
 }
 
-// 第 11+ 关轻量本地缩略图打入独立分包 thumbs（~1.96MB < 4MB），首页与图鉴 0ms 秒出不闪占位图。
+// 第 11+ 关 360×640 清晰本地底图按每 65 关拆入独立分包 thumbs1/thumbs2（单包 < 3MB < 4MB），
+// 既保证首页/图鉴 0ms 秒出，又让点进任意高关的首帧即清晰可读，随后无感升级为 CDN 810×1440 超清图。
 const srcThumbs = new URL('../public/puzzles/thumbs/', import.meta.url)
-const thumbsSubRoot = 'subpackages/thumbs'
-const thumbsSubDir = new URL(`${thumbsSubRoot}/`, dir)
-await mkdir(thumbsSubDir, { recursive: true })
-await writeFile(new URL('game.js', thumbsSubDir), '// thumbs subpackage\n')
-await cp(srcThumbs, thumbsSubDir, { recursive: true })
-subpackages.push({ name: 'thumbs', root: thumbsSubRoot })
+const thumbFiles = (await readdir(srcThumbs)).filter(f => /^level-\d+\.jpg$/.test(f)).sort()
+const thumbBuckets = new Map()
+for (const file of thumbFiles) {
+  const id = Number(/^level-(\d+)\.jpg$/.exec(file)[1])
+  if (id <= 10) continue
+  const pack = 'thumbs' + Math.ceil((id - 10) / 65)
+  if (!thumbBuckets.has(pack)) thumbBuckets.set(pack, [])
+  thumbBuckets.get(pack).push(file)
+}
+for (const [name, files] of [...thumbBuckets.entries()].sort()) {
+  const root = `subpackages/${name}`
+  const packDir = new URL(`${root}/`, dir)
+  await mkdir(packDir, { recursive: true })
+  await writeFile(new URL('game.js', packDir), `// ${name} subpackage\n`)
+  for (const file of files) {
+    await cp(new URL(file, srcThumbs), new URL(file, packDir))
+  }
+  subpackages.push({ name, root })
+}
 
 await rm(new URL('audio/', dir), { recursive: true, force: true })
 await cp(new URL('../public/audio/', import.meta.url), new URL('audio/', dir), { recursive: true })

@@ -281,35 +281,43 @@ it('1-10 关直读主包，11+ 关与远端换装直连 CDN，猫窝按需加载
   expect(loadSubpackage).not.toHaveBeenCalled()
   expect(sources.slice(-3)).toEqual(['ui/home-bg.jpg', 'puzzles/level-01.jpg', 'puzzles/level-10.jpg'])
 
-  // 第 11+ 关轻量缩略图按需加载独立本地 thumbs 分包并缓存，首页与图鉴 0ms 秒出不闪占位图。
+  // 第 11+ 关 360×640 清晰本地底图按每 65 关拆分到 thumbs1/thumbs2 分包并缓存，首页与进关首帧 0ms 清晰不糊。
   await adapter.loadImage('puzzles/thumbs/level-11.jpg')
+  await adapter.loadImage('puzzles/thumbs/level-75.jpg')
+  await adapter.loadImage('puzzles/thumbs/level-76.jpg')
   await adapter.loadImage('puzzles/thumbs/level-139.jpg')
-  expect(loadSubpackage).toHaveBeenCalledTimes(1)
-  expect(loadSubpackage).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'thumbs' }))
-  expect(sources.slice(-2)).toEqual(['subpackages/thumbs/level-11.jpg', 'subpackages/thumbs/level-139.jpg'])
+  expect(loadSubpackage).toHaveBeenCalledTimes(2)
+  expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'thumbs1' }))
+  expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'thumbs2' }))
+  expect(sources.slice(-4)).toEqual([
+    'subpackages/thumbs1/level-11.jpg',
+    'subpackages/thumbs1/level-75.jpg',
+    'subpackages/thumbs2/level-76.jpg',
+    'subpackages/thumbs2/level-139.jpg'
+  ])
 
-  // 第 11 关及以上高清原画全部直连远端静态 CDN（默认 louis2ufei.com/pinhaomao），不触发额外分包。
+  // 第 11 关及以上高清原画全部直连远端静态 CDN（默认 cdn.louis2ufei.com/pinhaomao 灰云直连），不触发额外分包。
   await adapter.loadImage('puzzles/level-11.jpg')
   await adapter.loadImage('puzzles/level-139.jpg')
-  expect(loadSubpackage).toHaveBeenCalledTimes(1)
+  expect(loadSubpackage).toHaveBeenCalledTimes(2)
   expect(sources.slice(-2)).toEqual([
-    'https://louis2ufei.com/pinhaomao/puzzles/level-11.jpg',
-    'https://louis2ufei.com/pinhaomao/puzzles/level-139.jpg'
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-11.jpg',
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-139.jpg'
   ])
 
   // 猫窝宽房与家具精灵图按需加载独立 cathome 分包：首次网络失败不缓存错误，重试成功后再复用缓存。
   await expect(adapter.loadImage('cats/sub/room-1f.jpg')).rejects.toThrow()
   await adapter.loadImage('cats/sub/room-1f.jpg')
   await adapter.loadImage('cats/sub/furniture-atlas.png')
-  expect(loadSubpackage).toHaveBeenCalledTimes(3)
+  expect(loadSubpackage).toHaveBeenCalledTimes(4)
   expect(loadSubpackage).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'cathome' }))
   expect(sources.slice(-2)).toEqual(['subpackages/cathome/room-1f.jpg', 'subpackages/cathome/furniture-atlas.png'])
 
-  // 远端换装皮肤 cats/outfits/ 默认直连 louis2ufei.com 静态 CDN 且不触发分包；显式置空 CDN 时高关与换装均安全拒载。
+  // 远端换装皮肤 cats/outfits/ 默认直连 cdn.louis2ufei.com 静态 CDN 且不触发分包；显式置空 CDN 时高关与换装均安全拒载。
   const subCallsBefore = loadSubpackage.mock.calls.length
   await adapter.loadImage('cats/outfits/orange-outfit-bunny.png')
   expect(loadSubpackage.mock.calls.length).toBe(subCallsBefore)
-  expect(sources.at(-1)).toBe('https://louis2ufei.com/pinhaomao/cats/outfits/orange-outfit-bunny.png')
+  expect(sources.at(-1)).toBe('https://cdn.louis2ufei.com/pinhaomao/cats/outfits/orange-outfit-bunny.png')
 
   const offlineAdapter = createTTAdapter(api, '', '')
   await expect(offlineAdapter.loadImage('cats/outfits/orange-outfit-bunny.png')).rejects.toThrow('远端 CDN 未配置')

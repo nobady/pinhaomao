@@ -491,7 +491,7 @@ it('从底部逐段滑到第 139 关，缩略图按需加载且高关卡可点',
   // 1 张背景 + 8 只树猫 + 139 张本地缩略图（1-10 主包原画 + 11-139 thumbs）+ 1 张当前关（139）高清预热
   expect(g.loadImage).toHaveBeenCalledTimes(141 + HOME_CAT_IMAGES.length)
   g.tapLabel('关卡139')
-  expect(debug()).toMatchObject({mode:'puzzle',levelId:139,remainingSec:330})
+  expect(debug()).toMatchObject({mode:'puzzle',levelId:139,remainingSec:210})
 })
 
 it.each([0.8,1.2])('缩放 %s 时，地图按屏幕像素区分轻点与累计 8px 拖拽',async(scale)=>{
@@ -533,14 +533,19 @@ it('顶栏左侧爱心命中补给，右侧余额和两者间隙均不触发补�
 })
 
 it('三档限时生效，侧边栏礼已移除且领养中心常驻猫窝',async()=>{
-  const mid=puzzleGame({...returningSave(),unlockedLevel:25})
-  await mid.settle()
-  expect(mid.labels).toContain('04:30')
-  expect(debug().remainingSec).toBe(270)
-  const hard=puzzleGame({...returningSave(),unlockedLevel:50})
-  await hard.settle()
-  expect(hard.labels).toContain('05:30')
-  expect(debug().remainingSec).toBe(330)
+  // 普通关（25 关 6×6 3★）3 分半；困难非 9×9（50 关 8×8 5★）4 分钟；困难 9×9（70 关 9×9 5★）5 分钟。
+  const normal=puzzleGame({...returningSave(),unlockedLevel:25})
+  await normal.settle()
+  expect(normal.labels).toContain('03:30')
+  expect(debug().remainingSec).toBe(210)
+  const hard4m=puzzleGame({...returningSave(),unlockedLevel:50})
+  await hard4m.settle()
+  expect(hard4m.labels).toContain('04:00')
+  expect(debug().remainingSec).toBe(240)
+  const hard5m=puzzleGame({...returningSave(),unlockedLevel:70})
+  await hard5m.settle()
+  expect(hard5m.labels).toContain('05:00')
+  expect(debug().remainingSec).toBe(300)
   const g=game({...returningSave(),unlockedLevel:2,cats:[newCat('orange','团团',1)]})
   await g.settle()
   expect(g.labels).not.toContain('侧边栏礼')
@@ -915,7 +920,7 @@ it('短屏 5×5 关仍为标准竖卡片，HUD 只展示倒计时与一行入口
   await g.settle()
   expect(g.samples).toHaveLength(25)
   for (const draw of g.samples) expect(draw[7]/draw[6]).toBeGreaterThanOrEqual(1.30)
-  expect(g.labels).toContain('03:30')
+  expect(g.labels).toContain('04:00')
   expect(g.labels.some(text=>/合体|步|4×5/.test(text))).toBe(false)
 })
 
