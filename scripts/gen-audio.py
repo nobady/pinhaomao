@@ -719,33 +719,165 @@ def gen_win(sr: int) -> list[float]:
 
 
 def gen_purr(sr: int) -> list[float]:
-    """Soft, cute kitten meow + warm gentle purr (~420ms)."""
-    dur = 0.420
+    """
+    Warm, tender, velvety cat purring ('呼噜呼噜~') for petting/stroking (~0.84s).
+    Starts with a soft 130ms lead-in so when layered right alongside a breed meow,
+    the gentle meow blooms first and melts seamlessly into two cozy purr breaths.
+    """
+    dur = 0.840
     n = int(sr * dur)
     raw = [0.0] * n
-    phase = 0.0
+    breath_noise = biquad_bandpass(pink_noise(n, seed=601), sr, 460.0, q=0.95)
+    throat_noise = biquad_bandpass(pink_noise(n, seed=602), sr, 210.0, q=1.10)
+    lead = 0.130
     for i in range(n):
         t = i / sr
-        u = t / 0.26
-        if u <= 1.0:
-            if u < 0.36:
-                f0 = 600.0 + 250.0 * math.sin((u / 0.36) * math.pi * 0.5)
-            else:
-                k = (u - 0.36) / 0.64
-                f0 = 850.0 - 280.0 * (0.5 - 0.5 * math.cos(k * math.pi))
-            phase += TWO_PI * f0 / sr
-            s = sum(math.sin(phase * h) / (h ** 1.45) for h in range(1, 6))
-            env = (math.sin((u / 0.14) * math.pi * 0.5) if u < 0.14 else 1.0)
-            env *= (math.sin(((1.0 - u) / 0.35) * math.pi * 0.5) if u > 0.65 else 1.0)
-            raw[i] += s * env * 0.85
-        if t >= 0.14:
-            pu = (t - 0.14) / 0.28
-            trill = 0.55 + 0.45 * math.sin(TWO_PI * 24.5 * t)
-            penv = math.sin(math.pi * min(1.0, pu / 0.2) * 0.5) * (max(0.0, 1.0 - max(0.0, (pu - 0.5) / 0.5)) ** 1.4)
-            hum = 0.60 * math.sin(TWO_PI * 115.0 * t) + 0.35 * math.sin(TWO_PI * 172.5 * t)
-            raw[i] += hum * trill * penv * 0.45
-    out = biquad_lowpass(raw, sr, 2400.0)
-    return normalize(fade_edges(out, sr, 6.0, 26.0), peak=0.80)
+        if t < lead:
+            continue
+        u = (t - lead) / (dur - lead)
+        # Two gentle breathing swells (inhale + exhale)
+        cycle = u * 2.0
+        local = cycle - math.floor(cycle)
+        breath_env = math.sin(local * math.pi) ** 1.15
+        overall = (
+            math.sin(min(1.0, u / 0.14) * math.pi * 0.5)
+            * (math.sin(min(1.0, (1.0 - u) / 0.24) * math.pi * 0.5) ** 1.2)
+        )
+        # Realistic cat purr pulse (~26.5 Hz inhale, ~24 Hz exhale)
+        pulse_hz = 26.5 if cycle < 1.0 else 24.0
+        pulse = 0.52 + 0.48 * math.sin(TWO_PI * pulse_hz * (t - lead))
+        pulse = pulse ** 1.45
+        # Soft warm chest fundamental + 2nd/3rd harmonics + velvety breath texture
+        chest = (
+            0.55 * math.sin(TWO_PI * 78.0 * t)
+            + 0.34 * math.sin(TWO_PI * 156.0 * t + 0.4)
+            + 0.16 * math.sin(TWO_PI * 234.0 * t + 0.9)
+        )
+        raw[i] = (chest * 0.52 + throat_noise[i] * 1.45 + breath_noise[i] * 0.72) * pulse * (0.35 + 0.65 * breath_env) * overall
+    out = biquad_highpass(raw, sr, 55.0)
+    out = biquad_lowpass(out, sr, 980.0, q=0.72)
+    out = soft_reverb(out, sr, wet=0.08, wrap=False, lp_hz=1200.0)
+    return normalize(fade_edges(out, sr, 10.0, 48.0), peak=0.68)
+
+
+def _meow_syllable(
+    sr: int,
+    dur: float,
+    f_start: float,
+    f_peak: float,
+    f_end: float,
+    peak_pos: float,
+    seed: int,
+    breathiness: float = 0.14,
+    vibrato_hz: float = 5.4,
+    vibrato_depth: float = 0.012,
+    f1_scale: float = 1.0,
+    f2_scale: float = 1.0,
+) -> list[float]:
+    """
+    Formant-filtered gentle kitten meow syllable ('m-i-a-o~'):
+    Soft glottal harmonics + velvety pink-noise breath swept through vocal-tract
+    formants F1 (mouth opening) and F2 (tongue height), zero harsh electronic buzz.
+    """
+    n = max(64, int(sr * dur))
+    glottal = [0.0] * n
+    f1 = [0.0] * n
+    f2 = [0.0] * n
+    env = [0.0] * n
+    phase = 0.0
+    air = biquad_bandpass(pink_noise(n, seed), sr, 1950.0 * f2_scale, q=0.85)
+    for i in range(n):
+        t = i / sr
+        u = i / max(1, n - 1)
+        if u <= peak_pos:
+            k = u / max(1e-6, peak_pos)
+            f0 = f_start + (f_peak - f_start) * math.sin(k * math.pi * 0.5)
+        else:
+            k = (u - peak_pos) / max(1e-6, 1.0 - peak_pos)
+            f0 = f_peak + (f_end - f_peak) * (0.5 - 0.5 * math.cos(k * math.pi))
+        vib = 1.0 + vibrato_depth * math.sin(TWO_PI * vibrato_hz * t) * math.sin(u * math.pi)
+        phase += TWO_PI * (f0 * vib) / sr
+        # Warm rounded vocal folds (gentle harmonic rolloff)
+        v = (
+            1.00 * math.sin(phase)
+            + 0.56 * math.sin(phase * 2.0 + 0.15)
+            + 0.28 * math.sin(phase * 3.0 + 0.30)
+            + 0.14 * math.sin(phase * 4.0 + 0.45)
+            + 0.06 * math.sin(phase * 5.0)
+        )
+        glottal[i] = v + air[i] * breathiness
+        # Vowel glide: 'm' (closed) -> 'i/e' (bright) -> 'a' (open warm) -> 'o/u' (round tender tail)
+        open_arch = math.sin(min(1.0, u / 0.85) * math.pi) ** 0.9
+        f1[i] = (460.0 + 520.0 * open_arch) * f1_scale
+        f2[i] = (1850.0 + 520.0 * math.sin(min(1.0, u / 0.55) * math.pi) - 760.0 * (u ** 1.3)) * f2_scale
+        atk = math.sin(min(1.0, u / 0.15) * math.pi * 0.5)
+        rel = math.sin(min(1.0, (1.0 - u) / 0.28) * math.pi * 0.5) ** 1.25
+        env[i] = atk * rel
+
+    band1 = svf_swept_bandpass(glottal, sr, f1, q=2.1)
+    band2 = svf_swept_bandpass(glottal, sr, f2, q=2.6)
+    out = [0.0] * n
+    for i in range(n):
+        out[i] = (glottal[i] * 0.26 + band1[i] * 0.72 + band2[i] * 0.34) * env[i]
+    return out
+
+
+def gen_breed_meow(sr: int, breed: str) -> list[float]:
+    """Six distinct, adorable, gentle breed-specific kitten meows."""
+    if breed == "orange":
+        # 大橘：暖呼呼懒洋洋圆润撒娇喵（偏暖厚甜软）
+        buf = _meow_syllable(sr, 0.42, 495.0, 645.0, 455.0, 0.40, seed=701, breathiness=0.14, f1_scale=0.92, f2_scale=0.90)
+    elif breed == "ragdoll":
+        # 布偶：细声细气、带软软气音的云朵夹子小奶喵
+        buf = _meow_syllable(sr, 0.38, 720.0, 935.0, 790.0, 0.42, seed=702, breathiness=0.26, vibrato_depth=0.016, f1_scale=1.08, f2_scale=1.10)
+    elif breed == "calico":
+        # 三花：活泼清甜双音节轻喵（“咪-喵~”）
+        dur = 0.45
+        buf = [0.0] * int(sr * dur)
+        s1 = _meow_syllable(sr, 0.125, 650.0, 860.0, 770.0, 0.55, seed=703, breathiness=0.14, f1_scale=1.02, f2_scale=1.05)
+        s2 = _meow_syllable(sr, 0.29, 685.0, 915.0, 715.0, 0.38, seed=704, breathiness=0.16, f1_scale=1.04, f2_scale=1.02)
+        mix_into(buf, 0, s1, 0.88)
+        mix_into(buf, int(sr * 0.145), s2, 1.0)
+    elif breed == "tuxedo":
+        # 奶牛：俏皮灵动上扬小问号喵（“喵呜?~”）
+        buf = _meow_syllable(sr, 0.35, 575.0, 715.0, 845.0, 0.48, seed=705, breathiness=0.13, f1_scale=1.00, f2_scale=1.04)
+    elif breed == "siamese":
+        # 暹罗：黏人爱聊天的柔声轻颤长喵
+        buf = _meow_syllable(sr, 0.47, 545.0, 775.0, 525.0, 0.34, seed=706, breathiness=0.15, vibrato_hz=6.4, vibrato_depth=0.022, f1_scale=0.96, f2_scale=1.02)
+    else:
+        # 银渐层：软糯脆甜小团子奶喵
+        buf = _meow_syllable(sr, 0.33, 765.0, 990.0, 815.0, 0.38, seed=707, breathiness=0.20, f1_scale=1.10, f2_scale=1.12)
+
+    buf = biquad_highpass(buf, sr, 240.0)
+    buf = biquad_lowpass(buf, sr, 3400.0, q=0.72)
+    buf = soft_reverb(buf, sr, wet=0.12, wrap=False, lp_hz=3200.0)
+    return normalize(fade_edges(buf, sr, 8.0, 32.0), peak=0.78)
+
+
+def gen_drink(sr: int) -> list[float]:
+    """Cute gentle water-lapping + sparkling water-droplet sound (~0.46s)."""
+    dur = 0.460
+    n = int(sr * dur)
+    buf = [0.0] * n
+    # Three delicate rhythmic kitten water laps (soft upward pitch bubbles)
+    for k, (off, f0, f1) in enumerate([(0.015, 520.0, 1080.0), (0.155, 580.0, 1220.0), (0.295, 550.0, 1150.0)]):
+        ln = int(sr * 0.095)
+        lap = [0.0] * ln
+        phase = 0.0
+        splash = biquad_bandpass(pink_noise(ln, seed=720 + k), sr, 2400.0, q=1.5)
+        for i in range(ln):
+            u = i / max(1, ln - 1)
+            freq = f0 + (f1 - f0) * (u ** 1.45)
+            phase += TWO_PI * freq / sr
+            env = math.sin(min(1.0, u / 0.16) * math.pi * 0.5) * math.exp(-u * 4.4)
+            lap[i] = (math.sin(phase) * 0.68 + splash[i] * 0.55) * env
+        mix_into(buf, int(sr * off), lap, 0.90)
+    # Tiny sparkling fountain droplet plink at tail
+    mix_into(buf, int(sr * 0.24), kalimba_crystal(sr, note_hz("E6"), 0.16, vel=0.32))
+    buf = soft_reverb(buf, sr, wet=0.14, wrap=False, lp_hz=4800.0)
+    buf = biquad_highpass(buf, sr, 220.0)
+    buf = biquad_lowpass(buf, sr, 5200.0)
+    return normalize(fade_edges(buf, sr, 4.0, 28.0), peak=0.76)
 
 
 def gen_kalimba_sfx(sr: int, notes: list[tuple[str, float, float]], dur: float, peak: float = 0.86) -> list[float]:
@@ -795,7 +927,14 @@ def sounds(sr: int):
     yield "hint", gen_hint(sr), "64k"
     # 通关庆祝：画册快翻瀑布“唰啦啦——”+ 明亮疗愈胜利和弦
     yield "win", gen_win(sr), "80k"
-    yield "purr", gen_purr(sr), "64k"
+    yield "purr", gen_purr(sr), "48k"
+    yield "meow-orange", gen_breed_meow(sr, "orange"), "48k"
+    yield "meow-ragdoll", gen_breed_meow(sr, "ragdoll"), "48k"
+    yield "meow-calico", gen_breed_meow(sr, "calico"), "48k"
+    yield "meow-tuxedo", gen_breed_meow(sr, "tuxedo"), "48k"
+    yield "meow-siamese", gen_breed_meow(sr, "siamese"), "48k"
+    yield "meow-silver", gen_breed_meow(sr, "silver"), "48k"
+    yield "drink", gen_drink(sr), "48k"
     yield "eat", gen_eat(sr), "64k"
     yield "play", gen_kalimba_sfx(sr, [("C5", 0.0, 0.74), ("F5", 0.055, 0.84), ("A5", 0.11, 0.90)], 0.34), "64k"
     yield "equip", gen_kalimba_sfx(sr, [("C5", 0.0, 0.72), ("E5", 0.05, 0.82), ("A5", 0.10, 0.90)], 0.34), "64k"

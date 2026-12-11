@@ -131,6 +131,25 @@ export function toggleFloorRoom(save: Save, floorIndex: number, name: string) {
   save.room = save.floorRooms[0]
   return true
 }
+export function placeFloorRoom(save: Save, floorIndex: number, name: string, pos?: RoomPos): boolean {
+  const item = findItem(name)
+  if (!item || item.kind !== 'room' || !(save.inventory[name] > 0)) return false
+  const target = floorRoom(save, floorIndex)
+  target[item.slot] = name
+  save.room = save.floorRooms[0]
+  if (pos && item.slot !== 'wallpaper') {
+    setFloorRoomPos(save, floorIndex, item.slot, pos)
+  }
+  return true
+}
+export function removeFloorRoom(save: Save, floorIndex: number, slot: RoomSlot): boolean {
+  const target = floorRoom(save, floorIndex)
+  if (!target[slot]) return false
+  delete target[slot]
+  save.room = save.floorRooms[0]
+  clearFloorRoomPos(save, floorIndex, slot)
+  return true
+}
 export function toggleEquip(save: Save, name: string, floorIndex = 0) {
   const item = findItem(name), cat = currentCat(save)
   if (!cat || !item?.slot || !(save.inventory[name] > 0)) return false

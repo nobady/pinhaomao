@@ -49,7 +49,7 @@ export interface TowerCatPose {
   line: string
 }
 
-type TowerMode = 'walk' | 'selfPlay' | 'hop' | 'nap' | 'climb'
+type TowerMode = 'walk' | 'selfPlay' | 'hop' | 'nap' | 'climb' | 'roll'
 
 // 全景四层小屋中每只猫的自由漫步、双段转角木梯上下爬楼、扑球追蝶与打盹控制器。
 export class CatTowerRoam {
@@ -88,8 +88,8 @@ export class CatTowerRoam {
     return this.mode === 'climb' ? this.climbToFloor : this.floor
   }
 
-  hold(now: number) {
-    this.heldUntil = now + 950
+  hold(now: number, durationMs = 950) {
+    this.heldUntil = now + durationMs
   }
 
   private pickWalkTarget(): number {
@@ -170,14 +170,17 @@ export class CatTowerRoam {
             }
           } else {
             const roll = Math.random()
-            if (roll < 0.45) {
+            if (roll < 0.36) {
               this.mode = 'selfPlay'
               this.playProp = this.cycleCount % 2 === 0 ? 'yarn' : 'butterfly'
               this.duration = 2100
-            } else if (roll < 0.78) {
+            } else if (roll < 0.60) {
               this.mode = 'hop'
               this.jumps = 2
               this.duration = 1120
+            } else if (roll < 0.80) {
+              this.mode = 'roll'
+              this.duration = 2400
             } else {
               this.mode = 'nap'
               this.duration = 2800

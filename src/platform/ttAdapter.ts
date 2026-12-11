@@ -78,7 +78,7 @@ function hostResult(invoke: (ok: () => void, fail: () => void) => void): Promise
   })
 }
 
-export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): PlatformAdapter {
+export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId, cdnBaseUrl = ttConfig.cdnBaseUrl): PlatformAdapter {
   let ad: VideoAd | undefined
   let finishAd: ((ended: boolean) => void) | undefined
   let recorder: Recorder | undefined
@@ -178,6 +178,10 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
   const loadedSubpackages = new Map<string, Promise<void>>()
 
   function resolveImageTarget(src: string): { pack?: string; resolved: string } {
+    if (src.startsWith('cats/outfits/')) {
+      const base = cdnBaseUrl.trim().replace(/\/+$/, '')
+      return { resolved: base ? `${base}/${src}` : '' }
+    }
     if (src.startsWith('cats/sub/')) {
       return { pack: 'cathome', resolved: 'subpackages/cathome/' + src.slice('cats/sub/'.length) }
     }
@@ -240,6 +244,7 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
     },
     async loadImage(src) {
       const { pack, resolved } = resolveImageTarget(src)
+      if (!resolved) throw new Error('远端换装 CDN 未配置 ' + src)
       if (pack) await ensureSubpackage(pack)
       return new Promise((resolve, reject) => {
         // 先注册回调再赋包内路径，兼容缓存命中时立即完成的宿主。
