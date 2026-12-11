@@ -184,8 +184,8 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
     const m = /^puzzles\/level-(\d+)\.jpg$/.exec(src)
     if (!m) return { resolved: src }
     const id = Number(m[1])
-    if (!Number.isInteger(id) || id <= 20) return { resolved: src }
-    const pack = 'puzzles' + Math.ceil(id / 20)
+    if (!Number.isInteger(id) || id <= 10) return { resolved: src }
+    const pack = 'puzzles' + Math.ceil(id / 10)
     return { pack, resolved: `subpackages/${pack}/level-${m[1]}.jpg` }
   }
 
@@ -215,6 +215,16 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
   const canvas = api.createCanvas()
   return {
     canvas,
+    createCanvas(width, height) {
+      try {
+        const off = api.createCanvas()
+        off.width = width
+        off.height = height
+        return off
+      } catch {
+        return undefined
+      }
+    },
     promptText({value,maxLength}) {
       if (!api.showKeyboard || !api.onKeyboardConfirm || !api.onKeyboardComplete ||
           !api.offKeyboardConfirm || !api.offKeyboardComplete) return Promise.resolve(undefined)
@@ -242,11 +252,26 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId): Pl
       const { pack, resolved } = resolveImageTarget(src)
       if (pack) await ensureSubpackage(pack)
       return new Promise((resolve, reject) => {
-        // 先注册回调再赋包内路径，兼容缓存命中时立即完成的宿主。
+        // 先注册回调再赋包内路径，兼容缓存命中时同步完成或异步 onload 两种宿主。
         const image = api.createImage()
-        image.onload = () => resolve(image)
-        image.onerror = () => reject(new Error('无法加载插画 ' + src))
+        let settled = false
+        const done = () => {
+          if (settled) return
+          settled = true
+          resolve(image)
+        }
+        const fail = () => {
+          if (settled) return
+          settled = true
+          reject(new Error('无法加载插画 ' + src))
+        }
+        image.onload = done
+        image.onerror = fail
         image.src = resolved
+        const loaded = image as HTMLImageElement & { complete?: boolean }
+        if (loaded.complete && (loaded.width || loaded.naturalWidth || 0) > 0 && (loaded.height || loaded.naturalHeight || 0) > 0) {
+          done()
+        }
       })
     },
     screen() {

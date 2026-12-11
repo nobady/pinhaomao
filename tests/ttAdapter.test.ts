@@ -271,7 +271,7 @@ it('1-20 关直读主包，21-100 关按需加载抖音分包并缓存、失败�
   }
   let failOnce = true
   const loadSubpackage = api.loadSubpackage = vi.fn(({ name, success, fail }) => {
-    if (name === 'puzzles5' && failOnce) { failOnce = false; fail?.(new Error('net')); return }
+    if (name === 'puzzles14' && failOnce) { failOnce = false; fail?.(new Error('net')); return }
     success?.()
   })
   const adapter = createTTAdapter(api)
@@ -280,15 +280,15 @@ it('1-20 关直读主包，21-100 关按需加载抖音分包并缓存、失败�
   expect(loadSubpackage).not.toHaveBeenCalled()
   expect(sources.slice(-2)).toEqual(['ui/home-bg.jpg', 'puzzles/level-08.jpg'])
 
-  await adapter.loadImage('puzzles/level-24.jpg')
-  await adapter.loadImage('puzzles/level-39.jpg')
+  await adapter.loadImage('puzzles/level-14.jpg')
+  await adapter.loadImage('puzzles/level-19.jpg')
   expect(loadSubpackage).toHaveBeenCalledTimes(1)
   expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'puzzles2' }))
-  expect(sources.slice(-2)).toEqual(['subpackages/puzzles2/level-24.jpg', 'subpackages/puzzles2/level-39.jpg'])
+  expect(sources.slice(-2)).toEqual(['subpackages/puzzles2/level-14.jpg', 'subpackages/puzzles2/level-19.jpg'])
 
-  await expect(adapter.loadImage('puzzles/level-100.jpg')).rejects.toThrow()
-  await adapter.loadImage('puzzles/level-100.jpg')
-  expect(sources.at(-1)).toBe('subpackages/puzzles5/level-100.jpg')
+  await expect(adapter.loadImage('puzzles/level-139.jpg')).rejects.toThrow()
+  await adapter.loadImage('puzzles/level-139.jpg')
+  expect(sources.at(-1)).toBe('subpackages/puzzles14/level-139.jpg')
 
   // 猫窝宽房与家具精灵图按需加载独立 cathome 分包并缓存。
   await adapter.loadImage('cats/sub/room-1f.jpg')

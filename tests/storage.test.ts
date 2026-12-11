@@ -15,10 +15,55 @@ it('首通奖励只入账一次，存档往返后仍然有效',()=>{
     expect(s.unlockedLevel).toBe(Math.min(l.id+1,levels.length))
     expect(reward(s,l,levels.length)).toBe(0)
   }
-  expect(s.coins).toBe(25660)
+  expect(s.coins).toBe(37360)
   expect(s.inventory['逗猫棒']).toBe(1)
   expect(s.inventory['草帽']).toBe(1)
   expect(readSave(JSON.stringify(s),levels.length)).toEqual(s)
+})
+
+it('24小时限时全关解锁支持三猫进度持久化、跳关不污染永久解锁线及到期自动归零', async () => {
+  const { effectiveUnlockAllAds, formatUnlockAllCountdown, isAllLevelsUnlocked, isLevelAccessible, recordUnlockAllAd, UNLOCK_ALL_DURATION_MS } = await import('../src/core/unlockAll')
+  const t0 = 1_760_000_000_000
+  let s = newSave()
+  expect(effectiveUnlockAllAds(s, t0)).toBe(0)
+  expect(isAllLevelsUnlocked(s, t0)).toBe(false)
+  expect(isLevelAccessible(s, 50, t0)).toBe(false)
+
+  // 看前 2 次广告只点亮小猫，尚不解锁高关
+  const r1 = recordUnlockAllAd(s, t0)
+  s = r1.save
+  expect(r1.unlockedNow).toBe(false)
+  expect(effectiveUnlockAllAds(s, t0)).toBe(1)
+  expect(isLevelAccessible(s, 50, t0)).toBe(false)
+
+  const r2 = recordUnlockAllAd(s, t0 + 1000)
+  s = r2.save
+  expect(r2.unlockedNow).toBe(false)
+  expect(effectiveUnlockAllAds(s, t0 + 1000)).toBe(2)
+  expect(readSave(JSON.stringify(s), levels.length).unlockAll).toEqual({ adsWatched: 2, expiresAt: null })
+
+  // 第 3 次广告点亮全部三只小猫并激活 24 小时全关解锁
+  const r3 = recordUnlockAllAd(s, t0 + 2000)
+  s = r3.save
+  expect(r3.unlockedNow).toBe(true)
+  expect(isAllLevelsUnlocked(s, t0 + 2000)).toBe(true)
+  expect(isLevelAccessible(s, 139, t0 + 2000)).toBe(true)
+  expect(formatUnlockAllCountdown(s, t0 + 2000)).toBe('24:00:00')
+
+  // 限时全解期间跳玩并通关第 50 关，奖励与图鉴正常入账但永久 unlockedLevel 仍保持 1
+  expect(reward(s, levels[49], levels.length)).toBe(levels[49].rewardCoins)
+  expect(s.completedLevels).toContain(50)
+  expect(s.unlockedLevel).toBe(1)
+  const restored = readSave(JSON.stringify(s), levels.length)
+  expect(restored.unlockedLevel).toBe(1)
+  expect(restored.unlockAll).toEqual(s.unlockAll)
+
+  // 24 小时到期后自动失效、三只小猫归零可重新点亮
+  const after24h = t0 + 2000 + UNLOCK_ALL_DURATION_MS
+  expect(isAllLevelsUnlocked(restored, after24h)).toBe(false)
+  expect(effectiveUnlockAllAds(restored, after24h)).toBe(0)
+  expect(isLevelAccessible(restored, 50, after24h)).toBe(false)
+  expect(formatUnlockAllCountdown(restored, after24h)).toBe('')
 })
 it('旧档、损坏字段和零次提示可以恢复',()=>{
   expect(readSave('{',10)).toEqual(newSave())

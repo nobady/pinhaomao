@@ -6,11 +6,14 @@ export interface Piece {
   curX: number
   curY: number
 }
+export type LevelStars = 1 | 2 | 3 | 4 | 5
 export interface Level {
   id: number
   name: string
   cols: number
   rows: number
+  // 按画作视觉拼图难易度（相似块混淆度、纯色留白占比与色调集中度）综合评定的 1–5 星，不再单一绑定块数。
+  stars: LevelStars
   image: string
   item: string
   // 关卡存秒数，运行时保留毫秒余量，频繁暂停不会吃掉零头。
@@ -42,10 +45,16 @@ export interface Cat {
   equipped: Partial<Record<Slot, string>>
   adoptedAt: number
 }
+export interface UnlockAllState {
+  adsWatched: number
+  expiresAt: number | null
+}
 export interface Save {
   // 体力使用绝对时间戳；签到则以本地自然日为界。
   stamina: { hearts: number; nextRecoverAt: number | null }
   checkIn: { claimedDays: number; lastDate: string | null }
+  // 首页「解锁全部」看 3 次广告点亮 3 只小猫，限时 24 小时解锁全部关卡。
+  unlockAll: UnlockAllState
   // 兼容旧档的一楼房间布置；每层楼的独立装扮保存在 floorRooms。
   room: Partial<Record<RoomSlot, string>>
   floorRooms: Partial<Record<RoomSlot, string>>[]

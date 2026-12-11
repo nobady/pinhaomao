@@ -11,28 +11,30 @@ await build({
   target: 'es2020', bundle: true, minify: true, legalComments: 'none'
 })
 
-// 主包仅放第 1–20 关高清图（<3MB），第 21–100 关按每 20 关拆入 4 个抖音分包（单包均 <3.5MB，总包 <16MB），
-// 既严守抖音 4MB 主包红线，又让全部 100 关插画保持高清锐利不发糊。
+// 主包仅放第 1–10 关 810×1440 高清图（~1.8MB，主包总计 <3.5MB），第 11–139 关按每 10 关拆入 13 个抖音分包（单包均 <2.0MB，总包 <28MB），
+// 既严守抖音 4MB 主包与 30MB 总包红线，又让全部 139 关插画在 3× 视网膜屏上保持高清锐利不发糊。
 await rm(new URL('puzzles/', dir), { recursive: true, force: true })
 await rm(new URL('subpackages/', dir), { recursive: true, force: true })
 await mkdir(new URL('puzzles/', dir), { recursive: true })
 
 const srcPuzzles = new URL('../public/puzzles/', import.meta.url)
 const subpackages = []
+const totalLevels = 139
 
-for (let id = 1; id <= 20; id++) {
+for (let id = 1; id <= 10; id++) {
   const file = `level-${String(id).padStart(2, '0')}.jpg`
   await cp(new URL(file, srcPuzzles), new URL(`puzzles/${file}`, dir))
 }
 
-for (let pack = 2; pack <= 5; pack++) {
+const totalPacks = Math.ceil(totalLevels / 10)
+for (let pack = 2; pack <= totalPacks; pack++) {
   const name = `puzzles${pack}`
   const root = `subpackages/${name}`
   const packDir = new URL(`${root}/`, dir)
   await mkdir(packDir, { recursive: true })
   await writeFile(new URL('game.js', packDir), `// ${name} subpackage\n`)
-  const start = (pack - 1) * 20 + 1
-  const end = pack * 20
+  const start = (pack - 1) * 10 + 1
+  const end = Math.min(totalLevels, pack * 10)
   for (let id = start; id <= end; id++) {
     const file = `level-${String(id).padStart(2, '0')}.jpg`
     await cp(new URL(file, srcPuzzles), new URL(file, packDir))

@@ -130,7 +130,7 @@ it('原图轻点关闭、锁关不可选、拖动整组与取消手势均走真�
 
 it('64 块典藏实盘支持跨屏点选、组内取消、边缘夹紧和拖拽接管',async()=>{
   const outline=vi.spyOn(drawUtils,'groupPath')
-  const g=puzzleGame({...returningSave(),unlockedLevel:100})
+  const g=puzzleGame({...returningSave(),unlockedLevel:110})
   await g.settle()
   const x=(col:number)=>13+(col+.5)*364/8, y=(row:number)=>94+(row+.5)*648/8
   const tap=(col:number,row:number)=>g.tap(x(col),y(row))
@@ -144,7 +144,7 @@ it('64 块典藏实盘支持跨屏点选、组内取消、边缘夹紧和拖拽�
   expect(g.strokes.filter(color=>color==='#FFFFFF')).toHaveLength(64)
   expect(g.strokes.filter(color=>color==='#2A2A2A')).toHaveLength(64)
   // 关号决定开局，从相同的默认盘取得左上两块，再通过真实触点组成顶行连体。
-  const [first,second]=new PuzzleEngine(levels[99]).pieces
+  const [first,second]=new PuzzleEngine(levels[109]).pieces
   g.play.mockClear()
   g.send('down',x(first.curX),y(first.curY)); g.send('up',x(first.curX)+3,y(first.curY)+4); g.step()
   expect(goldBorder()).toBe(false)
@@ -222,10 +222,10 @@ it('从提示入口拼完前十关与百关终点，完整画作展示 700 毫�
   expect(g.save.coins).toBe(560)
   expect(g.save.inventory['猫条']).toBe(1)
 
-  // 验证第 100 关百关终点通关后按钮为「返回主页」且回到第 25 页。
-  const finale=puzzleGame({...returningSave(),unlockedLevel:100,hintsLeft:100})
+  // 验证第 139 关（9×9 共 81 块）终点通关后按钮为「返回主页」且回到第 35 页。
+  const finale=puzzleGame({...returningSave(),unlockedLevel:139,hintsLeft:140})
   await finale.settle()
-  for (let i=0;i<100;i++) {
+  for (let i=0;i<140;i++) {
     finale.tap(65,808)
     if (finale.play.mock.lastCall?.[0]==='win') break
     finale.step(220)
@@ -234,7 +234,7 @@ it('从提示入口拼完前十关与百关终点，完整画作展示 700 毫�
   expect(finale.labels).toEqual(expect.arrayContaining(['通关成功','返回主页']))
   expect(finale.save.coins).toBe(300)
   finale.tap(280,646)
-  expect(debug()).toMatchObject({mode:'map',mapPage:25})
+  expect(debug()).toMatchObject({mode:'map',mapPage:35})
 })
 
 it('广告点两次仅观看一次，未完成不增加次数，成功后提示才扣次',async()=>{
@@ -290,9 +290,9 @@ it.each(levels)('第 $id 关的分片完整覆盖同一画框，源图居中等�
 })
 
 it('纵向半格阈值按格高取整，功能坞按下与取消均有反馈', async()=>{
-  const g=puzzleGame({...returningSave(),unlockedLevel:5})
+  const g=puzzleGame({...returningSave(),unlockedLevel:4})
   await g.settle()
-  // 4×5 在 364×648 下的半格宽为 45.5px、半格高为 64.8px；用 64px 与 65px 区分两轴取整。
+  // 5×5 在 364×648 下的半格宽为 36.4px、半格高为 64.8px；用 64px 与 65px 区分两轴取整。
   g.send('down',54,150); g.send('up',54,214); g.step(400)
   expect(debug().steps).toBe(0)
   g.send('down',54,150); g.send('up',54,215); g.step(400)
@@ -445,8 +445,8 @@ it('主页猫爬架自动定位到最高解锁关，支持连续竖向拖拽与�
   expect(debug()).toMatchObject({mode:'map',mapPage:6,hearts:5,maxHearts:5,nextRecoverAt:null})
   expect(g.loadImage).toHaveBeenCalledWith(HOME_BG_IMAGE)
   for (const catImg of HOME_CAT_IMAGES) expect(g.loadImage).toHaveBeenCalledWith(catImg)
-  expect(g.loadImage.mock.calls.length).toBeGreaterThanOrEqual(9)
-  expect(g.loadImage.mock.calls.length).toBeLessThanOrEqual(12)
+  expect(g.loadImage.mock.calls.length).toBeGreaterThanOrEqual(1 + HOME_CAT_IMAGES.length + 5)
+  expect(g.loadImage.mock.calls.length).toBeLessThanOrEqual(1 + HOME_CAT_IMAGES.length + 9)
   expect(g.labels).not.toContain('上一页')
   expect(g.labels).not.toContain('下一页')
   expect(g.labels).not.toContain('«5')
@@ -455,15 +455,15 @@ it('主页猫爬架自动定位到最高解锁关，支持连续竖向拖拽与�
   expect(g.labels).not.toContain('侧边栏礼')
   const copy=debug()
   copy.grid.cols=50; copy.daily.shopAdCount=100
-  expect(debug().grid.cols).toBe(4); expect(debug().daily.shopAdCount).toBe(0)
+  expect(debug().grid.cols).toBe(5); expect(debug().daily.shopAdCount).toBe(0)
   g.tapLabel('关卡24'); expect(g.labels).toContain('请先完成第 23 关'); g.tapLabel('知道啦')
   // 手指向下拖动（dy > 0）向上攀爬至更高关卡，拖动过程不触发进关，滑远后显示「当前关」定位胶囊。
-  for (let i=0;i<26;i++) {
+  for (let i=0;i<40;i++) {
     g.send('down',195,120); g.send('move',195,700); g.send('up',195,700); g.step()
   }
   expect(debug().mode).toBe('map')
-  expect(g.labels).toContain('关卡100')
-  expect(g.labels).not.toContain('关卡101')
+  expect(g.labels).toContain('关卡139')
+  expect(g.labels).not.toContain('关卡140')
   expect(g.labels).toContain('↓ 当前关')
   g.tapLabel('↓ 当前关'); g.step(500)
   expect(debug()).toMatchObject({mode:'map',mapPage:6})
@@ -472,27 +472,27 @@ it('主页猫爬架自动定位到最高解锁关，支持连续竖向拖拽与�
   g.tap(28,34); g.tapLabel('返回首页'); expect(debug()).toMatchObject({mode:'map',mapPage:6,hearts:5})
 })
 
-it('从底部逐段滑到第 100 关，缩略图按需加载且高关卡可点',async()=>{
-  const g=game({...returningSave(),unlockedLevel:100})
+it('从底部逐段滑到第 139 关，缩略图按需加载且高关卡可点',async()=>{
+  const g=game({...returningSave(),unlockedLevel:139})
   await g.settle()
   expect(g.loadImage).not.toHaveBeenCalledWith(levels[0].image)
   const drag=(from:number,to:number)=>{
     g.send('down',195,from); g.send('up',195,to); g.step()
   }
   // 满解锁存档会定位在树顶，沿真实触点先回到底部，再验证完整上行路线。
-  for (let i=0;i<26;i++) drag(700,120)
+  for (let i=0;i<40;i++) drag(700,120)
   expect(g.labels).toContain('关卡1')
   const seen=new Set<string>()
-  for (let i=0;i<27;i++) {
+  for (let i=0;i<42;i++) {
     for (const label of g.labels) if (/^关卡\d+$/.test(label)) seen.add(label)
     drag(120,700)
   }
-  expect(seen.size).toBe(100)
+  expect(seen.size).toBe(139)
   expect(g.loadImage).toHaveBeenCalledWith(HOME_BG_IMAGE)
   for (const catImg of HOME_CAT_IMAGES) expect(g.loadImage).toHaveBeenCalledWith(catImg)
-  expect(g.loadImage).toHaveBeenCalledTimes(101 + HOME_CAT_IMAGES.length)
-  g.tapLabel('关卡100')
-  expect(debug()).toMatchObject({mode:'puzzle',levelId:100,remainingSec:330})
+  expect(g.loadImage).toHaveBeenCalledTimes(140 + HOME_CAT_IMAGES.length)
+  g.tapLabel('关卡139')
+  expect(debug()).toMatchObject({mode:'puzzle',levelId:139,remainingSec:330})
 })
 
 it.each([0.8,1.2])('缩放 %s 时，地图按屏幕像素区分轻点与累计 8px 拖拽',async(scale)=>{
@@ -534,11 +534,11 @@ it('顶栏左侧爱心命中补给，右侧余额和两者间隙均不触发补�
 })
 
 it('三档限时生效，侧边栏礼已移除且领养中心常驻猫窝',async()=>{
-  const mid=puzzleGame({...returningSave(),unlockedLevel:15})
+  const mid=puzzleGame({...returningSave(),unlockedLevel:25})
   await mid.settle()
   expect(mid.labels).toContain('04:30')
   expect(debug().remainingSec).toBe(270)
-  const hard=puzzleGame({...returningSave(),unlockedLevel:40})
+  const hard=puzzleGame({...returningSave(),unlockedLevel:50})
   await hard.settle()
   expect(hard.labels).toContain('05:30')
   expect(debug().remainingSec).toBe(330)
@@ -680,12 +680,12 @@ it('首次交互解锁音频并同步静音，点选静默且全场景 click/buy
 })
 
 it('连续合体只播放原速卡榫声和轻触感，棋盘无浮字，非合体移动归零连击',async()=>{
-  const g=puzzleGame({...returningSave(),unlockedLevel:100})
+  const g=puzzleGame({...returningSave(),unlockedLevel:139})
   await g.settle()
-  const x=(col:number)=>13+(col+.5)*364/8, y=(row:number)=>94+(row+.5)*648/8
+  const x=(col:number)=>13+(col+.5)*364/9, y=(row:number)=>94+(row+.5)*648/9
   const tap=(col:number,row:number)=>g.tap(x(col),y(row))
-  // 用同构引擎找出第 100 关顶行前四块 (0,0),(1,0),(2,0),(3,0) 的初始坐标，依次归位触发连续 3 次合体。
-  const sim = new PuzzleEngine(levels[99])
+  // 用同构引擎找出第 139 关（9×9）顶行前四块 (0,0),(1,0),(2,0),(3,0) 的初始坐标，依次归位触发连续 3 次合体。
+  const sim = new PuzzleEngine(levels[138])
   const movePieceTo = (origId: number, tx: number, ty: number) => {
     const p = sim.pieces[origId]
     const cx = p.curX, cy = p.curY
@@ -908,12 +908,12 @@ it('拖动中归零拦住迟到松手，完整观看才续 120 秒，重挑战�
   expect(debug()).toMatchObject({modal:null,remainingSec:210,steps:0,mergedEdges:0})
 })
 
-it('短屏最扁的 4×5 关仍为竖卡片，HUD 只展示倒计时与一行入口',async()=>{
-  const g=puzzleGame({...returningSave(),unlockedLevel:5},{
+it('短屏 5×5 关仍为标准竖卡片，HUD 只展示倒计时与一行入口',async()=>{
+  const g=puzzleGame({...returningSave(),unlockedLevel:4},{
     screen:()=>({width:390,height:600,dpr:2,left:0,right:390,top:0,bottom:600})
   })
   await g.settle()
-  expect(g.samples).toHaveLength(20)
+  expect(g.samples).toHaveLength(25)
   for (const draw of g.samples) expect(draw[7]/draw[6]).toBeGreaterThanOrEqual(1.30)
   expect(g.labels).toContain('03:30')
   expect(g.labels.some(text=>/合体|步|4×5/.test(text))).toBe(false)
@@ -1310,9 +1310,18 @@ it.each([667,844])('%i 高度下地图、图鉴翻页、完整原画、分品种
   const draw=g.samples.at(-1)!
   expect(draw).toHaveLength(4); expect(draw[2]/draw[3]).toBeCloseTo(540/960)
   g.tapLabel('轻点返回图鉴')
-  for (let i=0;i<4;i++) g.tapLabel('5»')
-  expect(g.labels).toContain('关卡100'); expect(g.labels).toContain('17 / 17')
-  g.tapLabel('上一页'); expect(g.labels).toContain('16 / 17')
+  // 翻页栏抬升至底栏上方安全区（y 远高于 h - 92），支持按钮翻页、左右滑屏翻页与全部/已收藏筛选。
+  expect(g.textY.get('上一页')!).toBeLessThan(height - 120)
+  expect(g.labels).toContain('已收藏 1 / 139')
+  g.tapLabel('已收藏'); await g.settle()
+  expect(g.labels).toContain('关卡1'); expect(g.labels).not.toContain('关卡2')
+  g.tapLabel('全部'); await g.settle()
+  // 左滑卡片区自然翻到第 2 页，再点 5» 跳至末页第 24 页（关卡 139）。
+  g.send('down',300,320); g.send('up',120,320); g.step(); await g.settle()
+  expect(g.labels).toContain('2 / 24')
+  for (let i=0;i<5;i++) g.tapLabel('5»')
+  expect(g.labels).toContain('关卡139'); expect(g.labels).toContain('24 / 24')
+  g.tapLabel('上一页'); expect(g.labels).toContain('23 / 24')
   g.tapLabel('猫咪图鉴'); expect(g.labels).toContain('团团 · 亲密 Lv.2')
   g.tapLabel('布偶'); expect(debug().modal).toBe('adoption'); expect(g.labels).toContain('雪球')
   g.tap(340,(height-530)/2+33); g.tapLabel('去猫窝 ›')
@@ -1388,7 +1397,7 @@ it('拼图页极简顶栏、磁铁自动拼两块与激励补磁铁、游戏设�
   const g=puzzleGame({...returningSave(),unlockedLevel:2,magnetsLeft:1},{rewardedVideo})
   await g.settle()
   // 顶栏仅保留关卡号、图片名称与倒计时；底栏顺序为 提示、原图、磁铁，无选关与重洗。
-  expect(g.labels).toEqual(expect.arrayContaining(['关卡2','鱼干下午茶','03:30','提示','原图','磁铁']))
+  expect(g.labels).toEqual(expect.arrayContaining(['关卡2',levels[1].name,'03:30','提示','原图','磁铁']))
   expect(g.labels).not.toContain('选关')
   expect(g.labels).not.toContain('重洗')
 
@@ -1422,12 +1431,21 @@ it('拼图页极简顶栏、磁铁自动拼两块与激励补磁铁、游戏设�
   expect(debug()).toMatchObject({mode:'puzzle',modal:null,steps:0,remainingSec:210,hearts:4})
 })
 
-it('抖音手机端首页地图与拼图页均贴近 safeTop+6px 留白，切入图鉴或覆层恢复胶囊安全区',async()=>{
+it('抖音手机端首页地图、弹窗与拼图页均保持 safeTop+6px 不下移，仅切入图鉴恢复胶囊安全区',async()=>{
   const screen={width:390,height:844,dpr:3,left:0,right:390,top:86,bottom:813,safeTop:40}
   const g=game(returningSave(),{screen:()=>screen})
   await g.settle()
   // 首页地图顶部右侧避让胶囊，起点贴近 safeTop+6=46（物理平移 3*46=138），大幅压缩顶部空白。
   expect(g.transforms.at(-1)?.[5]).toBe(138)
+  // 打开七日签到 / 福利礼包 / 解锁全部居中弹窗时，顶部栏保持 safeTop+6=46 不向下跳动。
+  for (const [px, py, modalName] of [[39, 46 + 82, 'checkIn'], [351, 46 + 82, 'welfare'], [351, 46 + 144, 'unlockAll']] as const) {
+    g.rawTap(px, py)
+    expect(debug().modal).toBe(modalName)
+    expect(g.transforms.at(-1)?.[5]).toBe(138)
+    g.rawTap(330, 46 + 767 / 2 - 146)
+    expect(debug().modal).toBeNull()
+    expect(g.transforms.at(-1)?.[5]).toBe(138)
+  }
   // 切入图鉴页（全宽顶部标签）自动恢复胶囊下方安全区 top=86（物理平移 3*86=258），再切回主页恢复紧凑顶栏。
   g.rawTap(65,783); await g.settle()
   expect(debug().mode).toBe('album')
@@ -1446,11 +1464,11 @@ it('抖音手机端首页地图与拼图页均贴近 safeTop+6px 留白，切入
   // 物理触点 y = (safeTop+6=46) + 34 = 80 精准命中设置按钮，与绘制坐标完全一致。
   g.rawTap(28,80)
   expect(debug().modal).toBe('settings')
-  // 打开体力补给覆层（map.panel）后自动恢复胶囊安全区 top=86，关闭后再回到 safeTop+6=46。
+  // 拼图页打开体力补给居中弹窗同样保持 safeTop+6=46 不下移，关闭后回到设置弹窗。
   g.rawTap(80,46+133+(767-844)/2)
   expect(debug().modal).toBe('stamina')
-  expect(g.transforms.at(-1)?.[5]).toBe(258)
-  g.rawTap(328,86+727/2-124)
+  expect(g.transforms.at(-1)?.[5]).toBe(138)
+  g.rawTap(328,46+767/2-124)
   expect(debug().modal).toBe('settings')
   expect(g.transforms.at(-1)?.[5]).toBe(138)
 })
@@ -1516,4 +1534,132 @@ it('按住原图在棋盘上 1:1 半透明叠影透视并暂停计时，松手�
   expect(g.labels).toContain('轻点任意处收起原图')
   g.tap(195,400)
   expect(debug().modal).toBeNull()
+})
+
+it('首页地图四层离屏画布缓存开启后，滑屏复用位图且总离屏画布数受 LRU 上限严格约束',async()=>{
+  let created = 0
+  const makeOffscreenCtx = () => new Proxy({
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} }),
+    measureText: (s: string) => ({ width: s.length * 8 })
+  } as Record<string, unknown>, {
+    get(target, prop) { return prop in target ? target[prop as string] : () => {} }
+  }) as unknown as CanvasRenderingContext2D
+  const createCanvas = vi.fn((width: number, height: number) => {
+    created++
+    const ctx = makeOffscreenCtx()
+    return { width, height, getContext: () => ctx }
+  })
+  const g = game({...returningSave(), unlockedLevel: 1}, {
+    screen: () => ({ width: 390, height: 844, dpr: 3, left: 0, right: 390, top: 50, bottom: 818, safeTop: 44 }),
+    createCanvas
+  })
+  await g.settle()
+  // 主画布已全部由离屏缓存位图直出，滑屏每帧不再向主画布重复执行 fillText 文本测量与绘制。
+  expect(g.labels.length).toBe(0)
+  expect(g.images.length).toBeGreaterThanOrEqual(6)
+  const afterBoot = created
+  // 连续跨过 20+ 关卡滚动：受 LRU 上限（16 张卡片 + 树卷轴 + 顶栏 + 底栏 <= 19）保护，绝不无限分配画布。
+  for (let i = 0; i < 10; i++) {
+    g.send('down', 195, 160); g.send('move', 195, 620); g.send('up', 195, 620); g.step(20)
+  }
+  expect(created).toBeGreaterThanOrEqual(afterBoot)
+  expect(created).toBeLessThanOrEqual(19)
+})
+
+it('首页每关使用纯图形五星难度显示，不渲染「困难 / 超难」文字角标',async()=>{
+  const boss = game({...returningSave(), unlockedLevel: 14})
+  await boss.settle()
+  expect(boss.labels).toContain('关卡14')
+  expect(boss.labels).toContain('当前')
+  expect(boss.labels).not.toContain('困难')
+  expect(boss.labels).not.toContain('超难')
+  // 1–4 星卡片与 5 星高难卡片均渲染了实心金色五角星（#FFD65A / #FFE270），且与「当前」互不重叠。
+  expect(boss.fills).toContain('#FFD65A')
+  expect(boss.fills).toContain('#FFE270')
+})
+
+it('首页「解锁全部」侧边栏弹出三猫点亮页，看 3 次广告点亮后 24 小时内畅玩全部关卡，到期自动恢复锁定', async () => {
+  const rewardedVideo = vi.fn()
+    .mockResolvedValueOnce(false) // 第 1 次取消不点亮
+    .mockResolvedValueOnce(true)  // 点亮第 1 只
+    .mockResolvedValueOnce(true)  // 点亮第 2 只
+    .mockResolvedValueOnce(true)  // 点亮第 3 只，激活 24 小时全关解锁
+  const g = game(returningSave(), { rewardedVideo })
+  await g.settle()
+
+  // 初始仅解锁第 1 关，点第 3 关被拦截；右侧侧边栏展示「解锁全部」。
+  expect(g.labels).toContain('解锁全部')
+  g.tapLabel('关卡3')
+  expect(g.labels).toContain('请先完成第 2 关')
+  g.tapLabel('知道啦')
+
+  // 点击侧边栏打开可爱三猫点亮弹窗
+  g.tapLabel('解锁全部')
+  expect(debug().modal).toBe('unlockAll')
+  expect(g.labels).toEqual(expect.arrayContaining(['解锁全部关卡', '第 1 只', '第 2 只', '第 3 只', '🎬 看广告点亮小猫 (0/3)']))
+
+  // 未完整看完广告不点亮
+  g.tapLabel('🎬 看广告点亮小猫 (0/3)'); await g.settle()
+  expect(g.save.unlockAll.adsWatched).toBe(0)
+  expect(g.labels).toContain('完整看完广告即可领取')
+
+  // 依次完整观看 3 次广告点亮三只小猫
+  g.tapLabel('🎬 看广告点亮小猫 (0/3)'); await g.settle()
+  expect(g.save.unlockAll.adsWatched).toBe(1)
+  expect(g.labels).toEqual(expect.arrayContaining(['已点亮', '第 2 只', '第 3 只', '🎬 看广告点亮小猫 (1/3)']))
+
+  g.tapLabel('🎬 看广告点亮小猫 (1/3)'); await g.settle()
+  expect(g.save.unlockAll.adsWatched).toBe(2)
+  expect(g.labels).toContain('🎬 看广告点亮第 3 只 · 立即解锁')
+
+  g.tapLabel('🎬 看广告点亮第 3 只 · 立即解锁'); await g.settle()
+  expect(g.save.unlockAll.adsWatched).toBe(3)
+  expect(g.save.unlockAll.expiresAt).toBeGreaterThan(Date.now())
+  expect(g.labels).toContain('去畅玩全部关卡')
+  expect(g.labels.some(t => t.includes('全部 139 关已解锁'))).toBe(true)
+
+  // 关闭弹窗后，侧边栏变为「全关畅玩」，原先锁住的第 3 关可直接进入游玩！
+  g.tapLabel('去畅玩全部关卡')
+  expect(debug().modal).toBeNull()
+  expect(g.labels).toContain('全关畅玩')
+  g.tapLabel('关卡3'); await g.settle()
+  expect(debug()).toMatchObject({ mode: 'puzzle', levelId: 3 })
+
+  // 返回首页并快进 24 小时后，限时解锁自动失效，第 3 关重新恢复锁定且入口切回「解锁全部」。
+  g.tap(28, 34); g.tapLabel('返回首页')
+  g.step(24 * 60 * 60 * 1000 + 2000)
+  expect(g.labels).toContain('解锁全部')
+  g.tapLabel('关卡3')
+  expect(g.labels).toContain('请先完成第 2 关')
+})
+
+it('首页 8 只树干小猫随机排布并持续播放动态，轻点小猫播放呼噜音效且不误触进关', async () => {
+  const g = game(returningSave())
+  await g.settle()
+  // 验证首页可见区域内存在小猫贴图且可触发抚摸交互（不进入关卡、播放 purr）
+  let petted = false
+  for (let y = 180; y <= 660 && !petted; y += 20) {
+    for (const x of [55, 95, 130, 255, 295, 335]) {
+      const before = g.play.mock.calls.length
+      g.tap(x, y)
+      if (debug().mode === 'puzzle') {
+        g.tap(28, 34); g.tapLabel('返回首页'); await g.settle()
+        continue
+      }
+      if (debug().modal) {
+        g.tapLabel('知道啦')
+        continue
+      }
+      if (g.play.mock.calls.slice(before).some(([name]) => name === 'purr')) {
+        petted = true
+        break
+      }
+    }
+  }
+  expect(petted).toBe(true)
+  expect(debug().mode).toBe('map')
+  // 推进多帧确认动态渲染与抚摸粒子正常收尾无报错
+  g.step(200); g.step(600)
+  expect(debug().mode).toBe('map')
 })

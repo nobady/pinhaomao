@@ -1,5 +1,6 @@
 import { checkInRewards } from './checkIn'
 import { freshStamina, MAX_HEARTS } from './stamina'
+import { freshUnlockAll, UNLOCK_ALL_REQUIRED_ADS } from './unlockAll'
 import { freshDaily, todayKey } from './douyinGrowth'
 import { ensureFloorRooms, hasExtraSnackPerk, newCat, puzzleCoinBonusRate } from './catCare'
 import { breeds, findItem, items, ROOM_SLOTS } from '../data/cats'
@@ -8,6 +9,7 @@ import type { Level, Save } from './types'
 export const saveKey = 'pinhaomao.save.v1'
 export const newSave = (today = todayKey()): Save => ({
   daily: freshDaily(today), stamina: freshStamina(), checkIn: { claimedDays: 0, lastDate: null },
+  unlockAll: freshUnlockAll(),
   tutorials: { puzzleDone: false, hintIntroDone: false, homeGuideDone: false },
   coins: 0, room: {}, floorRooms: [{}, {}, {}, {}], inventory: {}, cats: [], unlockedLevel: 1, completedLevels: [], hintsLeft: 3, magnetsLeft: 1,
   muted: false, musicMuted: false, sfxMuted: false
@@ -36,6 +38,12 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
     if (counter(check?.claimedDays) && check.claimedDays > 0 && typeof check.lastDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(check.lastDate)) {
       save.checkIn = { claimedDays: Math.min(checkInRewards.length, check.claimedDays), lastDate: check.lastDate }
     }
+    const ua = data.unlockAll
+    if (ua && typeof ua === 'object') {
+      const expiresAt = counter(ua.expiresAt) && ua.expiresAt > 0 ? ua.expiresAt : null
+      const adsWatched = counter(ua.adsWatched) ? Math.min(UNLOCK_ALL_REQUIRED_ADS, ua.adsWatched) : 0
+      save.unlockAll = { adsWatched: expiresAt ? UNLOCK_ALL_REQUIRED_ADS : adsWatched, expiresAt }
+    }
     if (counter(data.coins)) save.coins = data.coins
     if (counter(data.hintsLeft)) save.hintsLeft = data.hintsLeft
     if (counter(data.magnetsLeft)) save.magnetsLeft = data.magnetsLeft
@@ -51,7 +59,12 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
     save.tutorials.puzzleDone = typeof flags?.puzzleDone === 'boolean' ? flags.puzzleDone : save.completedLevels.includes(1)
     save.tutorials.hintIntroDone = typeof flags?.hintIntroDone === 'boolean' ? flags.hintIntroDone : save.completedLevels.includes(2)
     save.tutorials.homeGuideDone = flags?.homeGuideDone === true
-    save.unlockedLevel = Math.min(total, Math.max(1, counter(data.unlockedLevel) ? data.unlockedLevel : 1, ...save.completedLevels.map(n => n+1)))
+    // 连续首通自动补齐解锁进度（兼容旧档 1–10 满关升至 11），但不因 24h 限时全解跳关而永久解锁中间未玩关卡。
+    const completedSet = new Set(save.completedLevels)
+    let contiguousUnlocked = 1
+    while (completedSet.has(contiguousUnlocked) && contiguousUnlocked < total) contiguousUnlocked++
+    const rawUnlocked = counter(data.unlockedLevel) ? data.unlockedLevel : Math.max(1, ...save.completedLevels.map(n => n + 1))
+    save.unlockedLevel = Math.min(total, Math.max(1, rawUnlocked, contiguousUnlocked))
     if (data.inventory && typeof data.inventory === 'object' && !Array.isArray(data.inventory)) {
       save.inventory = Object.fromEntries(Object.entries(data.inventory).filter(([, n]) => counter(n))) as Record<string, number>
     }
@@ -131,7 +144,12 @@ export function reward(save: Save, level: Level, total: number, onExtraSnack?: (
   const owned = save.inventory[level.item] ?? 0
   save.inventory[level.item] = item && item.kind !== 'snack' ? Math.max(1, owned) : owned + 1
   save.completedLevels.push(level.id)
-  save.unlockedLevel = Math.max(save.unlockedLevel, Math.min(total, level.id + 1))
+  // 仅当通关当前进度内关卡时推进永久解锁线；限时全解跳玩高关仍照常入账图鉴与奖励，不破坏 24 小时到期机制。
+  if (level.id <= save.unlockedLevel) {
+    save.unlockedLevel = Math.max(save.unlockedLevel, Math.min(total, level.id + 1))
+    const doneSet = new Set(save.completedLevels)
+    while (doneSet.has(save.unlockedLevel) && save.unlockedLevel < total) save.unlockedLevel++
+  }
   if (hasExtraSnackPerk(save)) {
     // 从实际零食目录抽一份，与关卡固定掉落同名时也会正确叠加。
     const snacks=items.filter(item=>item.kind==='snack')

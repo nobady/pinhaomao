@@ -14,9 +14,16 @@ export interface Input {
 export interface EntryInfo { fromSidebar: boolean }
 export interface ShareOptions { title: string; videoPath?: string }
 export type VibrateStyle = 'light' | 'medium' | 'heavy'
+export interface OffscreenCanvasLike {
+  width: number
+  height: number
+  getContext(kind: '2d'): CanvasRenderingContext2D | null
+}
 export interface PlatformAdapter {
   // 小游戏只需实现二维画布接口，类型层也不要求宿主提供 WebGL。
-  canvas: { width: number; height: number; getContext(kind: '2d'): CanvasRenderingContext2D | null }
+  canvas: OffscreenCanvasLike
+  // 可选离屏画布工厂：用于将高频滚屏静态图层烘焙为位图缓存，显著降低真机/小游戏每帧绘制开销。
+  createCanvas?(width: number, height: number): OffscreenCanvasLike | undefined
   // 两端图片加载完成后均提供原始宽高，渲染按此取景。
   loadImage(src: string): Promise<HTMLImageElement>
   // 只有确认才返回文字；宿主取消或不支持时保留原名。

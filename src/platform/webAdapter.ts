@@ -200,6 +200,13 @@ export function createWebAdapter(): PlatformAdapter {
 
   return {
     canvas,
+    createCanvas(width, height) {
+      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return undefined
+      const off = document.createElement('canvas')
+      off.width = width
+      off.height = height
+      return off
+    },
     promptText({title,value,maxLength}) {
       return new Promise(resolve => {
         // 原生模态框托管焦点和背景隔离，仅在输入期间挂载。
