@@ -78,7 +78,18 @@ function hostResult(invoke: (ok: () => void, fail: () => void) => void): Promise
   })
 }
 
-export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId, cdnBaseUrl = ttConfig.cdnBaseUrl): PlatformAdapter {
+function buildCdnUrl(base: string, src: string, hashes: Readonly<Record<string, string>>): string {
+  if (!base) return ''
+  const v = Object.prototype.hasOwnProperty.call(hashes, src) ? hashes[src]?.trim() : undefined
+  return v ? `${base}/${src}?v=${encodeURIComponent(v)}` : `${base}/${src}`
+}
+
+export function createTTAdapter(
+  api: MiniGame,
+  adUnitId = ttConfig.adUnitId,
+  cdnBaseUrl = ttConfig.cdnBaseUrl,
+  cdnAssetHashes: Readonly<Record<string, string>> = ttConfig.cdnAssetHashes
+): PlatformAdapter {
   let ad: VideoAd | undefined
   let finishAd: ((ended: boolean) => void) | undefined
   let recorder: Recorder | undefined
@@ -180,23 +191,17 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId, cdn
   function resolveImageTarget(src: string): { pack?: string; resolved: string } {
     const base = cdnBaseUrl.trim().replace(/\/+$/, '')
     if (src.startsWith('cats/outfits/')) {
-      return { resolved: base ? `${base}/${src}` : '' }
+      return { resolved: buildCdnUrl(base, src, cdnAssetHashes) }
     }
     if (src.startsWith('cats/sub/')) {
       return { pack: 'cathome', resolved: 'subpackages/cathome/' + src.slice('cats/sub/'.length) }
     }
-    const tm = /^puzzles\/thumbs\/level-(\d+)\.jpg$/.exec(src)
-    if (tm) {
-      const id = Number(tm[1])
-      const pack = 'thumbs' + Math.max(1, Math.ceil((id - 10) / 65))
-      return { pack, resolved: `subpackages/${pack}/level-${tm[1]}.jpg` }
-    }
     const m = /^puzzles\/level-(\d+)\.jpg$/.exec(src)
     if (!m) return { resolved: src }
     const id = Number(m[1])
-    // 第 1–10 关保留在主包秒开可玩；第 11 关及以上全部走远端静态 CDN，大幅压降抖音小游戏总包体积。
+    // 第 1–10 关保留在主包秒开可玩；第 11–184 关全部直连远端 HTTP/2 CDN 加载 1080×1920 超清原画。
     if (!Number.isInteger(id) || id <= 10) return { resolved: src }
-    return { resolved: base ? `${base}/${src}` : '' }
+    return { resolved: buildCdnUrl(base, src, cdnAssetHashes) }
   }
 
   function ensureSubpackage(pack: string): Promise<void> {

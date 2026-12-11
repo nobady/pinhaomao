@@ -281,35 +281,20 @@ it('1-10 关直读主包，11+ 关与远端换装直连 CDN，猫窝按需加载
   expect(loadSubpackage).not.toHaveBeenCalled()
   expect(sources.slice(-3)).toEqual(['ui/home-bg.jpg', 'puzzles/level-01.jpg', 'puzzles/level-10.jpg'])
 
-  // 第 11+ 关 360×640 清晰本地底图按每 65 关拆分到 thumbs1/thumbs2 分包并缓存，首页与进关首帧 0ms 清晰不糊。
-  await adapter.loadImage('puzzles/thumbs/level-11.jpg')
-  await adapter.loadImage('puzzles/thumbs/level-75.jpg')
-  await adapter.loadImage('puzzles/thumbs/level-76.jpg')
-  await adapter.loadImage('puzzles/thumbs/level-139.jpg')
-  expect(loadSubpackage).toHaveBeenCalledTimes(2)
-  expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'thumbs1' }))
-  expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'thumbs2' }))
-  expect(sources.slice(-4)).toEqual([
-    'subpackages/thumbs1/level-11.jpg',
-    'subpackages/thumbs1/level-75.jpg',
-    'subpackages/thumbs2/level-76.jpg',
-    'subpackages/thumbs2/level-139.jpg'
-  ])
-
-  // 第 11 关及以上高清原画全部直连远端静态 CDN（默认 cdn.louis2ufei.com/pinhaomao 灰云直连），不触发额外分包。
+  // 第 11–184 关 1080×1920 超清原画全部直连远端 HTTP/2 CDN，不再加载任何缩略图分包。
   await adapter.loadImage('puzzles/level-11.jpg')
-  await adapter.loadImage('puzzles/level-139.jpg')
-  expect(loadSubpackage).toHaveBeenCalledTimes(2)
+  await adapter.loadImage('puzzles/level-184.jpg')
+  expect(loadSubpackage).not.toHaveBeenCalled()
   expect(sources.slice(-2)).toEqual([
     'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-11.jpg',
-    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-139.jpg'
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-184.jpg'
   ])
 
   // 猫窝宽房与家具精灵图按需加载独立 cathome 分包：首次网络失败不缓存错误，重试成功后再复用缓存。
   await expect(adapter.loadImage('cats/sub/room-1f.jpg')).rejects.toThrow()
   await adapter.loadImage('cats/sub/room-1f.jpg')
   await adapter.loadImage('cats/sub/furniture-atlas.png')
-  expect(loadSubpackage).toHaveBeenCalledTimes(4)
+  expect(loadSubpackage).toHaveBeenCalledTimes(2)
   expect(loadSubpackage).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'cathome' }))
   expect(sources.slice(-2)).toEqual(['subpackages/cathome/room-1f.jpg', 'subpackages/cathome/furniture-atlas.png'])
 
@@ -329,5 +314,61 @@ it('1-10 关直读主包，11+ 关与远端换装直连 CDN，猫窝按需加载
   expect(sources.slice(-2)).toEqual([
     'https://cdn.example.com/pinhaomao/cats/outfits/calico-outfit-sakura.png',
     'https://cdn.example.com/pinhaomao/puzzles/level-50.jpg'
+  ])
+})
+
+it('远端 CDN 资源按内容短哈希自动拼接 ?v=<hash>，缺省回退原 URL，主包与分包绝不带 query',async()=>{
+  const api = host()
+  const sources: string[] = []
+  api.createImage = () => {
+    const img: { src?: string; onload?: () => void; onerror?: () => void } = {}
+    Object.defineProperty(img, 'src', {
+      set(v: string) { sources.push(v); queueMicrotask(() => img.onload?.()) }
+    })
+    return img as unknown as HTMLImageElement
+  }
+  const loadSubpackage = api.loadSubpackage = vi.fn(({ success }) => success?.())
+  const adapter = createTTAdapter(api, '', 'https://cdn.louis2ufei.com/pinhaomao/', {
+    'puzzles/level-11.jpg': 'a1b2c3d4',
+    'puzzles/level-184.jpg': ' 9f8e7d6c ',
+    'cats/outfits/orange-outfit-bunny.png': 'deadbeef',
+    'puzzles/level-50.jpg': '   ',
+    // 即使误配置主包与分包文件，本地路径也绝对不允许拼接 ?v=。
+    'puzzles/level-01.jpg': '11111111',
+    'puzzles/level-10.jpg': '22222222',
+    'ui/home-bg.jpg': '33333333',
+    'cats/sub/room-1f.jpg': '44444444'
+  })
+
+  await adapter.loadImage('puzzles/level-11.jpg')
+  await adapter.loadImage('puzzles/level-184.jpg')
+  await adapter.loadImage('cats/outfits/orange-outfit-bunny.png')
+  expect(sources.slice(-3)).toEqual([
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-11.jpg?v=a1b2c3d4',
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-184.jpg?v=9f8e7d6c',
+    'https://cdn.louis2ufei.com/pinhaomao/cats/outfits/orange-outfit-bunny.png?v=deadbeef'
+  ])
+
+  // 未命中哈希表或哈希为空白时，安全回退为不带 ?v= 的普通 CDN URL。
+  await adapter.loadImage('puzzles/level-12.jpg')
+  await adapter.loadImage('puzzles/level-50.jpg')
+  await adapter.loadImage('cats/outfits/calico-outfit-sakura.png')
+  expect(sources.slice(-3)).toEqual([
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-12.jpg',
+    'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-50.jpg',
+    'https://cdn.louis2ufei.com/pinhaomao/cats/outfits/calico-outfit-sakura.png'
+  ])
+
+  // 主包与分包本地路径铁律：绝不拼接 ?v=...
+  await adapter.loadImage('puzzles/level-01.jpg')
+  await adapter.loadImage('puzzles/level-10.jpg')
+  await adapter.loadImage('ui/home-bg.jpg')
+  await adapter.loadImage('cats/sub/room-1f.jpg')
+  expect(loadSubpackage).toHaveBeenCalledTimes(1)
+  expect(sources.slice(-4)).toEqual([
+    'puzzles/level-01.jpg',
+    'puzzles/level-10.jpg',
+    'ui/home-bg.jpg',
+    'subpackages/cathome/room-1f.jpg'
   ])
 })

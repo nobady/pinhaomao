@@ -42,10 +42,26 @@ export class AdoptionModal {
   draw(c: Ctx, height: number, bounds: Rect, now: number, shade: boolean) {
     if (shade) { c.fillStyle='rgba(76,56,88,.54)'; c.fillRect(bounds.x,bounds.y,bounds.w,bounds.h) }
     c.save(); c.translate(0,(height-530)/2)
-    raised(c,{x:17,y:3,w:356,h:519},24,'#FFF9F5',macaron.peachLight,'#CFA2B4',5)
-    box(c,22,8,346,509,20,'','rgba(255,255,255,.72)',1.2)
-    label(c,'猫咪领养中心',44,35,23,macaron.ink,true)
-    icon(c,'close',340,33,19,macaron.inkSoft)
+    // 顶部一对圆润小猫耳（与主页绘本弹窗、猫窝面板完全统一）
+    for (const [ex, dir] of [[86, -1], [304, 1]] as const) {
+      c.save()
+      c.beginPath()
+      c.moveTo(ex - 20, 12); c.quadraticCurveTo(ex + dir * 5, -20, ex + 20, 12); c.closePath()
+      c.fillStyle = macaron.peachLight; c.fill()
+      c.strokeStyle = '#DBA5B8'; c.lineWidth = 1.6; c.stroke()
+      c.beginPath()
+      c.moveTo(ex - 11, 10); c.quadraticCurveTo(ex + dir * 3, -9, ex + 11, 10); c.closePath()
+      c.fillStyle = '#FAC3D3'; c.fill()
+      c.restore()
+    }
+    raised(c,{x:17,y:3,w:356,h:519},24,'#FFFDFB','#FCEEF4','#DBA5B8',5)
+    box(c,22,8,346,509,20,'','rgba(255,255,255,.78)',1.2)
+    icon(c,'paw',38,35,14,'#EC7B97')
+    label(c,'猫咪领养中心',52,35,22,macaron.ink,true)
+    const closeCircle: Rect = { x: 325, y: 18, w: 30, h: 30 }
+    raised(c, closeCircle, 15, '#FBB7C5', '#EA7C96', '#CE627D', 2)
+    box(c, closeCircle.x + 2, closeCircle.y + 2, closeCircle.w - 4, closeCircle.h - 4, 13, '', 'rgba(255,255,255,.72)', 1)
+    icon(c,'close',340,33,14,macaron.white)
     box(c,34,65,322,214,18,this.profile.tint,'#DFB9C5',1.3)
     box(c,36.5,67.5,317,209,16,'','rgba(255,255,255,.68)',1.2)
     // 预览台复用猫窝中的猫咪，领养前后的花纹和比例一致。

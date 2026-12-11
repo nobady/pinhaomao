@@ -6,10 +6,16 @@ import { box, icon, oval, sparkle, type Ctx } from './drawUtils'
 import { enamel } from './storybook'
 
 export const CAT_INTERACTION_MS = 2600
-export const motionDuration = (motion?: CatMotion) => (motion === 'eat' || motion === 'play' ? CAT_INTERACTION_MS : 1050)
+export const STATUS_MOTION_MS = 2800
+export const motionDuration = (motion?: CatMotion) =>
+  motion === 'eat' || motion === 'play'
+    ? CAT_INTERACTION_MS
+    : motion === 'roll' || motion === 'coax' || motion === 'happy' || motion === 'hungry'
+      ? STATUS_MOTION_MS
+      : 1050
 
 type Profile = typeof breeds[number]
-export type CatMotion = 'pet' | 'eat' | 'play' | 'adopt' | 'equip'
+export type CatMotion = 'pet' | 'eat' | 'play' | 'adopt' | 'equip' | 'roll' | 'coax' | 'happy' | 'hungry'
 export type QuadrupedMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'idle' | 'climb' | 'drink' | 'eat' | 'run' | 'peek' | 'stargaze' | 'relax' | 'roll'
 export type CatAnimAction =
   | 'idle' | 'sit' | 'sleep' | 'eat'
@@ -227,6 +233,88 @@ function drawWatercolorWearable(
   return true
 }
 
+export type ItemAtlasId = 'snacks1' | 'snacks2' | 'toys1' | 'toys2'
+export const ITEM_ATLAS_ASSETS: ReadonlyArray<{ id: ItemAtlasId; path: string }> = [
+  { id: 'snacks1', path: 'cats/sub/snacks-atlas-1.png' },
+  { id: 'snacks2', path: 'cats/sub/snacks-atlas-2.png' },
+  { id: 'toys1', path: 'cats/sub/toys-atlas-1.png' },
+  { id: 'toys2', path: 'cats/sub/toys-atlas-2.png' }
+]
+const itemAtlases = new Map<ItemAtlasId, HTMLImageElement>()
+const ITEM_ATLAS_CELL = 180
+const ITEM_SPRITE_MAP: Readonly<Record<string, { atlas: ItemAtlasId; cell: readonly [number, number] }>> = {
+  // 16 种喂食零食水彩图集
+  '猫条':       { atlas: 'snacks1', cell: [0, 0] },
+  '小鱼干零食': { atlas: 'snacks1', cell: [1, 0] },
+  '冻干':       { atlas: 'snacks1', cell: [2, 0] },
+  '三文鱼罐头': { atlas: 'snacks1', cell: [0, 1] },
+  '金枪鱼慕斯': { atlas: 'snacks1', cell: [1, 1] },
+  '羊奶布丁':   { atlas: 'snacks1', cell: [2, 1] },
+  '鲜虾肉泥':   { atlas: 'snacks1', cell: [0, 2] },
+  '舒芙蕾猫饼': { atlas: 'snacks1', cell: [1, 2] },
+  '猫草饼干':   { atlas: 'snacks1', cell: [2, 2] },
+  '鸡肉肉松':   { atlas: 'snacks2', cell: [0, 0] },
+  '蛋黄脆球':   { atlas: 'snacks2', cell: [1, 0] },
+  '奶酪小方':   { atlas: 'snacks2', cell: [2, 0] },
+  '木天蓼果':   { atlas: 'snacks2', cell: [0, 1] },
+  '草莓酸奶杯': { atlas: 'snacks2', cell: [1, 1] },
+  '鲜炖鸡汤':   { atlas: 'snacks2', cell: [2, 1] },
+  '猫薄荷糖':   { atlas: 'snacks2', cell: [0, 2] },
+  // 16 种逗猫玩具水彩图集
+  '毛线球':     { atlas: 'toys1', cell: [0, 0] },
+  '逗猫棒':     { atlas: 'toys1', cell: [1, 0] },
+  '激光笔':     { atlas: 'toys1', cell: [2, 0] },
+  '电动小老鼠': { atlas: 'toys1', cell: [0, 1] },
+  '弹簧羽毛球': { atlas: 'toys1', cell: [1, 1] },
+  '彩虹纸袋':   { atlas: 'toys1', cell: [2, 1] },
+  '铃铛滚球':   { atlas: 'toys1', cell: [0, 2] },
+  '会飞小蝴蝶': { atlas: 'toys1', cell: [1, 2] },
+  '泡泡机':     { atlas: 'toys1', cell: [2, 2] },
+  '猫薄荷鱼':   { atlas: 'toys2', cell: [0, 0] },
+  '不倒翁鼠':   { atlas: 'toys2', cell: [1, 0] },
+  '摇摆弹簧棒': { atlas: 'toys2', cell: [2, 0] },
+  '响纸小团':   { atlas: 'toys2', cell: [0, 1] },
+  '木质转盘球': { atlas: 'toys2', cell: [1, 1] },
+  '软萌绒球串': { atlas: 'toys2', cell: [2, 1] },
+  '音乐八音盒': { atlas: 'toys2', cell: [0, 2] }
+}
+
+export function setItemAtlas(img: HTMLImageElement, id: ItemAtlasId) {
+  itemAtlases.set(id, img)
+}
+export function getItemAtlas(id: ItemAtlasId): HTMLImageElement | undefined {
+  const img = itemAtlases.get(id)
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  return w >= ITEM_ATLAS_CELL * 3 && h >= ITEM_ATLAS_CELL * 3 && Math.abs(w / h - 1) < 0.08 ? img : undefined
+}
+export function clearItemAtlases() {
+  itemAtlases.clear()
+}
+function drawWatercolorItem(c: Ctx, name: string, x: number, y: number, drawSize: number): boolean {
+  const spec = ITEM_SPRITE_MAP[name]
+  if (!spec) return false
+  const img = getItemAtlas(spec.atlas)
+  if (!img) return false
+  const [col, row] = spec.cell
+  c.save()
+  c.translate(x, y)
+  c.drawImage(
+    img,
+    col * ITEM_ATLAS_CELL,
+    row * ITEM_ATLAS_CELL,
+    ITEM_ATLAS_CELL,
+    ITEM_ATLAS_CELL,
+    -drawSize / 2,
+    -drawSize / 2,
+    drawSize,
+    drawSize
+  )
+  c.restore()
+  return true
+}
+
 export function setCatSprite(breed: Breed, image: HTMLImageElement) {
   catSprites.set(breed, image)
 }
@@ -344,6 +432,7 @@ function curve(c: Ctx, x: number, y: number, cx: number, cy: number, endX: numbe
 
 export function itemArt(c: Ctx, name: string, x: number, y: number, scale = 1) {
   if (drawWatercolorWearable(c, name, x, y, 44 * scale, false)) return
+  if (drawWatercolorItem(c, name, x, y, 50 * scale)) return
   c.save(); c.translate(x, y); c.scale(scale, scale); c.lineJoin = 'round'; c.lineCap = 'round'
   switch (name) {
     case '猫条':
@@ -585,9 +674,9 @@ export function catFace(
 ) {
   const sprite = getCatSprite(profile.id)
   if (sprite) {
-    const col = exprOverride === 'happy' || motion === 'pet' || motion === 'eat'
+    const col = exprOverride === 'happy' || motion === 'pet' || motion === 'eat' || motion === 'coax' || motion === 'happy' || motion === 'roll'
       ? 0
-      : exprOverride === 'sleepy'
+      : exprOverride === 'sleepy' || motion === 'hungry'
         ? 1
         : 2
     const size = 128 * scale
@@ -597,9 +686,9 @@ export function catFace(
     c.restore()
     return
   }
-  const expr: FaceExpr = exprOverride === 'sleepy'
+  const expr: FaceExpr = exprOverride === 'sleepy' || motion === 'hungry'
     ? 'sleepy'
-    : exprOverride === 'happy' || motion === 'pet'
+    : exprOverride === 'happy' || motion === 'pet' || motion === 'coax' || motion === 'happy' || motion === 'roll'
       ? 'happy'
       : motion === 'eat'
         ? 'eat'
@@ -766,6 +855,10 @@ export function resolveCatAnimFrame(
     return motion === 'eat' ? pickLoop('eat', 1.1) : pickLoop('play', 1.05)
   }
   if (motion === 'adopt' || motion === 'equip') return pickLoop('happy', 1.0)
+  if (motion === 'roll') return pickLoop('roll', 0.96)
+  if (motion === 'coax') return age < 480 ? pickLoop('meow', 1.05) : pickLoop('purr', 0.95)
+  if (motion === 'happy') return pickLoop('happy', 1.08)
+  if (motion === 'hungry') return pickLoop('sleep', 0.85)
 
   // 2) 房间自主漫游、爬梯与家具点位交互（全部 12 个动作完整覆盖）
   const mode = roam?.mode
@@ -801,7 +894,7 @@ export function resolveCatAnimFrame(
 }
 
 function isLoafPose(motion?: CatMotion, roam?: BodyPose): boolean {
-  return !motion && (roam?.mode === 'perch' || roam?.mode === 'nap' || roam?.mode === 'relax')
+  return motion === 'hungry' || (!motion && (roam?.mode === 'perch' || roam?.mode === 'nap' || roam?.mode === 'relax'))
 }
 
 // 绘制和命中共用身体变换；扑球、蹦跳或跳上窗台时触区精确跟随猫身。
@@ -833,18 +926,31 @@ export function catBodyPose(now: number, motion?: CatMotion, age = 0, roam?: Bod
     } else if (fx.moveStyle === 'sway') {
       dx = Math.sin(p * Math.PI * 4) * 5
     }
+  } else if (motion === 'roll') {
+    dx = Math.sin(p * Math.PI * 3) * 10
+    motionLift = Math.abs(Math.sin(p * Math.PI * 3)) * 5
+  } else if (motion === 'coax') {
+    dx = Math.sin(p * Math.PI * 4) * 6
+    motionLift = Math.abs(Math.sin(p * Math.PI * 2)) * 3
+  } else if (motion === 'happy') {
+    dx = 0
+    motionLift = Math.abs(Math.sin(p * Math.PI * 3)) * 18
+  } else if (motion === 'hungry') {
+    dx = 0
+    motionLift = 0
   } else {
     const bounce = motion === 'play' ? 22 : motion === 'equip' ? 17 : motion === 'pet' ? 13 : 0
     dx = motion === 'play' ? wave * 14 : 0
     motionLift = wave * bounce
   }
 
-  const sx = faceSign * (1 - breath * .35 + squash)
+  const droop = motion === 'hungry' ? 0.045 : 0
+  const sx = faceSign * (1 - breath * .35 + squash + droop * 0.6)
   return {
     dx,
     lift: motionLift + (roam?.lift ?? 0),
     sx,
-    sy: 1 + breath - squash,
+    sy: 1 + breath - squash - droop,
     quad
   }
 }
@@ -1201,8 +1307,8 @@ function drawMochiMoveCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], n
 }
 
 // ── 姿态二：高台趴窝 / 打盹 / 吊篮「揣手手面包猫 (Cat Loaf)」 ──
-function drawMochiLoafCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], now: number, roam: BodyPose) {
-  const napping = roam.mode === 'nap' || roam.mode === 'relax'
+function drawMochiLoafCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], now: number, roam: BodyPose, forceSleepy = false) {
+  const napping = forceSleepy || roam.mode === 'nap' || roam.mode === 'relax'
   const sway = Math.sin(now / (napping ? 920 : 620)) * (napping ? 5 : 9)
   const headBob = Math.sin(now / (napping ? 1120 : 860)) * 1.4
   const headTilt = napping ? Math.sin(now / 1600) * .035 : Math.sin(now / 1200) * .055
@@ -1473,13 +1579,29 @@ function drawSpriteCatBody(
       sx = 1 + 0.04 * play; sy = 1 - 0.04 * play
     }
   } else if (loaf) {
-    const wagRate = napping ? 760 : 440
+    const sleepy = napping || motion === 'hungry'
+    const wagRate = sleepy ? 760 : 440
     const wag = Math.floor(now / wagRate) % 2 === 1
     row = wag ? 2 : 0; col = wag ? 3 : 0
-    dy = napping ? 6 : 3
-    sx = napping ? 1.07 : 1.03
-    sy = napping ? 0.89 : 0.94
-    tilt = Math.sin(now / (napping ? 1400 : 1050)) * 0.03
+    dy = sleepy ? 6 : 3
+    sx = sleepy ? 1.07 : 1.03
+    sy = sleepy ? 0.89 : 0.94
+    tilt = Math.sin(now / (sleepy ? 1400 : 1050)) * 0.03
+  } else if (motion === 'roll') {
+    const wag = Math.floor(now / 180) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+    dy = 4
+    sx = 1.05; sy = 0.94
+    tilt = Math.sin(now / 150) * 0.22
+  } else if (motion === 'coax') {
+    const wag = Math.floor(now / 210) % 2 === 1
+    row = wag ? 2 : 0; col = wag ? 3 : 0
+    sx = 1.03; sy = 0.98
+    tilt = Math.sin(now / 170) * 0.09
+  } else if (motion === 'happy') {
+    row = 0; col = 3
+    sx = 1 + wave * 0.05; sy = 1 - wave * 0.04
+    tilt = Math.sin(now / 140) * 0.06
   } else if (motion === 'eat') {
     const wag = Math.floor(now / 240) % 2 === 1
     row = wag ? 2 : 0; col = wag ? 3 : 0
@@ -1657,7 +1779,8 @@ export function drawCat(
   motion?: CatMotion,
   age = 0,
   item = '',
-  roam?: BodyPose
+  roam?: BodyPose,
+  drawShadow = true
 ) {
   const dur = motionDuration(motion)
   const p = Math.min(1, Math.max(0, age / dur)), wave = Math.sin(p * Math.PI)
@@ -1670,10 +1793,17 @@ export function drawCat(
 
   c.save(); c.translate(x, y); c.scale(scale, scale); c.lineJoin = 'round'; c.lineCap = 'round'
 
-  const lift = roam?.lift ?? 0
-  const shadowScale = Math.max(.48, 1 - lift / 85)
-  const shadowRx = quad ? 54 : loaf ? 52 : 52
-  oval(c, 0, 63, shadowRx * shadowScale, 8.2 * shadowScale, 'rgba(110,75,57,' + (.16 * shadowScale) + ')')
+  if (drawShadow) {
+    const lift = roam?.lift ?? 0
+    const shadowScale = Math.max(.46, 1 - lift / 88)
+    const coreFade = Math.max(0, 1 - lift / 28)
+    const shadowRx = quad ? 50 : loaf ? 52 : 48
+    // 双层贴爪接触影：外层柔和暖木漫射 + 内层紧贴猫爪底部的微弱环境光遮蔽（AO），腾空时核心影迅速淡出。
+    oval(c, 1.5, 63.2, shadowRx * shadowScale, 8.2 * shadowScale, 'rgba(98,64,42,' + (.12 * shadowScale).toFixed(3) + ')')
+    if (coreFade > 0.04) {
+      oval(c, 0, 62.6, shadowRx * 0.68 * shadowScale, 4.4 * shadowScale, 'rgba(66,38,20,' + (.18 * coreFade).toFixed(3) + ')')
+    }
+  }
 
   // 水彩蓬松坐垫仅在地面正面坐姿时垫于身下，行走、蹦跳或高台趴窝时不漂浮错位。
   if (equipped.mat && !quad && !loaf) {
@@ -1694,8 +1824,8 @@ export function drawCat(
     drawSpriteCatBody(c, sprite, equipped, now, motion, wave, quad, loaf, roam, profile.id)
   } else if (quad && roam) {
     drawMochiMoveCat(c, profile, equipped, now, roam)
-  } else if (loaf && roam) {
-    drawMochiLoafCat(c, profile, equipped, now, roam)
+  } else if (loaf && (roam || motion === 'hungry')) {
+    drawMochiLoafCat(c, profile, equipped, now, roam ?? { face: 1, stride: 0, squash: 0, lift: 0, mode: 'nap' }, motion === 'hungry')
   } else {
     drawMochiSitCat(c, profile, equipped, now, motion, wave, stride)
   }

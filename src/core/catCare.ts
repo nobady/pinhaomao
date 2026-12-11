@@ -46,12 +46,24 @@ export function floorRoomPositions(save: Save, floorIndex: number): Partial<Reco
   return list[idx]
 }
 
+export function normalizeRoomRot(deg: number): number {
+  if (!Number.isFinite(deg)) return 0
+  let v = Math.round(deg) % 360
+  if (v > 180) v -= 360
+  if (v <= -180) v += 360
+  return v === 0 ? 0 : v
+}
+
 export function setFloorRoomPos(save: Save, floorIndex: number, slot: RoomSlot, pos: RoomPos): boolean {
   if (slot === 'wallpaper') return false
   if (!Number.isFinite(pos.nx) || !Number.isFinite(pos.ny)) return false
   const target = floorRoomPositions(save, floorIndex)
   const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)) * 10000) / 10000
-  target[slot] = { nx: clamp(pos.nx, 0.03, 0.97), ny: clamp(pos.ny, 0.08, 0.97) }
+  const next: RoomPos = { nx: clamp(pos.nx, 0.03, 0.97), ny: clamp(pos.ny, 0.08, 0.97) }
+  const rot = pos.rot !== undefined ? normalizeRoomRot(pos.rot) : 0
+  if (rot !== 0) next.rot = rot
+  if (pos.flip === true) next.flip = true
+  target[slot] = next
   return true
 }
 

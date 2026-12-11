@@ -2,8 +2,8 @@ import type { Cat } from '../core/types'
 
 export const ROAM_MIN_X = 42
 export const ROAM_MAX_X = 348
-export const ROAM_SCALE_BACK = 0.58
-export const ROAM_SCALE_FRONT = 0.78
+export const ROAM_SCALE_BACK = 0.56
+export const ROAM_SCALE_FRONT = 0.82
 
 const starts = [195, 76, 314, 128, 266]
 const startDepths = [0.35, 0.58, 0.22, 0.76, 0.45]
@@ -28,10 +28,17 @@ const poseMurmurs: Partial<Record<SpotPose, string[]>> = {
 
 export const ease = (n: number) => { const p = Math.max(0, Math.min(1, n)); return p * p * (3 - 2 * p) }
 export const mix = (a: number, b: number, p: number) => a + (b - a) * p
-export const depthScale = (depth: number) => mix(ROAM_SCALE_BACK, ROAM_SCALE_FRONT, Math.max(0, Math.min(1, depth)))
-const clampX = (x: number, stage?: RoamStage) => {
-  const minX = stage?.minX ?? ROAM_MIN_X
-  const maxX = stage?.maxX ?? ROAM_MAX_X
+export const depthScale = (depth: number) => {
+  const d = Math.max(0, Math.min(1, depth))
+  const curved = d * (0.86 + 0.14 * d)
+  return mix(ROAM_SCALE_BACK, ROAM_SCALE_FRONT, curved)
+}
+const resolveXBounds = (stage?: RoamStage, depth = 0.5) => {
+  if (stage?.xBoundsAtDepth) return stage.xBoundsAtDepth(Math.max(0, Math.min(1, depth)))
+  return { minX: stage?.minX ?? ROAM_MIN_X, maxX: stage?.maxX ?? ROAM_MAX_X }
+}
+const clampX = (x: number, stage?: RoamStage, depth = 0.5) => {
+  const { minX, maxX } = resolveXBounds(stage, depth)
   return Math.min(maxX, Math.max(minX, x))
 }
 
@@ -63,6 +70,7 @@ export interface RoamStage {
   occupiedSpots?: ReadonlySet<string>
   minX?: number
   maxX?: number
+  xBoundsAtDepth?: (depth: number) => { minX: number; maxX: number }
 }
 
 export type RoamMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'drink' | 'eat' | 'run' | 'peek' | 'stargaze' | 'relax' | 'roll'
@@ -141,10 +149,9 @@ export class CatRoam {
     return this.activeSpot?.id ?? this.jumpingToSpot?.id ?? this.pendingSpot?.id
   }
 
-  private destination(stage?: RoamStage) {
-    // 交替横跨整片宽敞地板（单层宽房可横跨 ~740px），避免连续原地兜圈。
-    const minX = stage?.minX ?? ROAM_MIN_X
-    const maxX = stage?.maxX ?? ROAM_MAX_X
+  private destination(stage?: RoamStage, targetDepth = 0.5) {
+    // 交替横跨整片宽敞梯形木地板，避免连续原地兜圈或穿入两侧立柱/楼梯。
+    const { minX, maxX } = resolveXBounds(stage, targetDepth)
     const mid = (minX + maxX) * 0.5
     const span = Math.max(40, (maxX - minX) * 0.42)
     return this.from >= mid
@@ -162,6 +169,27 @@ export class CatRoam {
 
   hold(now: number, durationMs = 1050) { this.heldUntil = now + durationMs }
 
+  placeAt(x: number, depth: number, stage: RoamStage, now: number, holdMs = 1050) {
+    const d = Math.max(0, Math.min(1, depth))
+    const cx = clampX(x, stage, d)
+    this.activeSpot = undefined
+    this.pendingSpot = undefined
+    this.queuedSpot = undefined
+    this.jumpingToSpot = undefined
+    this.jumpLegs = []
+    this.mode = 'walk'
+    this.from = cx
+    this.to = cx
+    this.depth = d
+    this.targetDepth = d
+    this.elapsed = 0
+    this.duration = 2400
+    this.line = ''
+    this.face = 1
+    this.last = now
+    this.heldUntil = now + holdMs
+  }
+
   private pickSpotMurmur(spot: RoomSpot) {
     return this.pickMurmur(poseMurmurs[spot.preferPose] ?? spotMurmurs[spot.kind])
   }
@@ -170,12 +198,16 @@ export class CatRoam {
     this.pendingSpot = undefined
     this.jumpingToSpot = undefined
     this.activeSpot = spot
-    this.from = spot.x
-    this.to = spot.x
     if (spot.approach === 'walk') {
       const span = Math.max(40, stage.floorBottom - stage.floorTop)
       this.depth = Math.max(0, Math.min(1, (spot.y - stage.floorTop) / span))
       this.targetDepth = this.depth
+      const clampedX = clampX(spot.x, stage, this.depth)
+      this.from = clampedX
+      this.to = clampedX
+    } else {
+      this.from = spot.x
+      this.to = spot.x
     }
     this.mode = spot.preferPose === 'play' ? 'selfPlay' : spot.preferPose
     this.face = spot.faceDir ?? 1
@@ -196,8 +228,8 @@ export class CatRoam {
     }
     if (this.activeSpot && isSpotActionMode(this.mode)) {
       if (this.activeSpot.approach === 'walk') {
-        const curX = this.activeSpot.x
         const curDepth = this.depth
+        const curX = clampX(this.activeSpot.x, stage, curDepth)
         this.activeSpot = undefined
         this.beginApproachSpot(spot, curX, curDepth, stage, true)
       } else {
@@ -220,12 +252,12 @@ export class CatRoam {
   }
 
   private beginApproachSpot(spot: RoomSpot, curX: number, curDepth: number, stage: RoamStage, eager: boolean) {
-    this.from = clampX(curX, stage)
     this.depth = Math.max(0, Math.min(1, curDepth))
+    this.from = clampX(curX, stage, this.depth)
     const walkUp = spot.approach === 'walk'
-    const lx = clampX(walkUp ? spot.x : (spot.launchX ?? spot.x), stage)
     const span = Math.max(40, stage.floorBottom - stage.floorTop)
     const ld = Math.max(0, Math.min(1, walkUp ? (spot.y - stage.floorTop) / span : (spot.launchDepth ?? 0.08)))
+    const lx = clampX(walkUp ? spot.x : (spot.launchX ?? spot.x), stage, ld)
     const dist = Math.hypot(lx - this.from, (ld - this.depth) * span)
     this.pendingSpot = spot
     this.queuedSpot = undefined
@@ -247,7 +279,7 @@ export class CatRoam {
   }
 
   private startJumpUp(spot: RoomSpot, stage: RoamStage) {
-    const startX = clampX(this.from, stage)
+    const startX = clampX(this.from, stage, this.depth)
     const startY = this.floorY(stage, this.depth)
     const startScale = depthScale(this.depth)
     const legs: JumpLeg[] = []
@@ -284,8 +316,8 @@ export class CatRoam {
   }
 
   private startJumpDown(spot: RoomSpot, stage: RoamStage, direct = false) {
-    const landX = clampX(spot.launchX ?? spot.x, stage)
     const landDepth = Math.max(0.06, Math.min(0.42, spot.launchDepth ?? 0.14))
+    const landX = clampX(spot.launchX ?? spot.x, stage, landDepth)
     const landY = this.floorY(stage, landDepth)
     const landScale = depthScale(landDepth)
     const legs: JumpLeg[] = []
@@ -363,8 +395,8 @@ export class CatRoam {
         if (lastLeg) { lastLeg.toX = live.x; lastLeg.toY = live.y; lastLeg.toScale = live.scale }
       } else {
         this.jumpingToSpot = undefined
-        this.landX = clampX(this.jumpLegs[0]?.fromX ?? this.from, stage)
         this.landDepth = 0.14
+        this.landX = clampX(this.jumpLegs[0]?.fromX ?? this.from, stage, this.landDepth)
         const landY = this.floorY(stage, this.landDepth)
         const leg = this.jumpLegs[0]
         if (leg) {
@@ -463,10 +495,15 @@ export class CatRoam {
     if (isSpotActionMode(this.mode) && this.activeSpot) {
       const running = this.mode === 'run'
       const runPhase = this.stepOrigin + (running ? this.elapsed * 0.017 : 0)
+      const isWalkSpot = this.activeSpot.approach === 'walk'
+      const depth = isWalkSpot
+        ? Math.max(0, Math.min(1, (this.activeSpot.y - stage.floorTop) / Math.max(40, stage.floorBottom - stage.floorTop)))
+        : this.depth
+      const x = isWalkSpot ? clampX(this.activeSpot.x, stage, depth) : this.activeSpot.x
       return {
-        x: this.activeSpot.x,
+        x,
         y: this.activeSpot.y,
-        depth: this.depth,
+        depth,
         scale: this.activeSpot.scale,
         lift: running ? Math.abs(Math.sin(runPhase)) * 5 : 0,
         stride: running ? Math.sin(runPhase) : 0,
@@ -522,8 +559,8 @@ export class CatRoam {
     const flight = Math.min(1, beat / 0.76)
     const squash = beat > 0.76 ? Math.sin((beat - 0.76) / 0.24 * Math.PI) * 0.12 : 0
     const play = mode === 'selfPlay' ? Math.sin(p * 2 * Math.PI) ** 2 : 0
-    const x = clampX(mix(this.from, this.to, eased) + this.face * play * 10, stage)
     const depth = Math.max(0, Math.min(1, mix(this.depth, this.targetDepth, eased)))
+    const x = clampX(mix(this.from, this.to, eased) + this.face * play * 10, stage, depth)
     const scale = depthScale(depth)
     const y = this.floorY(stage, depth)
 
@@ -538,8 +575,8 @@ export class CatRoam {
 
   private startFloorWalk(stage?: RoamStage) {
     this.mode = 'walk'
-    this.to = this.destination(stage)
     this.targetDepth = Math.random()
+    this.to = this.destination(stage, this.targetDepth)
     const dist = Math.abs(this.to - this.from)
     this.duration = Math.max(2200, Math.min(6000, dist * 16 + 750 + Math.random() * 850))
     this.line = ''

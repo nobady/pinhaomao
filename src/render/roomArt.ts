@@ -1,7 +1,7 @@
 // 房间实物与货架缩略图使用同一套局部坐标，换上后能直接认出所购图案。
 import { box, oval, sparkle, type Ctx } from './drawUtils'
 
-export type FurnitureAtlasId = 'main' | 'theme2' | 'theme3' | 'theme4' | 'theme5' | 'theme6'
+export type FurnitureAtlasId = 'main' | 'theme2' | 'theme3' | 'theme4' | 'theme5' | 'theme6' | 'wallpapers'
 
 export const FURNITURE_ATLAS_ASSETS: ReadonlyArray<{ id: FurnitureAtlasId; path: string }> = [
   { id: 'main', path: 'cats/sub/furniture-atlas.png' },
@@ -9,7 +9,8 @@ export const FURNITURE_ATLAS_ASSETS: ReadonlyArray<{ id: FurnitureAtlasId; path:
   { id: 'theme3', path: 'cats/sub/furniture-atlas-3.png' },
   { id: 'theme4', path: 'cats/sub/furniture-atlas-4.png' },
   { id: 'theme5', path: 'cats/sub/furniture-atlas-5.png' },
-  { id: 'theme6', path: 'cats/sub/furniture-atlas-6.png' }
+  { id: 'theme6', path: 'cats/sub/furniture-atlas-6.png' },
+  { id: 'wallpapers', path: 'cats/sub/snacks-atlas-2.png' }
 ]
 
 const FURNITURE_CELL = 180
@@ -66,7 +67,10 @@ const FURNITURE_MAP: Record<string, { atlas: FurnitureAtlasId; cell: [number, nu
   '小门花环': { atlas: 'theme5', cell: [2, 2] },
   // 图集六（2×2：两款吊灯挂饰全面水彩化）
   '彩旗吊灯': { atlas: 'theme6', cell: [0, 1] },
-  '暖黄星星灯': { atlas: 'theme6', cell: [1, 1] }
+  '暖黄星星灯': { atlas: 'theme6', cell: [1, 1] },
+  // 墙纸卷轴缩略图（复用 snacks-atlas-2.png 底行右两格）
+  '樱花墙纸': { atlas: 'wallpapers', cell: [1, 2] },
+  '星空墙纸': { atlas: 'wallpapers', cell: [2, 2] }
 }
 
 const furnitureAtlases = new Map<FurnitureAtlasId, HTMLImageElement>()
@@ -83,6 +87,112 @@ export function getFurnitureAtlas(id: FurnitureAtlasId = 'main'): HTMLImageEleme
   const minDim = FURNITURE_CELL * (id === 'theme6' ? 2 : 3)
   return w >= minDim && h >= minDim && Math.abs(w / h - 1) < 0.08 ? img : undefined
 }
+export interface RoomArtLocalBounds {
+  halfW: number
+  topY: number
+  botY: number
+  /** 方形/柜体类家具的圆角半径（局部坐标 -48..48）；省略表示椭圆/圆弧轮廓 */
+  cornerR?: number
+}
+
+// 各家具水彩图集实际不透明轮廓在 roomArt 局部坐标（-48..48）下的包络边界，用于旋转落地贴合阴影。
+const ATLAS_BOUNDS: Partial<Record<string, RoomArtLocalBounds>> = {
+  '云朵猫窝': { halfW: 44.8, topY: -28.3, botY: 43.7 },
+  '草莓软垫窝': { halfW: 44.8, topY: -34.7, botY: 43.7 },
+  '吐司猫窝': { halfW: 44.8, topY: -28.8, botY: 43.7 },
+  '编织吊床': { halfW: 44.8, topY: -33.1, botY: 33.1 },
+  '原木猫爬架': { halfW: 36.3, topY: -43.7, botY: 43.7, cornerR: 30 },
+  '猫爪喂食柜': { halfW: 44.3, topY: -43.2, botY: 43.7, cornerR: 22 },
+  '甜品小吧台': { halfW: 44.8, topY: -30.4, botY: 43.7, cornerR: 28 },
+  '原木小书架': { halfW: 42.1, topY: -43.7, botY: 43.7, cornerR: 21 },
+  '墙面小搁板': { halfW: 44.8, topY: -29.3, botY: 22.4 },
+  '自动饮水机': { halfW: 43.2, topY: -43.7, botY: 43.7 },
+  '猫粮收纳推车': { halfW: 40.0, topY: -43.7, botY: 43.7, cornerR: 30 },
+  '玄关暖光立灯': { halfW: 20.3, topY: -43.7, botY: 43.7, cornerR: 13 },
+  '猫咪食谱挂画': { halfW: 29.3, topY: -43.7, botY: 43.7 },
+  '原木猫咪跑轮': { halfW: 38.4, topY: -43.7, botY: 43.7, cornerR: 26 },
+  '毛绒钻钻隧道': { halfW: 43.7, topY: -31.5, botY: 39.5 },
+  '墙面猫咪跳板': { halfW: 43.7, topY: -43.2, botY: 42.7 },
+  '彩球氛围落地灯': { halfW: 23.5, topY: -43.7, botY: 43.7 },
+  '香薰床头小几': { halfW: 29.9, topY: -43.7, botY: 43.7, cornerR: 22 },
+  '月亮暖光小夜灯': { halfW: 27.2, topY: -43.7, botY: 43.7 },
+  '羽毛捕梦网': { halfW: 21.9, topY: -43.7, botY: 43.7 },
+  '助眠留声机柜': { halfW: 27.7, topY: -43.7, botY: 43.7, cornerR: 22 },
+  '观星小茶几': { halfW: 43.7, topY: -29.9, botY: 37.9 },
+  '星月手绘挂毯': { halfW: 29.3, topY: -43.7, botY: 43.7 },
+  '星球玻璃夜灯': { halfW: 43.2, topY: -43.7, botY: 43.7 },
+  '多肉星空花盆': { halfW: 41.6, topY: -43.7, botY: 43.7 },
+  '星月云朵地毯': { halfW: 43.7, topY: -26.7, botY: 26.1 },
+  '星象地球仪柜': { halfW: 40.0, topY: -43.7, botY: 43.7, cornerR: 27 },
+  '猫咪小水碗': { halfW: 42.1, topY: -33.1, botY: 33.1 },
+  '陶瓷食盆': { halfW: 42.1, topY: -21.9, botY: 21.9 },
+  '猫抓板沙发': { halfW: 42.1, topY: -32.0, botY: 31.5, cornerR: 25 },
+  '毛线球花篮': { halfW: 42.1, topY: -37.3, botY: 36.8 },
+  '软糯抱枕堆': { halfW: 42.1, topY: -32.5, botY: 32.0 },
+  '立式逗猫棒架': { halfW: 35.2, topY: -42.1, botY: 42.1 },
+  '向日葵毯': { halfW: 42.1, topY: -34.1, botY: 34.1 },
+  '彩虹编织毯': { halfW: 42.1, topY: -26.7, botY: 26.7 },
+  '猫爪圆地毯': { halfW: 42.1, topY: -32.0, botY: 32.0 },
+  '草莓猫爪毯': { halfW: 42.1, topY: -26.7, botY: 26.1 },
+  '木质猫爬架': { halfW: 34.1, topY: -42.1, botY: 42.1, cornerR: 26 },
+  '暖阳吊篮': { halfW: 33.1, topY: -42.1, botY: 42.1 },
+  '观星望远镜': { halfW: 29.9, topY: -42.1, botY: 42.1, cornerR: 21 },
+  '花架绿植': { halfW: 41.1, topY: -42.1, botY: 42.1, cornerR: 22 },
+  '陶土小盆栽': { halfW: 36.3, topY: -42.1, botY: 42.1 },
+  '垂吊绿萝架': { halfW: 33.1, topY: -42.1, botY: 42.1 },
+  '猫爪小挂钟': { halfW: 42.1, topY: -42.1, botY: 41.6 },
+  '小门花环': { halfW: 39.5, topY: -42.1, botY: 42.1 },
+  '彩旗吊灯': { halfW: 42.1, topY: -21.9, botY: 21.9 },
+  '暖黄星星灯': { halfW: 42.1, topY: -19.2, botY: 18.7 }
+}
+
+// 矢量兜底绘制在 roomArt 局部坐标下的实体包络边界，保证无图集时旋转也能精准贴地。
+const VECTOR_BOUNDS: Partial<Record<string, RoomArtLocalBounds>> = {
+  '木质猫爬架': { halfW: 36, topY: -40, botY: 39, cornerR: 12 },
+  '暖阳吊篮': { halfW: 32, topY: -52, botY: 34 },
+  '花架绿植': { halfW: 26, topY: -27, botY: 36, cornerR: 10 },
+  '猫抓板沙发': { halfW: 38, topY: -23, botY: 35, cornerR: 12 },
+  '毛线球花篮': { halfW: 32, topY: -42, botY: 35 },
+  '陶土小盆栽': { halfW: 21, topY: -48, botY: 36 },
+  '垂吊绿萝架': { halfW: 30, topY: -43, botY: 36 },
+  '云朵猫窝': { halfW: 34, topY: -14, botY: 28 },
+  '草莓软垫窝': { halfW: 32, topY: -20, botY: 28 },
+  '吐司猫窝': { halfW: 30, topY: -16, botY: 24 },
+  '编织吊床': { halfW: 34, topY: -22, botY: 32 },
+  '原木猫爬架': { halfW: 32, topY: -36, botY: 36, cornerR: 12 },
+  '猫爪喂食柜': { halfW: 30, topY: -15, botY: 32, cornerR: 10 },
+  '甜品小吧台': { halfW: 36, topY: -12, botY: 32, cornerR: 10 },
+  '原木小书架': { halfW: 30, topY: -26, botY: 32, cornerR: 10 },
+  '观星望远镜': { halfW: 34, topY: -24, botY: 34, cornerR: 12 },
+  '软糯抱枕堆': { halfW: 30, topY: -30, botY: 24 },
+  '立式逗猫棒架': { halfW: 26, topY: -34, botY: 37 },
+  '陶瓷食盆': { halfW: 34, topY: -6.2, botY: 26 },
+  '猫咪小水碗': { halfW: 28, topY: -14, botY: 28 },
+  '自动饮水机': { halfW: 34, topY: -30, botY: 33 },
+  '猫粮收纳推车': { halfW: 26, topY: -28, botY: 36.5, cornerR: 10 },
+  '玄关暖光立灯': { halfW: 22, topY: -34, botY: 36, cornerR: 8 },
+  '原木猫咪跑轮': { halfW: 30, topY: -34, botY: 34 },
+  '毛绒钻钻隧道': { halfW: 32, topY: -15, botY: 21 },
+  '彩球氛围落地灯': { halfW: 26, topY: -37, botY: 38 },
+  '香薰床头小几': { halfW: 28, topY: -18, botY: 32, cornerR: 10 },
+  '月亮暖光小夜灯': { halfW: 28, topY: -34, botY: 38 },
+  '助眠留声机柜': { halfW: 26, topY: -30, botY: 32, cornerR: 10 },
+  '观星小茶几': { halfW: 36, topY: -17, botY: 28 },
+  '星球玻璃夜灯': { halfW: 32, topY: -26, botY: 32 },
+  '多肉星空花盆': { halfW: 28, topY: -22, botY: 30 },
+  '星象地球仪柜': { halfW: 32, topY: -34, botY: 32, cornerR: 10 }
+}
+
+const DEFAULT_LOCAL_BOUNDS: RoomArtLocalBounds = { halfW: 34, topY: -32, botY: 32 }
+
+export function roomArtLocalBounds(name: string): RoomArtLocalBounds {
+  const entry = FURNITURE_MAP[name]
+  if (entry && getFurnitureAtlas(entry.atlas)) {
+    return ATLAS_BOUNDS[name] ?? DEFAULT_LOCAL_BOUNDS
+  }
+  return VECTOR_BOUNDS[name] ?? DEFAULT_LOCAL_BOUNDS
+}
+
 export function clearFurnitureAtlas() {
   furnitureAtlases.clear()
 }

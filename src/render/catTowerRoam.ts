@@ -1,10 +1,10 @@
 import { ease, mix } from './catRoam'
 import type { QuadrupedMode } from './catArt'
 
-// 四层贴纸小屋（cat-house-4f-bg.jpg）精确归一化坐标（0..1），保证猫咪爪子严丝合缝踩在地板与每一级楼梯上。
-export const HOUSE_MIN_NX = 0.24
-export const HOUSE_MAX_NX = 0.77
-export const FLOOR_WALK_NY = [0.835, 0.675, 0.520, 0.378] as const
+// 四层梦幻猫耳树屋（cat-house-4f-bg.jpg）精确归一化坐标（0..1），保证猫咪爪子严丝合缝踩在地板与每一级楼梯上。
+export const HOUSE_MIN_NX = 0.29
+export const HOUSE_MAX_NX = 0.71
+export const FLOOR_WALK_NY = [0.836, 0.702, 0.566, 0.432] as const
 
 export interface HouseStair {
   lowerFloor: number
@@ -14,11 +14,11 @@ export interface HouseStair {
   top: { nx: number; ny: number }
 }
 
-// 3 段与插画完全重合的双段转角木梯：1F→2F（右）、2F→3F（左）、3F→4F（右）
+// 3 段与新猫耳树屋插画完全重合的双段转角木梯：1F→2F（右）、2F→3F（左）、3F→4F（右）
 export const HOUSE_STAIRS: readonly HouseStair[] = [
-  { lowerFloor: 0, upperFloor: 1, bottom: { nx: 0.62, ny: 0.815 }, landing: { nx: 0.79, ny: 0.745 }, top: { nx: 0.73, ny: 0.665 } },
-  { lowerFloor: 1, upperFloor: 2, bottom: { nx: 0.39, ny: 0.660 }, landing: { nx: 0.22, ny: 0.595 }, top: { nx: 0.28, ny: 0.515 } },
-  { lowerFloor: 2, upperFloor: 3, bottom: { nx: 0.66, ny: 0.510 }, landing: { nx: 0.79, ny: 0.450 }, top: { nx: 0.73, ny: 0.372 } }
+  { lowerFloor: 0, upperFloor: 1, bottom: { nx: 0.58, ny: 0.822 }, landing: { nx: 0.68, ny: 0.768 }, top: { nx: 0.64, ny: 0.695 } },
+  { lowerFloor: 1, upperFloor: 2, bottom: { nx: 0.43, ny: 0.688 }, landing: { nx: 0.32, ny: 0.630 }, top: { nx: 0.35, ny: 0.560 } },
+  { lowerFloor: 2, upperFloor: 3, bottom: { nx: 0.57, ny: 0.555 }, landing: { nx: 0.68, ny: 0.495 }, top: { nx: 0.64, ny: 0.428 } }
 ]
 
 const STEP_RAD_PER_NX = Math.PI / 0.035

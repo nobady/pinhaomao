@@ -2,9 +2,9 @@ import { checkInRewards } from './checkIn'
 import { freshStamina, MAX_HEARTS } from './stamina'
 import { freshUnlockAll, UNLOCK_ALL_REQUIRED_ADS } from './unlockAll'
 import { freshDaily, todayKey } from './douyinGrowth'
-import { ensureFloorRooms, hasExtraSnackPerk, newCat, puzzleCoinBonusRate } from './catCare'
+import { ensureFloorRooms, hasExtraSnackPerk, newCat, normalizeRoomRot, puzzleCoinBonusRate } from './catCare'
 import { breeds, findItem, items, ROOM_SLOTS } from '../data/cats'
-import type { Level, Save } from './types'
+import type { Level, LevelStars, RoomPos, Save } from './types'
 
 export const saveKey = 'pinhaomao.save.v1'
 export const newSave = (today = todayKey()): Save => ({
@@ -89,17 +89,23 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
     save.room = save.floorRooms[0]
     if (Array.isArray(data.floorRoomPos) && data.floorRoomPos.length > 0) {
       save.floorRoomPos = data.floorRoomPos.slice(0, breeds.length).map((rawPos: unknown) => {
-        const cleaned: Partial<Record<(typeof ROOM_SLOTS)[number], { nx: number; ny: number }>> = {}
+        const cleaned: Partial<Record<(typeof ROOM_SLOTS)[number], RoomPos>> = {}
         if (!rawPos || typeof rawPos !== 'object') return cleaned
         const src = rawPos as Record<string, unknown>
         for (const slot of ROOM_SLOTS) {
           if (slot === 'wallpaper') continue
-          const p = src[slot] as { nx?: unknown; ny?: unknown } | undefined
+          const p = src[slot] as { nx?: unknown; ny?: unknown; rot?: unknown; flip?: unknown } | undefined
           if (p && typeof p.nx === 'number' && typeof p.ny === 'number' && Number.isFinite(p.nx) && Number.isFinite(p.ny)) {
-            cleaned[slot] = {
+            const next: RoomPos = {
               nx: Math.max(0.03, Math.min(0.97, p.nx)),
               ny: Math.max(0.08, Math.min(0.97, p.ny))
             }
+            if (typeof p.rot === 'number' && Number.isFinite(p.rot)) {
+              const rot = normalizeRoomRot(p.rot)
+              if (rot !== 0) next.rot = rot
+            }
+            if (p.flip === true) next.flip = true
+            cleaned[slot] = next
           }
         }
         return cleaned
@@ -134,15 +140,34 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
   return save
 }
 
-export function reward(save: Save, level: Level, total: number, onExtraSnack?: (name: string)=>void) {
-  // 首通奖励与解锁一次写入，重复进入结算或重玩不会重复入账。
+export interface RewardOptions {
+  rng?: () => number
+  onMagnet?: (count: number) => void
+  onExtraSnack?: (name: string) => void
+}
+
+// 按关卡难度星级计算首通概率掉落磁铁的概率（难度越高概率越高）。
+export function levelMagnetDropChance(stars: LevelStars): number {
+  switch (stars) {
+    case 1: return 0.15
+    case 2: return 0.20
+    case 3: return 0.25
+    case 4: return 0.35
+    case 5: return 0.45
+  }
+}
+
+export function reward(
+  save: Save,
+  level: Level,
+  total: number,
+  extra?: ((name: string) => void) | RewardOptions
+) {
+  // 首通奖励与解锁一次写入，重复进入结算或重玩不会重复入账金币或掉落磁铁。
   if (save.completedLevels.includes(level.id)) return 0
+  const opts = typeof extra === 'function' ? { onExtraSnack: extra } : extra
   const coins = level.rewardCoins + Math.round(level.rewardCoins * puzzleCoinBonusRate(save))
   save.coins += coins
-  // 已经在小店购买的永久道具仍只占一份，零食按份累加。
-  const item = findItem(level.item)
-  const owned = save.inventory[level.item] ?? 0
-  save.inventory[level.item] = item && item.kind !== 'snack' ? Math.max(1, owned) : owned + 1
   save.completedLevels.push(level.id)
   // 仅当通关当前进度内关卡时推进永久解锁线；限时全解跳玩高关仍照常入账图鉴与奖励，不破坏 24 小时到期机制。
   if (level.id <= save.unlockedLevel) {
@@ -150,12 +175,17 @@ export function reward(save: Save, level: Level, total: number, onExtraSnack?: (
     const doneSet = new Set(save.completedLevels)
     while (doneSet.has(save.unlockedLevel) && save.unlockedLevel < total) save.unlockedLevel++
   }
+  const rng = opts?.rng ?? Math.random
+  if (rng() < levelMagnetDropChance(level.stars)) {
+    save.magnetsLeft += 1
+    opts?.onMagnet?.(1)
+  }
   if (hasExtraSnackPerk(save)) {
-    // 从实际零食目录抽一份，与关卡固定掉落同名时也会正确叠加。
-    const snacks=items.filter(item=>item.kind==='snack')
-    const snack=snacks[Math.floor(Math.random()*snacks.length)].name
-    save.inventory[snack]=(save.inventory[snack]??0)+1
-    onExtraSnack?.(snack)
+    // 猫窝满级亲密被动特权（如有启用时触发）；普通首通默认绝不送装扮/玩具/家具/零食。
+    const snacks = items.filter(item => item.kind === 'snack')
+    const snack = snacks[Math.floor(rng() * snacks.length)].name
+    save.inventory[snack] = (save.inventory[snack] ?? 0) + 1
+    opts?.onExtraSnack?.(snack)
   }
   return coins
 }

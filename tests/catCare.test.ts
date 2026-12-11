@@ -28,7 +28,7 @@ it('六种猫（含银渐层）均有独立绘本配色、精灵路径、性格�
   expect(new Set(lines).size).toBe(lines.length)
 })
 
-it('目录的价格、类别与穿戴槽位完整，能直接读取全部关卡奖励',()=>{
+it('目录的价格、类别与穿戴槽位完整',()=>{
   expect(items.filter(i=>i.kind==='snack')).toHaveLength(16)
   expect(items.filter(i=>i.kind==='toy')).toHaveLength(16)
   expect(items.filter(i=>i.kind==='wearable')).toHaveLength(16)
@@ -42,7 +42,6 @@ it('目录的价格、类别与穿戴槽位完整，能直接读取全部关卡�
   for (const theme of FLOOR_THEMES) {
     for (const name of theme.recommended) expect(findItem(name)?.kind).toBe('room')
   }
-  for (const level of levels) expect(findItem(level.item)).toBeDefined()
 })
 
 it('首只必须先通第一关；每两关发放免费名额直至领养全部 6 只猫，重复通关不计数',()=>{
@@ -109,10 +108,11 @@ describe('背包、互动与楼层独立装扮',()=>{
 
   it('去掉亲密值与升级返币，饱食与心情封顶并返回真实增长',()=>{
     const s=adopted(), cat=s.cats[0]
+    s.inventory['猫条']=1
     cat.mood=95; cat.hunger=98
     expect(petCat(s)).toEqual({mood:5,hunger:0})
     expect(feedCat(s,'猫条')).toEqual({mood:0,hunger:2})
-    expect(s.coins).toBe(20)
+    expect(s.coins).toBe(levels[0].rewardCoins)
     expect(s.inventory['猫条']).toBe(0)
     expect(feedCat(s,'猫条')).toBeUndefined()
     expect(cat).toMatchObject({affection:0,mood:100,hunger:100})
@@ -144,7 +144,7 @@ describe('背包、互动与楼层独立装扮',()=>{
     expect(buyItem(s,'未知')).toBe(false)
   })
 
-  it('四个槽位叠穿，同槽替换、卸下和首通重复掉落都保留永久所有权',()=>{
+  it('四个槽位叠穿，同槽替换与卸下保留永久所有权且通关不篡改背包',()=>{
     const s=adopted()
     s.coins=500
     for (const name of ['软垫','项圈','草莓披风','小橘帽','小领结']) {

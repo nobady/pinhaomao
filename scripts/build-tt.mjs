@@ -1,32 +1,77 @@
-import { access, cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { access, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 
 const dir = new URL('../dist-tt/', import.meta.url)
 await mkdir(dir, { recursive: true })
+
+const srcPuzzles = new URL('../public/puzzles/', import.meta.url)
+const puzzleFiles = (await readdir(srcPuzzles)).filter(f => /^level-\d+\.jpg$/.test(f)).sort()
+const outfitsSrc = new URL('../public/cats/outfits/', import.meta.url)
+
+const shortHash = async fileUrl => createHash('sha256').update(await readFile(fileUrl)).digest('hex').slice(0, 8)
+
+async function collectFiles(dirUrl, prefix) {
+  const entries = await readdir(dirUrl, { withFileTypes: true })
+  const files = []
+  for (const entry of entries) {
+    if (entry.name.startsWith('.')) continue
+    const rel = `${prefix}/${entry.name}`
+    const url = new URL(encodeURIComponent(entry.name) + (entry.isDirectory() ? '/' : ''), dirUrl)
+    if (entry.isDirectory()) {
+      files.push(...await collectFiles(url, rel))
+    } else if (entry.isFile()) {
+      files.push({ key: rel, url })
+    }
+  }
+  return files
+}
+
+let hasOutfits = false
+try {
+  await access(outfitsSrc)
+  hasOutfits = true
+} catch { /* 尚未生成远端皮肤时安全跳过。 */ }
+
+// 构建期为远端 CDN 图片计算内容 SHA-256 前 8 位短哈希，运行时自动拼接 ?v=<hash> 规避 immutable 旧图强缓存。
+const cdnHashEntries = []
+for (const file of puzzleFiles) {
+  const id = Number(/^level-(\d+)\.jpg$/.exec(file)[1])
+  if (id > 10) {
+    cdnHashEntries.push([`puzzles/${file}`, await shortHash(new URL(file, srcPuzzles))])
+  }
+}
+if (hasOutfits) {
+  for (const { key, url } of await collectFiles(outfitsSrc, 'cats/outfits')) {
+    cdnHashEntries.push([key, await shortHash(url)])
+  }
+}
+cdnHashEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+const cdnAssetHashes = Object.fromEntries(cdnHashEntries)
+
 // 入口内自行探测宿主，IIFE 可由小游戏直接执行。
 await build({
   entryPoints: ['src/main.ts'], outfile: 'dist-tt/game.js', format: 'iife',
   // 构建时替换常量，抖音运行时无需 Node 环境变量。
   define: {
     __TT_AD_UNIT_ID__: JSON.stringify(process.env.TT_AD_UNIT_ID || ''),
-    __TT_CDN_BASE_URL__: JSON.stringify(process.env.TT_CDN_BASE_URL ?? 'https://cdn.louis2ufei.com/pinhaomao')
+    __TT_CDN_BASE_URL__: JSON.stringify(process.env.TT_CDN_BASE_URL ?? 'https://cdn.louis2ufei.com/pinhaomao'),
+    __TT_CDN_ASSET_HASHES__: JSON.stringify(cdnAssetHashes)
   },
   target: 'es2020', bundle: true, minify: true, legalComments: 'none'
 })
 
-// 主包仅保留第 1–10 关高清拼图原画（~1.75MB，主包总计 ~3.3MB < 4MB），保证首屏秒开与弱网可玩；
-// 第 11 关及以上全部导出到 dist-cdn/puzzles/ 走远端 CDN，抖音小游戏总包压至 ~7MB（远低于 20MB 红线），后续无限扩关也不涨包体。
+// 主包仅保留第 1–10 关 1080×1920 超清拼图原画（<= 2.10MB，主包总计 <= 3.85MB < 4MB），保证首屏秒开与弱网可玩；
+// 第 11–184 关 1080×1920 原生超清原画全部导出到 dist-cdn/puzzles/ 直走 HTTP/2 CDN，彻底移除缩略图分包，抖音总包极致瘦身。
 await rm(new URL('puzzles/', dir), { recursive: true, force: true })
 await rm(new URL('subpackages/', dir), { recursive: true, force: true })
 await mkdir(new URL('puzzles/', dir), { recursive: true })
 
-const srcPuzzles = new URL('../public/puzzles/', import.meta.url)
 const cdnPuzzlesDir = new URL('../dist-cdn/puzzles/', import.meta.url)
 await rm(cdnPuzzlesDir, { recursive: true, force: true })
 await mkdir(cdnPuzzlesDir, { recursive: true })
 
 const subpackages = []
-const puzzleFiles = (await readdir(srcPuzzles)).filter(f => /^level-\d+\.jpg$/.test(f)).sort()
 for (const file of puzzleFiles) {
   const id = Number(/^level-(\d+)\.jpg$/.exec(file)[1])
   if (id <= 10) {
@@ -34,29 +79,6 @@ for (const file of puzzleFiles) {
   } else {
     await cp(new URL(file, srcPuzzles), new URL(file, cdnPuzzlesDir))
   }
-}
-
-// 第 11+ 关 360×640 清晰本地底图按每 65 关拆入独立分包 thumbs1/thumbs2（单包 < 3MB < 4MB），
-// 既保证首页/图鉴 0ms 秒出，又让点进任意高关的首帧即清晰可读，随后无感升级为 CDN 810×1440 超清图。
-const srcThumbs = new URL('../public/puzzles/thumbs/', import.meta.url)
-const thumbFiles = (await readdir(srcThumbs)).filter(f => /^level-\d+\.jpg$/.test(f)).sort()
-const thumbBuckets = new Map()
-for (const file of thumbFiles) {
-  const id = Number(/^level-(\d+)\.jpg$/.exec(file)[1])
-  if (id <= 10) continue
-  const pack = 'thumbs' + Math.ceil((id - 10) / 65)
-  if (!thumbBuckets.has(pack)) thumbBuckets.set(pack, [])
-  thumbBuckets.get(pack).push(file)
-}
-for (const [name, files] of [...thumbBuckets.entries()].sort()) {
-  const root = `subpackages/${name}`
-  const packDir = new URL(`${root}/`, dir)
-  await mkdir(packDir, { recursive: true })
-  await writeFile(new URL('game.js', packDir), `// ${name} subpackage\n`)
-  for (const file of files) {
-    await cp(new URL(file, srcThumbs), new URL(file, packDir))
-  }
-  subpackages.push({ name, root })
 }
 
 await rm(new URL('audio/', dir), { recursive: true, force: true })
@@ -76,14 +98,12 @@ await writeFile(new URL('game.js', catSubDir), '// cathome subpackage\n')
 await cp(new URL('../public/cats/sub/', import.meta.url), catSubDir, { recursive: true })
 subpackages.push({ name: 'cathome', root: catSubRoot })
 // 远端换装皮肤单独导出到 dist-cdn/cats/outfits/（绝不塞入 dist-tt，严守 20MB 抖音总包红线）。
-const outfitsSrc = new URL('../public/cats/outfits/', import.meta.url)
 const cdnOutfitsDir = new URL('../dist-cdn/cats/outfits/', import.meta.url)
 await rm(cdnOutfitsDir, { recursive: true, force: true })
-try {
-  await access(outfitsSrc)
+if (hasOutfits) {
   await mkdir(cdnOutfitsDir, { recursive: true })
   await cp(outfitsSrc, cdnOutfitsDir, { recursive: true })
-} catch { /* 尚未生成远端皮肤时安全跳过。 */ }
+}
 
 const json = (name, value) => writeFile(new URL(name, dir), JSON.stringify(value, null, 2) + '\n')
 await json('game.json', { deviceOrientation: 'portrait', showStatusBar: false, subpackages })

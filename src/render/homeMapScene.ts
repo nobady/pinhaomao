@@ -5,7 +5,7 @@ import { formatHeartCountdown, MAX_HEARTS } from '../core/stamina'
 import { effectiveUnlockAllAds, formatUnlockAllCountdown, isAllLevelsUnlocked, isLevelAccessible, UNLOCK_ALL_REQUIRED_ADS } from '../core/unlockAll'
 import type { Level, Point, Save } from '../core/types'
 import { breeds } from '../data/cats'
-import { levelStars, levelThumbImage, levels, type LevelStars } from '../data/levels'
+import { levelStars, levels, type LevelStars } from '../data/levels'
 import type { OffscreenCanvasLike } from '../platform/adapter'
 import { catFace } from './catArt'
 import { box, heart, icon, inside, label, oval, sparkle, type Ctx, type Rect } from './drawUtils'
@@ -126,11 +126,11 @@ function buildRandomTreeCatPlan(count: number, seed: number): (TreeCatPlacement 
   return plan
 }
 export const MAP_VIEW_TOP = 50
-export const MAP_NAV_H = 92
+export const MAP_NAV_H = 78
 export const ALBUM_VIEW_TOP = 100
 const ALBUM_BOTTOM_GAP = 16
 const ALBUM_PAGER_H = 34
-// 翻页条上提至 h - 148（底沿 h - 114），距离底部抬高猫头导航耳尖（h - 102）留足 12px 呼吸空隙，彻底消除误触！
+// 翻页条位于 h - 134（底沿 h - 100），距离底部猫头导航顶沿（h - 78）留足 22px 呼吸空隙，彻底消除误触！
 const albumPagerY = (h: number) => h - MAP_NAV_H - ALBUM_BOTTOM_GAP - ALBUM_PAGER_H - 6
 const albumPagerRect = (next: boolean, h: number): Rect => ({ x: next ? 244 : 68, y: albumPagerY(h), w: 78, h: ALBUM_PAGER_H })
 const albumFastPagerRect = (next: boolean, h: number): Rect => ({ x: next ? 328 : 18, y: albumPagerY(h), w: 44, h: ALBUM_PAGER_H })
@@ -257,8 +257,8 @@ const tab = (cats: boolean): Rect => ({ x: cats ? 197 : 26, y: 22, w: 167, h: 34
 const albumFilterRect = (collectedOnly: boolean): Rect => (
   collectedOnly ? { x: 314, y: 64, w: 58, h: 28 } : { x: 258, y: 64, w: 54, h: 28 }
 )
-// 「当前关」猫耳定位胶囊：底沿 h - 114，距底栏猫耳尖（h - 102）留足 12px、距底栏触区（h - 92）留足 22px，彻底杜绝重叠误触。
-const locatePillRect = (h: number): Rect => ({ x: 266, y: h - 152, w: 112, h: 38 })
+// 「当前关」猫耳定位胶囊：底沿 h - 98，距底栏猫耳顶沿与触区（h - 78）留足 20px 呼吸空隙，彻底杜绝重叠误触。
+const locatePillRect = (h: number): Rect => ({ x: 266, y: h - MAP_NAV_H - 58, w: 112, h: 38 })
 const homeMusicSwitch = (h: number): Rect => ({ x: 208, y: h / 2 - 58, w: 94, h: 40 })
 const homeSfxSwitch = (h: number): Rect => ({ x: 208, y: h / 2 + 18, w: 94, h: 40 })
 
@@ -1492,14 +1492,16 @@ function thumbnail(c: Ctx, img: HTMLImageElement | undefined, r: Rect, radius = 
 
 export type OffscreenFactory = (width: number, height: number) => OffscreenCanvasLike | undefined
 
-const CACHE_DPR = 2
+const CACHE_DPR = 3
+// 首页无缝水彩树底图原生分辨率为 780×1144（390×572 的 2×），树干卷轴烘焙维持 2× 省显存，卡片/顶栏/底栏 3× 超清烘焙彻底消除 3x 屏偏软。
+const TREE_CACHE_DPR = 2
 const CARD_PAD = 5
 const CARD_CACHE_W = CARD_W + CARD_PAD * 2
 const CARD_CACHE_H = CARD_H + CARD_PAD * 2 + 4
-const MAX_CARD_CACHE = 16
+const MAX_CARD_CACHE = 12
 const HUD_CACHE_TOP = -8
 const HUD_CACHE_H = 186
-const NAV_CACHE_H = 104
+const NAV_CACHE_H = 90
 const BAKED_PAW_RADII = [13.8, 11.4, 15.0, 12.2] as const
 
 // 预收集每幅 390×572 卷轴上需要做呼吸微闪的精选灯泡坐标（约 12 颗，轻量叠加在烘焙卷轴之上）。
@@ -1590,11 +1592,12 @@ export class HomeMapScene {
   cats = false
   albumOnlyCollected = false
   artwork?: Level
+  artworkFailed = false
   panel?: Panel
   message = ''
   pendingLevel?: number
 
-  // 树枝猫爬架连续竖向滚动状态（scrollY = 0 对应第 1 关在最底部，增大 scrollY 向上攀升至第 139 关）。
+  // 树枝猫爬架连续竖向滚动状态（scrollY = 0 对应第 1 关在最底部，增大 scrollY 向上攀升至第 184 关）。
   scrollY = 0
   viewportH = 844
   private velocity = 0
@@ -1808,7 +1811,7 @@ export class HomeMapScene {
     const h = this.viewportH
     const topY = MAP_VIEW_TOP - 80
     const botY = this.viewBottom(h) + 130
-    // O(1) 定位可视卷轴窗口，避免每帧线性扫描全部 139 关。
+    // O(1) 定位可视卷轴窗口，避免每帧线性扫描全部 184 关。
     const tile0BottomY = this.tile0BottomBase(h) + this.scrollY
     const minTile = Math.max(0, Math.floor((tile0BottomY - botY - CARD_H) / TREE_TILE_H) - 1)
     const maxTile = Math.min(Math.ceil(levels.length / 4) - 1, Math.ceil((tile0BottomY - topY + CARD_H) / TREE_TILE_H))
@@ -1909,7 +1912,10 @@ export class HomeMapScene {
       }
       return this.panelButtons(h, now).find(b => b.enabled && inside(p, b.r))?.action
     }
-    if (this.artwork) return 'art-close'
+    if (this.artwork) {
+      if (this.artworkFailed && inside(p, { x: 65, y: h / 2 - 42, w: 260, h: 84 })) return 'art-retry'
+      return 'art-close'
+    }
     if (p.y >= h - MAP_NAV_H && p.y <= h && p.x >= 0 && p.x < 390) return navigation[Math.floor(p.x / 130)]
 
     const album = this.section === 'album'
@@ -2133,13 +2139,13 @@ export class HomeMapScene {
     if (!this.createCanvas) return undefined
     const key = hasHomeBg ? 'bg' : 'fallback'
     if (this.treeTileCache && this.treeTileCache.key === key) return this.treeTileCache.canvas
-    const off = this.treeTileCache?.canvas ?? this.createCanvas(390 * CACHE_DPR, TREE_TILE_H * CACHE_DPR)
+    const off = this.treeTileCache?.canvas ?? this.createCanvas(390 * TREE_CACHE_DPR, TREE_TILE_H * TREE_CACHE_DPR)
     const oc = off?.getContext('2d')
     if (!off || !oc) return undefined
 
     oc.setTransform(1, 0, 0, 1, 0, 0)
     oc.clearRect(0, 0, off.width, off.height)
-    oc.setTransform(CACHE_DPR, 0, 0, CACHE_DPR, 0, 0)
+    oc.setTransform(TREE_CACHE_DPR, 0, 0, TREE_CACHE_DPR, 0, 0)
 
     const tileRect: Rect = { x: 0, y: 0, w: 390, h: TREE_TILE_H }
     if (hasHomeBg && homeBg) {
@@ -2239,7 +2245,8 @@ export class HomeMapScene {
     locked: boolean
   ): OffscreenCanvasLike | undefined {
     if (!this.createCanvas) return undefined
-    const key = `${done ? 1 : 0}:${current ? 1 : 0}:${locked ? 1 : 0}:${img ? 1 : 0}`
+    const imgW = img ? (img.naturalWidth || img.width || 0) : 0
+    const key = `${done ? 1 : 0}:${current ? 1 : 0}:${locked ? 1 : 0}:${imgW}`
     const existing = this.cardCache.get(l.id)
     if (existing && existing.key === key) {
       // LRU 保鲜：移到 Map 尾部
@@ -2362,7 +2369,7 @@ export class HomeMapScene {
         box(c, r.x - 2.5, r.y - 2.5, r.w + 5, r.h + 5, 16, 'rgba(252,202,220,.56)')
       }
 
-      const img = images.get(l.image) ?? images.get(levelThumbImage(l))
+      const img = images.get(l.image)
       const bakedCard = this.getBakedCard(l, img, done, current, locked)
       if (bakedCard) {
         c.drawImage(bakedCard as unknown as CanvasImageSource, r.x - CARD_PAD, r.y - CARD_PAD, CARD_CACHE_W, CARD_CACHE_H)
@@ -2611,7 +2618,7 @@ export class HomeMapScene {
         innerHighlight(c, r, 14, 2.2)
 
         const photo: Rect = { x: r.x + 6, y: r.y + 6, w: r.w - 12, h: r.h - 35 }
-        thumbnail(c, images.get(l.image) ?? images.get(levelThumbImage(l)), photo, 9)
+        thumbnail(c, images.get(l.image), photo, 9)
         if (locked) box(c, photo.x, photo.y, photo.w, photo.h, 9, 'rgba(248,243,253,.54)')
 
         if (done) {
@@ -2629,7 +2636,7 @@ export class HomeMapScene {
       })
     }
 
-    // 4) 高安全距粉桃奶油翻页栏（y = h - 148 .. h - 114，距底栏猫耳尖 >= 12px、距底栏热区 >= 22px，彻底杜绝误触）
+    // 4) 高安全距粉桃奶油翻页栏（y = h - 134 .. h - 100，距底栏顶沿与触区 >= 22px，彻底杜绝误触）
     const total = this.albumTotalPages
     const page = Math.max(1, Math.min(total, this.albumPage))
     const py = albumPagerY(h)
@@ -2672,8 +2679,8 @@ export class HomeMapScene {
 
   private drawBottomNavDirect(c: Ctx, h: number, bounds: Rect) {
     const navTop = h - MAP_NAV_H
-    // 抬高后的粉桃奶油底托：顶沿在 h - 74，两侧轻轻上扬，底部留足 26px 展示毛线球与小猫爪印（严格对标参考图）
-    const shelfY = h - 74
+    // 温和下移 14px 后的粉桃奶油底托：顶沿在 h - 60，两侧轻轻上扬，按钮底边落于 h - 12 保留舒适呼吸留白
+    const shelfY = h - 60
     const leftX = Math.min(0, bounds.x)
     const rightX = Math.max(390, bounds.x + bounds.w)
 
@@ -2706,15 +2713,15 @@ export class HomeMapScene {
     c.stroke()
     c.restore()
 
-    // 底栏下方留白区的装饰周边：左下暖奶毛线球 + 居中对称双淡桃猫爪 + 两侧小星光
-    drawDockYarnBall(c, 26, h - 13)
-    drawSoftDockPaw(c, 117, h - 13, 1.08, -0.08)
-    drawSoftDockPaw(c, 273, h - 13, 1.08, 0.08)
-    sparkle(c, 10, h - 25, 4.2, 'rgba(255,244,210,.92)')
-    sparkle(c, 379, h - 15, 4.6, 'rgba(255,244,210,.92)')
-    oval(c, 355, h - 24, 2.2, 2.2, 'rgba(255,255,255,.78)')
+    // 底栏周边装饰：左下暖奶毛线球 + 按钮间隙对称双淡桃猫爪 + 两侧小星光（避开下移后的按钮底边且零裁切）
+    drawDockYarnBall(c, 12, h - 11)
+    drawSoftDockPaw(c, 125, h - 10, 0.96, -0.08)
+    drawSoftDockPaw(c, 265, h - 10, 0.96, 0.08)
+    sparkle(c, 9, h - 28, 4.0, 'rgba(255,244,210,.92)')
+    sparkle(c, 380, h - 13, 4.4, 'rgba(255,244,210,.92)')
+    oval(c, 378, h - 31, 2.2, 2.2, 'rgba(255,255,255,.78)')
 
-    // 三枚抬高后的立体双层香槟奶油按钮（耳尖探出底托顶沿，底部高于屏底 26px，热区保持 0..130 / 130..260 / 260..390）
+    // 三枚立体双层香槟奶油按钮（耳尖探出底托顶沿，底边落于 h - 12 ~ h - 13，热区保持 0..130 / 130..260 / 260..390）
     const baseRects: readonly Rect[] = [
       { x: 18, y: navTop + 2, w: 96, h: 64 },
       { x: 136, y: navTop + 1, w: 118, h: 64 },
@@ -2768,7 +2775,7 @@ export class HomeMapScene {
 
     if (this.artwork) {
       const l = this.artwork
-      const img = images.get(l.image) ?? images.get(levelThumbImage(l))
+      const img = images.get(l.image)
       drawAlbumSky(c, bounds, h)
       // 顶部标题小胶囊
       const titlePill: Rect = { x: 86, y: 16, w: 218, h: 36 }
@@ -2812,6 +2819,20 @@ export class HomeMapScene {
         c.drawImage(img, r.x, r.y, w, height)
         c.restore()
         box(c, r.x, r.y, w, height, 11, '', 'rgba(255,255,255,.78)', 1.4)
+      } else {
+        const statusCard: Rect = { x: 65, y: h / 2 - 42, w: 260, h: 84 }
+        raised(c, statusCard, 18, '#FFFDFB', '#FCEEF4', '#E2AEBF', 2.0)
+        label(
+          c,
+          this.artworkFailed ? '原画加载失败，轻点重试' : '正在加载超清原画…',
+          195,
+          h / 2,
+          15,
+          macaron.ink,
+          true,
+          'center',
+          236
+        )
       }
       const closePill: Rect = { x: 118, y: h - 46, w: 154, h: 30 }
       raised(c, closePill, 15, '#FFFDFB', '#FCEEF4', '#E2AEBF', 1.6)

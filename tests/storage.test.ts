@@ -1,24 +1,56 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { newCat } from '../src/core/catCare'
 import { levels } from '../src/data/levels'
-import { newSave, readSave, reward } from '../src/core/storage'
+import { levelMagnetDropChance, newSave, readSave, reward } from '../src/core/storage'
 
-it('首通奖励只入账一次，存档往返后仍然有效',()=>{
+it('首通奖励只入账一次，不再赠送装扮/玩具，存档往返后仍然有效',()=>{
   const s=newSave()
   s.muted=true; s.musicMuted=true; s.sfxMuted=true
   s.hintsLeft=0
   // 保留阶段二使用的猫咪身份，以及玩家当前的选择。
   s.selectedCatId='cat-1'
   s.cats.push({...newCat('orange','团团',123),id:'cat-1'})
+  const expectedTotalCoins = levels.reduce((sum, l) => sum + l.rewardCoins, 0)
   for(const l of levels) {
-    expect(reward(s,l,levels.length)).toBe(l.rewardCoins)
+    expect(reward(s,l,levels.length,{ rng: () => 0.99 })).toBe(l.rewardCoins)
     expect(s.unlockedLevel).toBe(Math.min(l.id+1,levels.length))
-    expect(reward(s,l,levels.length)).toBe(0)
+    expect(reward(s,l,levels.length,{ rng: () => 0 })).toBe(0)
   }
-  expect(s.coins).toBe(37360)
-  expect(s.inventory['逗猫棒']).toBe(1)
-  expect(s.inventory['草帽']).toBe(1)
+  expect(s.coins).toBe(expectedTotalCoins)
+  expect(s.inventory).toEqual({})
+  expect(s.magnetsLeft).toBe(1)
   expect(readSave(JSON.stringify(s),levels.length)).toEqual(s)
+})
+
+it('磁铁掉落概率随难度星级递增，首通按概率发放且重复通关不重复掉落',()=>{
+  expect(levelMagnetDropChance(1)).toBe(0.15)
+  expect(levelMagnetDropChance(2)).toBe(0.20)
+  expect(levelMagnetDropChance(3)).toBe(0.25)
+  expect(levelMagnetDropChance(4)).toBe(0.35)
+  expect(levelMagnetDropChance(5)).toBe(0.45)
+
+  // rng = 0 必掉磁铁且不赠送任何装扮/玩具
+  const hitSave = newSave()
+  const onHit = vi.fn()
+  expect(reward(hitSave, levels[0], levels.length, { rng: () => 0, onMagnet: onHit })).toBe(levels[0].rewardCoins)
+  expect(hitSave.magnetsLeft).toBe(2)
+  expect(onHit).toHaveBeenCalledExactlyOnceWith(1)
+  expect(hitSave.inventory).toEqual({})
+
+  // 重复通关同一关：不送金币、不掉磁铁
+  expect(reward(hitSave, levels[0], levels.length, { rng: () => 0, onMagnet: onHit })).toBe(0)
+  expect(hitSave.coins).toBe(levels[0].rewardCoins)
+  expect(hitSave.magnetsLeft).toBe(2)
+  expect(onHit).toHaveBeenCalledTimes(1)
+
+  // rng = 0.99 不掉磁铁，仅发放固定金币
+  const missSave = newSave()
+  const onMiss = vi.fn()
+  expect(reward(missSave, levels[183], levels.length, { rng: () => 0.99, onMagnet: onMiss })).toBe(levels[183].rewardCoins)
+  expect(missSave.coins).toBe(220)
+  expect(missSave.magnetsLeft).toBe(1)
+  expect(onMiss).not.toHaveBeenCalled()
+  expect(missSave.inventory).toEqual({})
 })
 
 it('24小时限时全关解锁支持三猫进度持久化、跳关不污染永久解锁线及到期自动归零', async () => {
@@ -47,7 +79,7 @@ it('24小时限时全关解锁支持三猫进度持久化、跳关不污染永�
   s = r3.save
   expect(r3.unlockedNow).toBe(true)
   expect(isAllLevelsUnlocked(s, t0 + 2000)).toBe(true)
-  expect(isLevelAccessible(s, 139, t0 + 2000)).toBe(true)
+  expect(isLevelAccessible(s, 184, t0 + 2000)).toBe(true)
   expect(formatUnlockAllCountdown(s, t0 + 2000)).toBe('24:00:00')
 
   // 限时全解期间跳玩并通关第 50 关，奖励与图鉴正常入账但永久 unlockedLevel 仍保持 1

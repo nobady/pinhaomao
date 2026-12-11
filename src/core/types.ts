@@ -15,7 +15,6 @@ export interface Level {
   // 按画作视觉拼图难易度（相似块混淆度、纯色留白占比与色调集中度）综合评定的 1–5 星，不再单一绑定块数。
   stars: LevelStars
   image: string
-  item: string
   // 关卡存秒数，运行时保留毫秒余量，频繁暂停不会吃掉零头。
   timeLimitSec: number
   rewardCoins: number
@@ -33,7 +32,7 @@ export interface MoveResult {
 export type Breed = 'orange' | 'ragdoll' | 'calico' | 'tuxedo' | 'siamese' | 'silver'
 export type Slot = 'neck' | 'cape' | 'hat' | 'mat'
 export type RoomSlot = 'wallpaper' | 'rug' | 'bed' | 'furniture' | 'cabinet' | 'play' | 'plant' | 'decor' | 'table' | 'lamp' | 'wallArt'
-export interface RoomPos { nx: number; ny: number }
+export interface RoomPos { nx: number; ny: number; rot?: number; flip?: boolean }
 export interface Cat {
   id: string
   breed: Breed

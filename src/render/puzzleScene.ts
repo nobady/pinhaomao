@@ -93,7 +93,7 @@ export class PuzzleScene {
   rewardOpenedAt?: number
   prize = 0
   multiClaimedAt?: number
-  itemAwarded = false
+  magnetAwarded = false
   remainingMs: number
   get remainingSec() { return Math.ceil(this.remainingMs/1000) }
   extraSnack?: string
@@ -741,6 +741,31 @@ export class PuzzleScene {
     c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill()
     c.restore()
   }
+  private drawMiniMagnet(c: Ctx, x: number, y: number) {
+    // 萌系红蓝 U 形小磁铁图标（马卡龙柔和配色 + 奶银磁极 + 柔金星光）
+    c.save()
+    c.translate(x, y)
+    c.rotate(-0.14)
+    c.lineWidth = 4.2
+    c.lineCap = 'butt'
+    c.beginPath()
+    c.moveTo(-4.6, -5.2)
+    c.lineTo(-4.6, 1.4)
+    c.arc(0, 1.4, 4.6, Math.PI, Math.PI * 0.5, true)
+    c.strokeStyle = '#E06067'
+    c.stroke()
+    c.beginPath()
+    c.moveTo(4.6, -5.2)
+    c.lineTo(4.6, 1.4)
+    c.arc(0, 1.4, 4.6, 0, Math.PI * 0.5, false)
+    c.strokeStyle = '#5594CE'
+    c.stroke()
+    box(c, -6.9, -7.2, 4.6, 3.3, 1.1, '#F7F3EC', '#7A5E68', 0.9)
+    box(c, 2.3, -7.2, 4.6, 3.3, 1.1, '#F7F3EC', '#7A5E68', 0.9)
+    sparkle(c, 0, -7.6, 2.3, macaron.starGold)
+    c.restore()
+  }
+
   private drawMiniPaw(c: Ctx, x: number, y: number, rx = 10, ry = 7) {
     c.save(); c.translate(x,y)
     c.beginPath(); c.ellipse(0,0,rx,ry,0,0,Math.PI*2)
@@ -1161,15 +1186,23 @@ export class PuzzleScene {
     icon(c,'paw',77,526,12,'rgba(255,222,228,.55)')
     icon(c,'paw',313,526,12,'rgba(255,222,228,.55)')
     if (this.prize) {
-      oval(c,109,526,14.5,14.5,macaron.starGold); oval(c,109,526,12,12,'#F5BD52')
-      icon(c,'fish',109,526,20,macaron.ink)
-      sparkle(c,119,514,4+Math.sin(now/180),macaron.white)
-      label(c,'+'+shown,160,527,29,macaron.white,true,'center',78)
-      if (this.itemAwarded) {
-        box(c,200,511,106,30,15,enamel(c,511,30,macaron.peachLight,macaron.lemonLight),macaron.coralSoft,1.3)
-        label(c,'· '+this.level.item+' ×1',253,526.5,14,macaron.ink,true,'center',96)
+      if (this.magnetAwarded) {
+        // 掉落磁铁时：左侧展示金币图标 + +shown，右侧展示马卡龙糖果胶囊「磁铁 ×1」
+        oval(c,107,526,14.5,14.5,macaron.starGold); oval(c,107,526,12,12,'#F5BD52')
+        icon(c,'fish',107,526,20,macaron.ink)
+        sparkle(c,117,514,4+Math.sin(now/180),macaron.white)
+        label(c,'+'+shown,156,527,27,macaron.white,true,'center',74)
+        box(c,198,511,102,30,15,enamel(c,511,30,macaron.peachLight,macaron.lemonLight),macaron.coralSoft,1.3)
+        box(c,200,513,98,26,13,'','rgba(255,255,255,.68)',1)
+        this.drawMiniMagnet(c,217,526.5)
+        label(c,'磁铁 ×1',262,526.5,14,macaron.ink,true,'center',66)
+      } else {
+        // 未掉落磁铁时：居中对称展示金币图标 + +shown
+        oval(c,160,526,14.5,14.5,macaron.starGold); oval(c,160,526,12,12,'#F5BD52')
+        icon(c,'fish',160,526,20,macaron.ink)
+        sparkle(c,170,514,4+Math.sin(now/180),macaron.white)
+        label(c,'+'+shown,214,527,29,macaron.white,true,'center',92)
       }
-      // 原有固定掉落角标独立保留，同名零食也让玩家看清额外的一份。
       if (this.extraSnack) label(c,'亲密加赠 · '+this.extraSnack+' ×1',195,551,13.5,macaron.lemonLight,true,'center')
     } else label(c,'本关首通奖励已领取',195,526.5,17,macaron.peachLight,true,'center')
 
