@@ -1,14 +1,231 @@
-import { breeds } from '../data/cats'
+import { lookupAtlasWearableAnchor } from '../data/catAnchors'
+import { breeds, getItemInteraction } from '../data/cats'
 import type { Breed, Cat } from '../core/types'
+import { drawExtendedItemArt, drawItemInteractionFx, drawStyledCape } from './catItemFx'
 import { box, icon, oval, sparkle, type Ctx } from './drawUtils'
 import { enamel } from './storybook'
 
+export const CAT_INTERACTION_MS = 2600
+export const motionDuration = (motion?: CatMotion) => (motion === 'eat' || motion === 'play' ? CAT_INTERACTION_MS : 1050)
+
 type Profile = typeof breeds[number]
 export type CatMotion = 'pet' | 'eat' | 'play' | 'adopt' | 'equip'
-export type QuadrupedMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'idle' | 'climb'
+export type QuadrupedMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'idle' | 'climb' | 'drink' | 'eat' | 'run' | 'peek' | 'stargaze' | 'relax' | 'roll'
+export type CatAnimAction =
+  | 'idle' | 'sit' | 'sleep' | 'eat'
+  | 'happy' | 'drink' | 'meow' | 'purr'
+  | 'walk' | 'play' | 'climb' | 'roll'
 
 const SPRITE_CELL = 160
+const ANIM_COLS = 8
+const ANIM_ROWS = 7
+const ANIM_FOOT_BASELINE = 0.9
+
+export const CAT_ANIM_LAYOUT: Readonly<Record<CatAnimAction, { start: number; frames: number; fps: number }>> = {
+  idle:  { start: 0,  frames: 4, fps: 4.2 },
+  sit:   { start: 4,  frames: 4, fps: 3.2 },
+  sleep: { start: 8,  frames: 4, fps: 2.0 },
+  eat:   { start: 12, frames: 4, fps: 5.5 },
+  happy: { start: 16, frames: 4, fps: 6.2 },
+  drink: { start: 20, frames: 4, fps: 5.2 },
+  meow:  { start: 24, frames: 4, fps: 5.5 },
+  purr:  { start: 28, frames: 4, fps: 4.0 },
+  walk:  { start: 32, frames: 6, fps: 9.0 },
+  play:  { start: 38, frames: 6, fps: 8.0 },
+  climb: { start: 44, frames: 6, fps: 8.5 },
+  roll:  { start: 50, frames: 6, fps: 5.6 }
+}
+
 const catSprites = new Map<Breed, HTMLImageElement>()
+const catAnimSprites = new Map<Breed, HTMLImageElement>()
+const catOutfitSkins = new Map<string, HTMLImageElement>()
+const loadingOutfitSkins = new Set<string>()
+const failedOutfitSkins = new Set<string>()
+
+export type OutfitBakedSlot = 'hat' | 'cape' | 'neck'
+export interface CatOutfitSkinSpec {
+  id: string
+  breed: Breed
+  slot: OutfitBakedSlot
+  itemName: string
+  path: string
+}
+
+const OUTFIT_BREEDS: readonly Breed[] = ['orange', 'ragdoll', 'calico', 'tuxedo', 'siamese', 'silver']
+
+/**
+ * 整猫一体绘制的 12 动作（56 帧 8×7）专属换装皮肤表（5 大套装 × 6 品种 = 30 套，共 1,680 帧）：
+ * - 草莓披风 6 套放本地 cathome 分包（cats/sub/）；
+ * - 樱花披肩 / 小蜜蜂背包 / 星空小翅膀 / 日系包脸毛绒兔耳头套 24 套放远端按需加载目录（cats/outfits/），
+ *   Web 端直读 public/cats/outfits/，抖音端通过 TT_CDN_BASE_URL 远端按需拉取，严守 20MB 本地总包红线。
+ */
+export const CAT_OUTFIT_SKINS: ReadonlyArray<CatOutfitSkinSpec> = [
+  ...OUTFIT_BREEDS.map(breed => ({
+    id: `${breed}-strawberry`, breed, slot: 'cape' as const, itemName: '草莓披风',
+    path: `cats/sub/${breed}-outfit-strawberry.png`
+  })),
+  ...OUTFIT_BREEDS.map(breed => ({
+    id: `${breed}-sakura`, breed, slot: 'cape' as const, itemName: '樱花披肩',
+    path: `cats/outfits/${breed}-outfit-sakura.png`
+  })),
+  ...OUTFIT_BREEDS.map(breed => ({
+    id: `${breed}-bee`, breed, slot: 'cape' as const, itemName: '小蜜蜂背包',
+    path: `cats/outfits/${breed}-outfit-bee.png`
+  })),
+  ...OUTFIT_BREEDS.map(breed => ({
+    id: `${breed}-wings`, breed, slot: 'cape' as const, itemName: '星空小翅膀',
+    path: `cats/outfits/${breed}-outfit-wings.png`
+  })),
+  ...OUTFIT_BREEDS.map(breed => ({
+    id: `${breed}-bunny`, breed, slot: 'hat' as const, itemName: '兔耳头套',
+    path: `cats/outfits/${breed}-outfit-bunny.png`
+  }))
+]
+
+export type WearableAtlasId = 'w1' | 'w2' | 'w3' | 'ws'
+export const WEARABLE_ATLAS_ASSETS: ReadonlyArray<{ id: WearableAtlasId; path: string }> = [
+  { id: 'w1', path: 'cats/sub/wearables-1.png' },
+  { id: 'w2', path: 'cats/sub/wearables-2.png' },
+  { id: 'w3', path: 'cats/sub/furniture-atlas-6.png' },
+  { id: 'ws', path: 'cats/sub/wearables-side.png' }
+]
+const wearableAtlases = new Map<WearableAtlasId, HTMLImageElement>()
+
+interface WearableFitSpec {
+  size: number
+  pivotNx: number
+  pivotNy: number
+  offsetX?: number
+  offsetY?: number
+  scaleX?: number
+  scaleY?: number
+  rotOffset?: number
+}
+
+interface WearableSpriteSpec {
+  atlas: WearableAtlasId
+  sideAtlas?: WearableAtlasId
+  cellSize: number
+  front: readonly [number, number]
+  side?: readonly [number, number]
+  isBackItem?: boolean
+  wearSize?: number
+  frontFit?: WearableFitSpec
+  sideFit?: WearableFitSpec
+}
+
+const WEARABLE_SPRITE_MAP: Readonly<Record<string, WearableSpriteSpec>> = {
+  '草帽': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [0, 0], side: [0, 0], wearSize: 52,
+    frontFit: { size: 52, pivotNx: 0.52, pivotNy: 0.60, offsetX: 0, offsetY: 0.025, scaleX: 1.02, scaleY: 0.96, rotOffset: 0.04 },
+    sideFit:  { size: 52, pivotNx: 0.53, pivotNy: 0.62, offsetX: -0.004, offsetY: 0.036, scaleX: 1.00, scaleY: 0.96, rotOffset: 0.16 }
+  },
+  '小橘帽': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [1, 0], side: [1, 0], wearSize: 50,
+    frontFit: { size: 50, pivotNx: 0.50, pivotNy: 0.68, offsetX: 0, offsetY: 0.028, scaleX: 1.04, scaleY: 0.92, rotOffset: 0.02 },
+    sideFit:  { size: 50, pivotNx: 0.52, pivotNy: 0.68, offsetX: -0.004, offsetY: 0.036, scaleX: 1.02, scaleY: 0.92, rotOffset: 0.12 }
+  },
+  '皇冠发箍': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [2, 0], side: [2, 0], wearSize: 44,
+    frontFit: { size: 44, pivotNx: 0.50, pivotNy: 0.66, offsetX: 0, offsetY: 0.018, scaleX: 1.00, scaleY: 0.96, rotOffset: 0 },
+    sideFit:  { size: 44, pivotNx: 0.53, pivotNy: 0.68, offsetX: -0.004, offsetY: 0.028, scaleX: 1.00, scaleY: 0.96, rotOffset: 0.18 }
+  },
+  '贝雷帽': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [0, 1], side: [0, 1], wearSize: 50,
+    frontFit: { size: 50, pivotNx: 0.52, pivotNy: 0.64, offsetX: -0.005, offsetY: 0.024, scaleX: 1.02, scaleY: 0.94, rotOffset: 0.08 },
+    sideFit:  { size: 50, pivotNx: 0.52, pivotNy: 0.66, offsetX: -0.004, offsetY: 0.034, scaleX: 1.00, scaleY: 0.94, rotOffset: 0.16 }
+  },
+  '兔耳头套':   { atlas: 'ws', cellSize: 160, front: [2, 2], wearSize: 52 },
+  '蝴蝶结': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [2, 1], side: [1, 1], wearSize: 35,
+    frontFit: { size: 35, pivotNx: 0.50, pivotNy: 0.42, offsetX: 0, offsetY: 0.006, scaleX: 1.00, scaleY: 0.96, rotOffset: 0 },
+    sideFit:  { size: 32, pivotNx: 0.54, pivotNy: 0.42, offsetX: -0.002, offsetY: 0.006, scaleX: 1.00, scaleY: 0.96, rotOffset: 0.06 }
+  },
+  '小领结': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [0, 2], side: [2, 1], wearSize: 35,
+    frontFit: { size: 35, pivotNx: 0.50, pivotNy: 0.43, offsetX: 0, offsetY: 0.006, scaleX: 1.00, scaleY: 0.96, rotOffset: 0 },
+    sideFit:  { size: 32, pivotNx: 0.56, pivotNy: 0.43, offsetX: -0.002, offsetY: 0.006, scaleX: 1.00, scaleY: 0.96, rotOffset: 0.06 }
+  },
+  '项圈': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [1, 2], side: [0, 2], wearSize: 48,
+    frontFit: { size: 48, pivotNx: 0.50, pivotNy: 0.50, offsetX: -0.012, offsetY: 0.002, scaleX: 1.04, scaleY: 0.72, rotOffset: 0.04 },
+    sideFit:  { size: 51, pivotNx: 0.71, pivotNy: 0.56, offsetX: 0.004, offsetY: 0.004, scaleX: 0.98, scaleY: 0.88, rotOffset: 0 }
+  },
+  '珍珠丝带': {
+    atlas: 'w1', sideAtlas: 'ws', cellSize: 160, front: [2, 2], side: [1, 2], wearSize: 48,
+    frontFit: { size: 48, pivotNx: 0.50, pivotNy: 0.49, offsetX: -0.012, offsetY: 0.002, scaleX: 1.06, scaleY: 0.72, rotOffset: 0.04 },
+    sideFit:  { size: 51, pivotNx: 0.71, pivotNy: 0.55, offsetX: 0.004, offsetY: 0.004, scaleX: 0.98, scaleY: 0.88, rotOffset: 0 }
+  },
+  '草莓披风':   { atlas: 'w2', cellSize: 160, front: [0, 0], side: [1, 0], wearSize: 78 },
+  '樱花披肩':   { atlas: 'w2', cellSize: 160, front: [2, 0], side: [0, 1], wearSize: 78 },
+  '樱花斗篷':   { atlas: 'w2', cellSize: 160, front: [2, 0], side: [0, 1], wearSize: 78 },
+  '小蜜蜂背包': { atlas: 'w2', cellSize: 160, front: [1, 1], side: [2, 1], isBackItem: true, wearSize: 50 },
+  '小蜜蜂背心': { atlas: 'w2', cellSize: 160, front: [1, 1], side: [2, 1], isBackItem: true, wearSize: 50 },
+  '星空小翅膀': { atlas: 'w2', cellSize: 160, front: [0, 2], side: [1, 2], isBackItem: true, wearSize: 58 },
+  '星空披风':   { atlas: 'w2', cellSize: 160, front: [0, 2], side: [1, 2], isBackItem: true, wearSize: 58 },
+  '软垫':       { atlas: 'w2', cellSize: 160, front: [2, 2], wearSize: 118 },
+  '荷包蛋坐垫': { atlas: 'w3', cellSize: 180, front: [0, 0], wearSize: 122 },
+  '樱花绒垫':   { atlas: 'w3', cellSize: 180, front: [1, 0], wearSize: 122 }
+}
+
+export function setWearableAtlas(img: HTMLImageElement, id: WearableAtlasId) {
+  wearableAtlases.set(id, img)
+}
+export function getWearableAtlas(id: WearableAtlasId): HTMLImageElement | undefined {
+  const img = wearableAtlases.get(id)
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  const minDim = id === 'w3' ? 360 : 480
+  return w >= minDim && h >= minDim && Math.abs(w / h - 1) < 0.08 ? img : undefined
+}
+export function clearWearableAtlases() {
+  wearableAtlases.clear()
+}
+
+function drawWatercolorWearable(
+  c: Ctx,
+  name: string,
+  x: number,
+  y: number,
+  drawSize: number,
+  sideFacing = false,
+  rot = 0,
+  pivotNx = 0.5,
+  pivotNy = 0.5,
+  scaleX = 1,
+  scaleY = 1
+): boolean {
+  const spec = WEARABLE_SPRITE_MAP[name]
+  if (!spec) return false
+  const useSide = sideFacing && !!spec.side
+  const atlasId = useSide && spec.sideAtlas ? spec.sideAtlas : spec.atlas
+  let img = getWearableAtlas(atlasId)
+  let [col, row] = useSide && spec.side ? spec.side : spec.front
+  if (!img && useSide && spec.sideAtlas) {
+    // 侧身图集尚未就绪时安全回退到正面图集
+    img = getWearableAtlas(spec.atlas)
+    ;[col, row] = spec.front
+  }
+  if (!img) return false
+  c.save()
+  c.translate(x, y)
+  if (rot) c.rotate(rot)
+  if (scaleX !== 1 || scaleY !== 1) c.scale(scaleX, scaleY)
+  c.drawImage(
+    img,
+    col * spec.cellSize,
+    row * spec.cellSize,
+    spec.cellSize,
+    spec.cellSize,
+    -drawSize * pivotNx,
+    -drawSize * pivotNy,
+    drawSize,
+    drawSize
+  )
+  c.restore()
+  return true
+}
 
 export function setCatSprite(breed: Breed, image: HTMLImageElement) {
   catSprites.set(breed, image)
@@ -18,11 +235,82 @@ export function getCatSprite(breed: Breed): HTMLImageElement | undefined {
   if (!img) return undefined
   const w = img.naturalWidth || img.width || 0
   const h = img.naturalHeight || img.height || 0
-  // 真实 4×3 动画精灵图集为 640×480（宽:高 = 4:3）；竖版单测假图安全回退到矢量兜底。
+  // 真实 4×3 预览与头像精灵图集为 640×480（宽:高 = 4:3）；竖版单测假图安全回退到矢量兜底。
   return w >= SPRITE_CELL * 4 && h >= SPRITE_CELL * 3 && Math.abs(w / h - 4 / 3) < 0.08 ? img : undefined
+}
+export function setCatAnimSprite(breed: Breed, image: HTMLImageElement) {
+  catAnimSprites.set(breed, image)
+}
+export function getCatAnimSprite(breed: Breed): HTMLImageElement | undefined {
+  const img = catAnimSprites.get(breed)
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  // 真实 8×7 全 12 动作 56 帧图集为 1280×1120（宽:高 = 8:7）。
+  return w >= SPRITE_CELL * ANIM_COLS && h >= SPRITE_CELL * ANIM_ROWS && Math.abs(w / h - ANIM_COLS / ANIM_ROWS) < 0.08
+    ? img
+    : undefined
+}
+export function setCatOutfitSkin(id: string, image: HTMLImageElement) {
+  loadingOutfitSkins.delete(id)
+  failedOutfitSkins.delete(id)
+  catOutfitSkins.set(id, image)
+}
+export function markCatOutfitSkinLoading(id: string) {
+  failedOutfitSkins.delete(id)
+  loadingOutfitSkins.add(id)
+}
+export function markCatOutfitSkinFailed(id: string) {
+  loadingOutfitSkins.delete(id)
+  failedOutfitSkins.add(id)
+}
+export function isCatOutfitSkinLoading(id: string): boolean {
+  return loadingOutfitSkins.has(id)
+}
+export function findCatOutfitSkinSpec(
+  breed: Breed,
+  slot: OutfitBakedSlot,
+  itemName?: string
+): CatOutfitSkinSpec | undefined {
+  if (!itemName) return undefined
+  return CAT_OUTFIT_SKINS.find(s => s.breed === breed && s.slot === slot && s.itemName === itemName)
+}
+export function isCatOutfitSlotLoading(
+  breed: Breed,
+  slot: OutfitBakedSlot,
+  itemName?: string
+): boolean {
+  const spec = findCatOutfitSkinSpec(breed, slot, itemName)
+  return !!spec && !getCatOutfitSkin(spec.id) && loadingOutfitSkins.has(spec.id)
+}
+export function getCatOutfitSkin(id: string): HTMLImageElement | undefined {
+  const img = catOutfitSkins.get(id)
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  return w >= SPRITE_CELL * ANIM_COLS && h >= SPRITE_CELL * ANIM_ROWS && Math.abs(w / h - ANIM_COLS / ANIM_ROWS) < 0.08
+    ? img
+    : undefined
+}
+export function resolveCatOutfitSkin(
+  breed: Breed,
+  equipped: Cat['equipped']
+): { atlas: HTMLImageElement; bakedSlot: OutfitBakedSlot; spec: CatOutfitSkinSpec } | undefined {
+  for (const spec of CAT_OUTFIT_SKINS) {
+    if (spec.breed !== breed) continue
+    if (equipped[spec.slot] !== spec.itemName) continue
+    const atlas = getCatOutfitSkin(spec.id)
+    if (atlas) return { atlas, bakedSlot: spec.slot, spec }
+  }
+  return undefined
 }
 export function clearCatSprites() {
   catSprites.clear()
+  catAnimSprites.clear()
+  catOutfitSkins.clear()
+  loadingOutfitSkins.clear()
+  failedOutfitSkins.clear()
+  wearableAtlases.clear()
 }
 
 function drawSpriteCell(
@@ -55,6 +343,7 @@ function curve(c: Ctx, x: number, y: number, cx: number, cy: number, endX: numbe
 }
 
 export function itemArt(c: Ctx, name: string, x: number, y: number, scale = 1) {
+  if (drawWatercolorWearable(c, name, x, y, 44 * scale, false)) return
   c.save(); c.translate(x, y); c.scale(scale, scale); c.lineJoin = 'round'; c.lineCap = 'round'
   switch (name) {
     case '猫条':
@@ -107,6 +396,9 @@ export function itemArt(c: Ctx, name: string, x: number, y: number, scale = 1) {
     case '软垫':
       oval(c, 0, 3, 22, 10, '#AB7E71'); oval(c, 0, 0, 22, 9, '#D99A93')
       curve(c, -17, 1, 0, 10, 17, 1, '#FFE2C8'); break
+    default:
+      drawExtendedItemArt(c, name)
+      break
   }
   c.restore()
 }
@@ -332,26 +624,225 @@ export function isQuadrupedPose(motion?: CatMotion, roam?: BodyPose): boolean {
     roam?.mode === 'hop' ||
     roam?.mode === 'jump' ||
     roam?.mode === 'selfPlay' ||
-    roam?.mode === 'climb'
+    roam?.mode === 'climb' ||
+    roam?.mode === 'drink' ||
+    roam?.mode === 'eat' ||
+    roam?.mode === 'run' ||
+    roam?.mode === 'peek' ||
+    roam?.mode === 'stargaze' ||
+    roam?.mode === 'roll'
   )
 }
 
+export interface WearableFrameAnchor {
+  // 归一化单格坐标 (0..1)：严格对准每帧猫咪真实的脖颈、头顶耳间、肩背位置并随动作逐帧摆动
+  neck: readonly [number, number, number]
+  hat: readonly [number, number, number]
+  cape: readonly [number, number, number]
+  hide?: boolean
+}
+
+const ANCHOR_IDLE: readonly WearableFrameAnchor[] = [
+  { neck: [0.640, 0.605, 0.00], hat: [0.640, 0.250, 0.00], cape: [0.46, 0.56, 0.00] },
+  { neck: [0.640, 0.605, 0.00], hat: [0.640, 0.250, 0.00], cape: [0.46, 0.55, 0.00] },
+  { neck: [0.640, 0.605, 0.00], hat: [0.640, 0.250, 0.00], cape: [0.46, 0.55, 0.00] },
+  { neck: [0.640, 0.605, 0.00], hat: [0.640, 0.250, 0.00], cape: [0.46, 0.56, 0.00] }
+]
+const ANCHOR_SIT: readonly WearableFrameAnchor[] = [
+  { neck: [0.630, 0.602, 0.00], hat: [0.630, 0.250, 0.00], cape: [0.54, 0.63, 0.00] },
+  { neck: [0.630, 0.602, 0.00], hat: [0.630, 0.250, 0.00], cape: [0.54, 0.62, 0.00] },
+  { neck: [0.630, 0.602, 0.00], hat: [0.630, 0.250, 0.00], cape: [0.54, 0.63, 0.00] },
+  { neck: [0.630, 0.602, 0.00], hat: [0.630, 0.250, 0.00], cape: [0.54, 0.63, 0.00] }
+]
+const ANCHOR_SLEEP: readonly WearableFrameAnchor[] = [
+  { neck: [0.63, 0.72, 0], hat: [0.63, 0.39, 0.04], cape: [0.46, 0.60, 0], hide: true },
+  { neck: [0.63, 0.71, 0], hat: [0.63, 0.38, 0.04], cape: [0.46, 0.59, 0], hide: true },
+  { neck: [0.63, 0.70, 0], hat: [0.63, 0.37, 0.04], cape: [0.46, 0.58, 0], hide: true },
+  { neck: [0.63, 0.72, 0], hat: [0.63, 0.39, 0.04], cape: [0.46, 0.60, 0], hide: true }
+]
+const ANCHOR_EAT: readonly WearableFrameAnchor[] = [
+  { neck: [0.628, 0.688, 0.10],  hat: [0.705, 0.375, 0.18],  cape: [0.46, 0.59, 0.08] },
+  { neck: [0.652, 0.632, 0.02],  hat: [0.680, 0.305, 0.06],  cape: [0.46, 0.55, 0.02] },
+  { neck: [0.635, 0.678, 0.08],  hat: [0.700, 0.365, 0.15],  cape: [0.46, 0.57, 0.06] },
+  { neck: [0.655, 0.618, -0.02], hat: [0.680, 0.275, -0.04], cape: [0.46, 0.54, -0.02] }
+]
+const ANCHOR_HAPPY: readonly WearableFrameAnchor[] = [
+  { neck: [0.640, 0.638, 0.02],  hat: [0.620, 0.310, 0.02],  cape: [0.52, 0.65, 0.00] },
+  { neck: [0.622, 0.552, -0.04], hat: [0.595, 0.195, -0.05], cape: [0.51, 0.54, -0.06] },
+  { neck: [0.625, 0.542, 0.03],  hat: [0.600, 0.185, 0.04],  cape: [0.52, 0.52, 0.05] },
+  { neck: [0.635, 0.612, 0.00],  hat: [0.615, 0.275, 0.00],  cape: [0.52, 0.62, 0.00] }
+]
+const ANCHOR_DRINK: readonly WearableFrameAnchor[] = [
+  { neck: [0.622, 0.678, 0.10],  hat: [0.695, 0.325, 0.14],  cape: [0.46, 0.55, 0.06] },
+  { neck: [0.618, 0.692, 0.12],  hat: [0.700, 0.345, 0.18],  cape: [0.46, 0.56, 0.09] },
+  { neck: [0.622, 0.678, 0.10],  hat: [0.695, 0.325, 0.14],  cape: [0.46, 0.55, 0.06] },
+  { neck: [0.648, 0.635, -0.02], hat: [0.685, 0.285, -0.05], cape: [0.47, 0.54, -0.04] }
+]
+const ANCHOR_MEOW: readonly WearableFrameAnchor[] = [
+  { neck: [0.638, 0.605, 0.00], hat: [0.638, 0.255, 0.00], cape: [0.46, 0.57, 0.00] },
+  { neck: [0.638, 0.605, 0.00], hat: [0.638, 0.255, 0.00], cape: [0.46, 0.55, 0.00] },
+  { neck: [0.638, 0.605, 0.00], hat: [0.638, 0.255, 0.00], cape: [0.46, 0.55, 0.00] },
+  { neck: [0.638, 0.605, 0.00], hat: [0.638, 0.255, 0.00], cape: [0.46, 0.57, 0.00] }
+]
+const ANCHOR_PURR: readonly WearableFrameAnchor[] = [
+  { neck: [0.632, 0.612, 0.00], hat: [0.632, 0.262, 0.00], cape: [0.54, 0.66, 0.00] },
+  { neck: [0.632, 0.612, 0.00], hat: [0.632, 0.262, 0.00], cape: [0.54, 0.64, 0.00] },
+  { neck: [0.632, 0.612, 0.00], hat: [0.632, 0.262, 0.00], cape: [0.54, 0.66, 0.00] },
+  { neck: [0.632, 0.612, 0.00], hat: [0.632, 0.262, 0.00], cape: [0.54, 0.65, 0.00] }
+]
+const ANCHOR_WALK: readonly WearableFrameAnchor[] = [
+  // 行走 6 帧头位保持平稳锁死，消除多余上下晃动（逐图集精确坐标由 catAnchors.ts 提供）
+  { neck: [0.684, 0.603, 0.00], hat: [0.680, 0.260, 0.00], cape: [0.46, 0.635, 0.00] },
+  { neck: [0.684, 0.603, 0.00], hat: [0.680, 0.260, 0.00], cape: [0.46, 0.630, 0.00] },
+  { neck: [0.684, 0.603, 0.00], hat: [0.680, 0.260, 0.00], cape: [0.46, 0.628, 0.00] },
+  { neck: [0.684, 0.603, 0.00], hat: [0.680, 0.260, 0.00], cape: [0.46, 0.632, 0.00] },
+  { neck: [0.684, 0.603, 0.00], hat: [0.680, 0.260, 0.00], cape: [0.46, 0.635, 0.00] },
+  { neck: [0.684, 0.603, 0.00], hat: [0.680, 0.260, 0.00], cape: [0.46, 0.630, 0.00] }
+]
+const ANCHOR_PLAY: readonly WearableFrameAnchor[] = [
+  { neck: [0.632, 0.700, 0.08],  hat: [0.675, 0.375, 0.10],  cape: [0.42, 0.66, 0.08] },
+  { neck: [0.638, 0.622, -0.02], hat: [0.640, 0.295, -0.04], cape: [0.45, 0.61, -0.03] },
+  { neck: [0.628, 0.585, -0.05], hat: [0.635, 0.265, -0.08], cape: [0.43, 0.59, -0.10] },
+  { neck: [0.645, 0.558, -0.05], hat: [0.655, 0.240, -0.10], cape: [0.42, 0.57, -0.12] },
+  { neck: [0.642, 0.632, 0.03],  hat: [0.665, 0.305, 0.04],  cape: [0.44, 0.63, 0.04] },
+  { neck: [0.632, 0.696, 0.07],  hat: [0.680, 0.375, 0.10],  cape: [0.42, 0.66, 0.08] }
+]
+const ANCHOR_CLIMB: readonly WearableFrameAnchor[] = [
+  { neck: [0.645, 0.628, -0.02], hat: [0.635, 0.315, -0.04], cape: [0.46, 0.62, -0.04] },
+  { neck: [0.642, 0.548, -0.06], hat: [0.625, 0.235, -0.14], cape: [0.46, 0.54, -0.18] },
+  { neck: [0.660, 0.550, -0.04], hat: [0.635, 0.210, -0.16], cape: [0.46, 0.53, -0.20] },
+  { neck: [0.648, 0.555, -0.05], hat: [0.635, 0.255, -0.10], cape: [0.46, 0.56, -0.14] },
+  { neck: [0.648, 0.548, -0.04], hat: [0.630, 0.245, -0.06], cape: [0.46, 0.54, -0.08] },
+  { neck: [0.652, 0.592, 0.00],  hat: [0.655, 0.275, 0.00],  cape: [0.46, 0.56, 0.00] }
+]
+const ANCHOR_ROLL: readonly WearableFrameAnchor[] = [
+  { neck: [0.66, 0.68, 0], hat: [0.65, 0.34, 0], cape: [0.44, 0.62, 0], hide: true },
+  { neck: [0.62, 0.60, 0], hat: [0.62, 0.30, 0], cape: [0.48, 0.62, 0], hide: true },
+  { neck: [0.56, 0.58, 0], hat: [0.56, 0.29, 0], cape: [0.48, 0.65, 0], hide: true },
+  { neck: [0.62, 0.66, 0], hat: [0.62, 0.35, 0], cape: [0.46, 0.64, 0], hide: true },
+  { neck: [0.66, 0.62, 0], hat: [0.66, 0.28, 0], cape: [0.44, 0.58, 0], hide: true },
+  { neck: [0.66, 0.57, 0], hat: [0.66, 0.23, 0], cape: [0.45, 0.54, 0], hide: true }
+]
+
+export const ANIM_WEARABLE_ANCHORS: Readonly<Record<CatAnimAction, readonly WearableFrameAnchor[]>> = {
+  idle: ANCHOR_IDLE,
+  sit: ANCHOR_SIT,
+  sleep: ANCHOR_SLEEP,
+  eat: ANCHOR_EAT,
+  happy: ANCHOR_HAPPY,
+  drink: ANCHOR_DRINK,
+  meow: ANCHOR_MEOW,
+  purr: ANCHOR_PURR,
+  walk: ANCHOR_WALK,
+  play: ANCHOR_PLAY,
+  climb: ANCHOR_CLIMB,
+  roll: ANCHOR_ROLL
+}
+
+export function resolveCatAnimFrame(
+  now: number,
+  motion?: CatMotion,
+  age = 0,
+  roam?: BodyPose,
+  item = ''
+): { action: CatAnimAction; frame: number; sideFacing: boolean } {
+  const pickLoop = (action: CatAnimAction, speed = 1): { action: CatAnimAction; frame: number; sideFacing: boolean } => {
+    const spec = CAT_ANIM_LAYOUT[action]
+    const idx = now <= 0 ? 0 : Math.floor((now * 0.001) * spec.fps * speed) % spec.frames
+    const sideFacing = action === 'walk' || action === 'eat' || action === 'drink' || action === 'play' || action === 'climb' || action === 'roll'
+    return { action, frame: (idx + spec.frames) % spec.frames, sideFacing }
+  }
+
+  // 1) 玩家主动互动优先呈现对应的专属动作（32 种零食/玩具各有独立两段式演出！）
+  if (motion === 'pet') {
+    return age < 420 ? pickLoop('meow', 1.15) : pickLoop('purr', 1.05)
+  }
+  if (motion === 'eat' || motion === 'play') {
+    const fx = item ? getItemInteraction(item) : undefined
+    if (fx) {
+      const action = age < CAT_INTERACTION_MS * 0.62 ? fx.primaryAction : fx.finishAction
+      return pickLoop(action, motion === 'play' ? 1.12 : 1.04)
+    }
+    return motion === 'eat' ? pickLoop('eat', 1.1) : pickLoop('play', 1.05)
+  }
+  if (motion === 'adopt' || motion === 'equip') return pickLoop('happy', 1.0)
+
+  // 2) 房间自主漫游、爬梯与家具点位交互（全部 12 个动作完整覆盖）
+  const mode = roam?.mode
+  if (mode === 'walk' || mode === 'run') {
+    const spec = CAT_ANIM_LAYOUT.walk
+    const phase = roam?.stridePhase ?? 0
+    // 6 帧步态与水平位移/跑轮相位严格绑定，彻底消除滑步。
+    const step = ((Math.floor(phase / (Math.PI / 3)) % spec.frames) + spec.frames) % spec.frames
+    return { action: 'walk', frame: step, sideFacing: true }
+  }
+  if (mode === 'climb') {
+    const spec = CAT_ANIM_LAYOUT.climb
+    const phase = roam?.stridePhase ?? 0
+    const step = ((Math.floor(phase / (Math.PI / 3)) % spec.frames) + spec.frames) % spec.frames
+    return { action: 'climb', frame: step, sideFacing: true }
+  }
+  if (mode === 'jump' || mode === 'hop') {
+    const spec = CAT_ANIM_LAYOUT.climb
+    const hop = Math.max(0, Math.min(0.999, roam?.hopPhase ?? 0))
+    return { action: 'climb', frame: Math.floor(hop * spec.frames), sideFacing: true }
+  }
+  if (mode === 'selfPlay' || mode === 'peek') return pickLoop('play', mode === 'peek' ? 0.9 : 1.0)
+  if (mode === 'roll') return pickLoop('roll', 0.92)
+  if (mode === 'drink') return pickLoop('drink', 0.95)
+  if (mode === 'eat') return pickLoop('eat', 0.95)
+  if (mode === 'nap') return pickLoop('sleep', 1.0)
+  if (mode === 'relax') return pickLoop('purr', 0.85)
+  if (mode === 'stargaze') return pickLoop('happy', 0.72)
+  if (mode === 'perch') return pickLoop('sit', 0.85)
+  if (mode === 'idle') return pickLoop('idle', 0.85)
+  // 无漫游参数时（例如领养预览 / 静态展示）默认呈现端坐呼吸动画
+  return pickLoop('sit', 0.85)
+}
+
 function isLoafPose(motion?: CatMotion, roam?: BodyPose): boolean {
-  return !motion && (roam?.mode === 'perch' || roam?.mode === 'nap')
+  return !motion && (roam?.mode === 'perch' || roam?.mode === 'nap' || roam?.mode === 'relax')
 }
 
 // 绘制和命中共用身体变换；扑球、蹦跳或跳上窗台时触区精确跟随猫身。
-export function catBodyPose(now: number, motion?: CatMotion, age = 0, roam?: BodyPose) {
-  const wave = Math.sin(Math.min(1, Math.max(0, age / 1050)) * Math.PI)
-  const bounce = motion === 'play' ? 22 : motion === 'equip' ? 17 : motion === 'pet' ? 13 : 0
+export function catBodyPose(now: number, motion?: CatMotion, age = 0, roam?: BodyPose, item = '') {
+  const dur = motionDuration(motion)
+  const p = Math.min(1, Math.max(0, age / dur))
+  const wave = Math.sin(p * Math.PI)
+  const fx = (motion === 'eat' || motion === 'play') && item ? getItemInteraction(item) : undefined
   const breath = Math.sin(now / (roam?.mode === 'nap' ? 1120 : 830)) * (roam?.mode === 'nap' ? .022 : .017)
   const squash = roam?.squash ?? 0
   const quad = isQuadrupedPose(motion, roam)
-  const faceSign = quad ? (roam?.face ?? 1) : 1
+
+  let dx = 0
+  let motionLift = 0
+  let faceSign = quad ? (roam?.face ?? 1) : 1
+
+  if (fx) {
+    if (fx.moveStyle === 'dash') {
+      const dashWave = Math.sin(p * Math.PI * 3)
+      dx = dashWave * 28
+      faceSign = Math.cos(p * Math.PI * 3) >= 0 ? 1 : -1
+      motionLift = Math.abs(Math.sin(p * Math.PI * 6)) * 10
+    } else if (fx.moveStyle === 'leap') {
+      dx = Math.sin(p * Math.PI * 2) * 14
+      motionLift = Math.abs(Math.sin(p * Math.PI * 3)) * 28
+    } else if (fx.moveStyle === 'hop') {
+      dx = motion === 'play' ? Math.sin(p * Math.PI * 2) * 10 : 0
+      motionLift = Math.abs(Math.sin(p * Math.PI * 3)) * 16
+    } else if (fx.moveStyle === 'sway') {
+      dx = Math.sin(p * Math.PI * 4) * 5
+    }
+  } else {
+    const bounce = motion === 'play' ? 22 : motion === 'equip' ? 17 : motion === 'pet' ? 13 : 0
+    dx = motion === 'play' ? wave * 14 : 0
+    motionLift = wave * bounce
+  }
+
   const sx = faceSign * (1 - breath * .35 + squash)
   return {
-    dx: motion === 'play' ? wave * 14 : 0,
-    lift: wave * bounce + (roam?.lift ?? 0),
+    dx,
+    lift: motionLift + (roam?.lift ?? 0),
     sx,
     sy: 1 + breath - squash,
     quad
@@ -522,20 +1013,21 @@ function drawMochiMoveCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], n
   let nh = { x: -24, y: 55, a: .08, pad: false }
   let fh = { x: -13, y: 52, a: -.04, pad: false }
 
-  if (mode === 'walk') {
-    // 轻快有弹性的「哒哒哒」小碎步交替颠跳（hop-trot）+ 团子身 Q 弹微挤压
+  if (mode === 'walk' || mode === 'run') {
+    // 轻快有弹性的「哒哒哒」小碎步 / 跑轮欢快奔跑
     const pA = phase, pB = phase + Math.PI
+    const running = mode === 'run'
     const bounce = Math.abs(Math.sin(phase))
-    bodyDy = -bounce * 4.5
-    bodyPitch = Math.sin(phase * 2) * .045
-    stretchX = 1 + (bounce - .5) * .04
-    stretchY = 1 - (bounce - .5) * .05
-    headY = -20 - bounce * 2.5
-    headTilt = Math.sin(phase) * .05
+    bodyDy = -bounce * (running ? 7 : 4.5)
+    bodyPitch = Math.sin(phase * 2) * (running ? .07 : .045) + (running ? .06 : 0)
+    stretchX = 1 + (bounce - .5) * (running ? .08 : .04)
+    stretchY = 1 - (bounce - .5) * (running ? .08 : .05)
+    headY = -20 - bounce * (running ? 4 : 2.5)
+    headTilt = Math.sin(phase) * .06
 
     const trot = (ph: number, bx: number, by: number, front: boolean) => {
-      const swing = Math.sin(ph) * 8.5
-      const lift = Math.max(0, Math.cos(ph)) * 8.2
+      const swing = Math.sin(ph) * (running ? 11.5 : 8.5)
+      const lift = Math.max(0, Math.cos(ph)) * (running ? 11 : 8.2)
       return {
         x: bx + swing,
         y: by - lift,
@@ -547,6 +1039,40 @@ function drawMochiMoveCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], n
     fh = trot(pA + .2, -13, 52, false)
     ff = trot(pB, 25, 52, true)
     nh = trot(pB + .2, -24, 55, false)
+  } else if (mode === 'drink' || mode === 'eat') {
+    // 低头凑近饮水机/食盆轻舔喝水或开心干饭！
+    const lap = Math.max(0, Math.sin(now / (mode === 'drink' ? 145 : 115)))
+    bodyDy = 6 + lap * 3.5
+    bodyPitch = 0.16 + lap * 0.08
+    stretchX = 1.04 + lap * 0.02
+    stretchY = 0.94 - lap * 0.03
+    headX = 24 + lap * 4
+    headY = 4 + lap * 9
+    headTilt = 0.28 + lap * 0.14
+    earTilt = 0.12
+    tailLift = 8
+    tailWag = Math.sin(now / 260) * 12
+  } else if (mode === 'stargaze') {
+    // 站立仰头好奇地凑向望远镜/观景台！
+    const bob = Math.sin(now / 520)
+    bodyDy = -2
+    bodyPitch = -0.11 - bob * 0.03
+    stretchX = 0.96
+    stretchY = 1.06
+    headX = 18
+    headY = -28 - bob * 2.5
+    headTilt = -0.22 - bob * 0.05
+    tailLift = 12
+  } else if (mode === 'peek') {
+    // 钻隧道探头扑球（低伏蓄力 <-> 欢快探出拍绒球）
+    const pop = (Math.sin(now / 330) + 1) * 0.5
+    bodyDy = 8 - pop * 6
+    bodyPitch = -0.06 + pop * 0.14
+    headX = 16 + pop * 8
+    headY = -12 - pop * 6
+    headTilt = -0.05 + pop * 0.12
+    nf = { x: 20 + pop * 12, y: 52 - pop * 14, a: -0.35 * pop, pad: pop > 0.5 }
+    tailLift = 10 + pop * 6
   } else if (mode === 'hop' || mode === 'jump') {
     // 蓄力微蹲 -> 腾空拉出软糯弧线（前爪并拢轻探、后爪小肉垫向后蹬出）-> 麻薯落地缓冲
     if (hop < .14) {
@@ -661,11 +1187,12 @@ function drawMochiMoveCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], n
     c.restore()
   }
 
-  // 7) 3/4 可爱微侧圆脸（随时展现水灵灵大眼睛与圆嘟嘟腮帮！）
+  // 7) 3/4 可爱微侧圆脸（喝水/干饭时露出软萌小舌头/咀嚼表情！）
   c.save()
   c.translate(headX, headY)
   c.rotate(headTilt)
-  drawMochiHead(c, profile, 0, 0, .94, now, 'normal', .18, earTilt)
+  const faceExpr: FaceExpr = mode === 'drink' || mode === 'eat' ? 'eat' : 'normal'
+  drawMochiHead(c, profile, 0, 0, .94, now, faceExpr, .18, earTilt)
   // 8) 帽子贴合头顶
   if (equipped.hat) itemArt(c, equipped.hat, 0, -45, 1.32)
   c.restore()
@@ -675,7 +1202,7 @@ function drawMochiMoveCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], n
 
 // ── 姿态二：高台趴窝 / 打盹 / 吊篮「揣手手面包猫 (Cat Loaf)」 ──
 function drawMochiLoafCat(c: Ctx, profile: Profile, equipped: Cat['equipped'], now: number, roam: BodyPose) {
-  const napping = roam.mode === 'nap'
+  const napping = roam.mode === 'nap' || roam.mode === 'relax'
   const sway = Math.sin(now / (napping ? 920 : 620)) * (napping ? 5 : 9)
   const headBob = Math.sin(now / (napping ? 1120 : 860)) * 1.4
   const headTilt = napping ? Math.sin(now / 1600) * .035 : Math.sin(now / 1200) * .055
@@ -793,6 +1320,75 @@ function drawMochiSitCat(
   if (equipped.hat) itemArt(c, equipped.hat, 0, headY - 48, 1.4)
 }
 
+function drawFittedWearable(
+  c: Ctx,
+  name: string,
+  nx: number,
+  ny: number,
+  spriteSize: number,
+  topY: number,
+  sideFacing: boolean,
+  rot: number,
+  fallbackSize: number,
+  fallbackPivotNy: number,
+  fallbackScaleFront: number,
+  fallbackScaleSide: number
+) {
+  const spec = WEARABLE_SPRITE_MAP[name]
+  const canUseSide = sideFacing && !!spec?.side && (!spec.sideAtlas || !!getWearableAtlas(spec.sideAtlas))
+  const fit = canUseSide ? (spec?.sideFit ?? spec?.frontFit) : spec?.frontFit
+  const scaleRatio = spriteSize / 166
+  const drawSz = (fit?.size ?? ((spec?.wearSize ?? fallbackSize) * (canUseSide ? 0.96 : 1.0))) * scaleRatio
+  const drawX = -spriteSize / 2 + (nx + (fit?.offsetX ?? 0)) * spriteSize
+  const drawY = topY + (ny + (fit?.offsetY ?? 0)) * spriteSize
+  const finalRot = rot + (fit?.rotOffset ?? 0)
+  if (!drawWatercolorWearable(
+    c,
+    name,
+    drawX,
+    drawY,
+    drawSz,
+    sideFacing,
+    finalRot,
+    fit?.pivotNx ?? 0.5,
+    fit?.pivotNy ?? fallbackPivotNy,
+    fit?.scaleX ?? 1,
+    fit?.scaleY ?? 1
+  )) {
+    c.save()
+    c.translate(drawX, drawY)
+    c.rotate(finalRot)
+    itemArt(c, name, 0, 0, (sideFacing ? fallbackScaleSide : fallbackScaleFront) * scaleRatio)
+    c.restore()
+  }
+}
+
+function drawWornNeckItem(
+  c: Ctx,
+  name: string,
+  nx: number,
+  ny: number,
+  spriteSize: number,
+  topY: number,
+  sideFacing: boolean,
+  rot: number
+) {
+  drawFittedWearable(c, name, nx, ny, spriteSize, topY, sideFacing, rot, 32, 0.5, 0.84, 0.78)
+}
+
+function drawWornHatItem(
+  c: Ctx,
+  name: string,
+  hx: number,
+  hy: number,
+  spriteSize: number,
+  topY: number,
+  sideFacing: boolean,
+  rot: number
+) {
+  drawFittedWearable(c, name, hx, hy, spriteSize, topY, sideFacing, rot, 48, 0.64, 1.06, 0.98)
+}
+
 function drawSpriteCatBody(
   c: Ctx,
   sprite: HTMLImageElement,
@@ -802,13 +1398,14 @@ function drawSpriteCatBody(
   wave: number,
   quad: boolean,
   loaf: boolean,
-  roam?: BodyPose
+  roam?: BodyPose,
+  breed?: Breed
 ) {
   const mode = roam?.mode
   const phase = roam?.stridePhase ?? 0
   const hop = roam?.hopPhase ?? 0
   const play = roam?.play ?? 0
-  const napping = mode === 'nap'
+  const napping = mode === 'nap' || mode === 'relax'
   // 4×3 精灵图集：第 0 行 [sit, stand, back, jump]；第 1 行 [walk0, walk1, walk2, walk3] 四帧真实迈步！
   let col = quad ? 1 : 0
   let row = 0
@@ -818,15 +1415,39 @@ function drawSpriteCatBody(
   let sy = 1
 
   if (quad && roam) {
-    if (mode === 'walk' || mode === 'climb') {
-      // 步态帧严格跟随 stridePhase 切换，保证四肢迈步与水平/爬梯位移同步零滑步！
+    if (mode === 'walk' || mode === 'climb' || mode === 'run') {
+      // 步态帧严格跟随 stridePhase 切换，保证四肢迈步与水平/爬梯/跑轮奔跑同步零滑步！
       row = 1
       col = ((Math.floor(phase / (Math.PI * 0.5)) % 4) + 4) % 4
       const bounce = Math.abs(Math.sin(phase))
-      dy = -bounce * (mode === 'climb' ? 5.5 : 3.2)
-      tilt = Math.sin(phase) * (mode === 'climb' ? 0.06 : 0.03) + (mode === 'climb' ? -0.10 : 0)
-      sx = 1 + (bounce - 0.5) * 0.03
-      sy = 1 - (bounce - 0.5) * 0.03
+      const running = mode === 'run'
+      dy = -bounce * (running ? 6.4 : mode === 'climb' ? 5.5 : 3.2)
+      tilt = Math.sin(phase) * (running ? 0.05 : mode === 'climb' ? 0.06 : 0.03) + (mode === 'climb' ? -0.10 : running ? 0.08 : 0)
+      sx = 1 + (bounce - 0.5) * (running ? 0.06 : 0.03)
+      sy = 1 - (bounce - 0.5) * (running ? 0.06 : 0.03)
+    } else if (mode === 'drink' || mode === 'eat') {
+      // 低头凑向水碗/饮水机/食盆轻舔喝水或欢快干饭！
+      row = 0; col = 1
+      const lap = Math.max(0, Math.sin(now / (mode === 'drink' ? 145 : 115)))
+      dy = 7 + lap * 4.5
+      tilt = (mode === 'drink' ? 0.24 : 0.22) + lap * 0.11
+      sx = 1.04 + lap * 0.025
+      sy = 0.94 - lap * 0.04
+    } else if (mode === 'stargaze') {
+      // 站立仰头好奇地凑近观星望远镜/茶几赏景！
+      row = 0; col = 1
+      const bob = Math.sin(now / 520)
+      dy = -2
+      tilt = -0.15 - bob * 0.04
+      sx = 0.95
+      sy = 1.07
+    } else if (mode === 'peek') {
+      // 隧道口探头扑绒球动作
+      const pop = (Math.sin(now / 330) + 1) * 0.5
+      row = 0; col = pop > 0.55 ? 3 : 1
+      dy = 7 - pop * 6
+      tilt = -0.06 + pop * 0.14
+      sx = 1 + pop * 0.04; sy = 1 - pop * 0.03
     } else if (mode === 'hop' || mode === 'jump') {
       if (hop < 0.14) {
         const u = Math.sin((hop / 0.14) * Math.PI)
@@ -886,36 +1507,143 @@ function drawSpriteCatBody(
   c.scale(sx, sy)
   c.translate(0, -62)
 
-  // 披风画在猫背侧，贴合精灵体态。
-  if (equipped.cape) {
-    if (quad) {
+  const size = 156
+  const cellTop = 63 - size * ANIM_FOOT_BASELINE
+  const neckNx = quad ? 0.660 : 0.630
+  const neckNy = quad ? 0.605 : 0.602
+  const nx = -size / 2 + neckNx * size
+  const ny = cellTop + neckNy * size
+  const capeSpec = equipped.cape ? WEARABLE_SPRITE_MAP[equipped.cape] : undefined
+  const suppressCape = !!breed && isCatOutfitSlotLoading(breed, 'cape', equipped.cape)
+  const suppressHat = !!breed && isCatOutfitSlotLoading(breed, 'hat', equipped.hat)
+  if (equipped.cape && !suppressCape && capeSpec?.isBackItem && !quad) {
+    // 正面视角下小蜜蜂背包/星空小翅膀画在背后双肩微露！
+    drawWatercolorWearable(c, equipped.cape, nx - 12, ny + 4, (capeSpec.wearSize ?? 54) * 1.12, false)
+  }
+
+  drawSpriteCell(c, sprite, col, row, -size / 2, cellTop, size, size)
+
+  if (equipped.cape && !suppressCape && !(capeSpec?.isBackItem && !quad)) {
+    const cx = capeSpec?.isBackItem
+      ? -size / 2 + 0.44 * size
+      : -size / 2 + (quad ? 0.47 : 0.49) * size
+    const cy = capeSpec?.isBackItem
+      ? cellTop + 0.55 * size
+      : cellTop + (quad ? 0.64 : 0.72) * size
+    if (!drawWatercolorWearable(c, equipped.cape, cx, cy, (capeSpec?.wearSize ?? 76) * 0.94, quad)) {
       const flutter = mode === 'hop' || mode === 'jump'
         ? Math.sin(Math.min(1, hop) * Math.PI)
-        : Math.abs(Math.sin(phase)) * 0.35
-      drawMochiCape(c, flutter, -6, 18, 0.96, 0.94)
+        : Math.abs(Math.sin(phase || now / 260)) * 0.32
+      drawStyledCape(c, equipped.cape, flutter, nx, ny, 0.92, 0.90, quad)
+    }
+  }
+  if (equipped.neck) {
+    drawWornNeckItem(c, equipped.neck, neckNx, neckNy, size, cellTop, quad, 0)
+  }
+  if (equipped.hat && !suppressHat) {
+    const hatNx = quad ? 0.680 : 0.635
+    const hatNy = 0.255
+    drawWornHatItem(c, equipped.hat, hatNx, hatNy, size, cellTop, quad, 0)
+  }
+  c.restore()
+}
+
+function drawAnimCatBody(
+  c: Ctx,
+  atlas: HTMLImageElement,
+  equipped: Cat['equipped'],
+  now: number,
+  motion: CatMotion | undefined,
+  age: number,
+  roam?: BodyPose,
+  item = '',
+  bakedSlot?: OutfitBakedSlot,
+  breed?: Breed,
+  atlasKey?: string
+) {
+  const { action, frame, sideFacing } = resolveCatAnimFrame(now, motion, age, roam, item)
+  const slot = CAT_ANIM_LAYOUT[action].start + frame
+  const col = slot % ANIM_COLS
+  const row = Math.floor(slot / ANIM_COLS)
+
+  const size = 166
+  const dy = 63 - size * ANIM_FOOT_BASELINE // 严格对齐 90% 脚掌基线到地面 y=63
+  const anchors = ANIM_WEARABLE_ANCHORS[action]
+  const anchor = anchors[frame % anchors.length] ?? anchors[0]
+  const hideWearables = !!anchor.hide
+
+  // 逐帧像素精确锚点：行走时严格绑定 stridePhase 做领口枢轴布料跟随（彻底移除不同步的独立晃动！）
+  const toX = (nx: number) => -size / 2 + nx * size
+  const toY = (ny: number) => dy + ny * size
+  const stridePhase = roam?.stridePhase ?? 0
+  const clothLag = action === 'walk'
+    ? -Math.sin(stridePhase) * 0.026
+    : (action === 'play' || action === 'climb')
+      ? Math.sin(now / 240) * 0.022
+      : 0
+  const clothSquashY = action === 'walk'
+    ? 1 - Math.abs(Math.sin(stridePhase)) * 0.032
+    : 1
+  const clothStretchX = action === 'walk'
+    ? 1 + Math.abs(Math.sin(stridePhase)) * 0.022
+    : 1
+
+  const exactPose = atlasKey ? lookupAtlasWearableAnchor(atlasKey, slot) : undefined
+  const [nx, ny, nrot] = exactPose?.neck ?? anchor.neck
+  const [hx, hy, hrot] = exactPose?.hat ?? anchor.hat
+  const [bx, by, crot] = anchor.cape
+  const capeSpec = equipped.cape ? WEARABLE_SPRITE_MAP[equipped.cape] : undefined
+
+  // 一体皮肤加载中不降级绘制旧贴纸，彻底消除切换远端皮肤时的旧图闪现；仅在加载失败时安全回退。
+  const suppressCape = bakedSlot === 'cape' || (!!breed && isCatOutfitSlotLoading(breed, 'cape', equipped.cape))
+  const suppressNeck = bakedSlot === 'neck' || (!!breed && isCatOutfitSlotLoading(breed, 'neck', equipped.neck))
+  const suppressHat = bakedSlot === 'hat' || (!!breed && isCatOutfitSlotLoading(breed, 'hat', equipped.hat))
+
+  const drawCape = !!equipped.cape && !hideWearables && !suppressCape
+  const drawNeck = !!equipped.neck && !hideWearables && !suppressNeck
+  const drawHat = !!equipped.hat && !hideWearables && !suppressHat
+
+  // 正面 3/4 视角下，小蜜蜂背包/星空小翅膀画在猫咪身后双肩微露，立体自然绝不贴胸穿帮！
+  if (drawCape && equipped.cape && capeSpec?.isBackItem && !sideFacing) {
+    const backX = toX(nx - 0.06)
+    const backY = toY(ny + 0.01)
+    drawWatercolorWearable(c, equipped.cape, backX, backY, (capeSpec.wearSize ?? 54) * 1.18, false, crot)
+  }
+
+  drawSpriteCell(c, atlas, col, row, -size / 2, dy, size, size)
+
+  // 躯干包覆裙装/侧面背饰画在猫咪表层、领结之下：以领口点为旋转枢轴紧贴脖子不滑动，裙摆随脚步相位自然轻飘！
+  if (drawCape && equipped.cape && !(capeSpec?.isBackItem && !sideFacing)) {
+    const drawSz = (capeSpec?.wearSize ?? 78) * (capeSpec?.isBackItem ? 1.0 : sideFacing ? 1.02 : 1.0)
+    if (capeSpec?.isBackItem) {
+      const drawX = toX(bx - 0.02)
+      const drawY = toY(by - 0.07)
+      drawWatercolorWearable(c, equipped.cape, drawX, drawY, drawSz, sideFacing, crot + clothLag * 0.7, 0.5, 0.5, clothStretchX, clothSquashY)
     } else {
-      itemArt(c, equipped.cape, 0, 26, 1.92)
+      // 裙装直接锚定在领口枢轴点 (pivot = 上右领口处)，随脚步呼吸时领口稳稳锁死在脖颈绝不脱位！
+      const pivotNx = sideFacing ? 0.84 : 0.68
+      const pivotNy = sideFacing ? 0.24 : 0.14
+      const collarX = toX(sideFacing ? nx - 0.025 : nx - 0.01)
+      const collarY = toY(sideFacing ? ny - 0.035 : ny - 0.025)
+      if (!drawWatercolorWearable(c, equipped.cape, collarX, collarY, drawSz, sideFacing, crot + clothLag, pivotNx, pivotNy, clothStretchX, clothSquashY)) {
+        const flutter = action === 'walk' ? Math.abs(Math.sin(stridePhase)) * 0.3 : 0.14
+        c.save()
+        c.translate(toX(nx), toY(ny))
+        c.rotate(crot + clothLag)
+        drawStyledCape(c, equipped.cape, flutter, 0, 0, 0.96, 0.94, sideFacing)
+        c.restore()
+      }
     }
   }
 
-  const size = 156
-  drawSpriteCell(c, sprite, col, row, -size / 2, 69 - size, size, size)
-
-  if (equipped.neck) {
-    c.save()
-    c.translate(quad ? 14 : 0, quad ? 16 : 16)
-    c.rotate(quad ? 0.08 : 0)
-    itemArt(c, equipped.neck, 0, 0, quad ? 0.78 : 0.86)
-    c.restore()
+  if (drawNeck && equipped.neck) {
+    // 严格锁死在当前图集该帧的喉部锚点，去除多余周期摆动防止饰品乱晃。
+    drawWornNeckItem(c, equipped.neck, nx, ny, size, dy, sideFacing, nrot)
   }
-  if (equipped.hat) {
-    c.save()
-    c.translate(quad ? 21 : 0, quad ? -60 : -65)
-    c.rotate(quad ? 0.06 : 0)
-    itemArt(c, equipped.hat, 0, 0, quad ? 1.12 : 1.24)
-    c.restore()
+  if (drawHat && equipped.hat) {
+    // 严格锁死在当前图集该帧的双耳间头顶锚点，正/侧视角独立匹配帽檐角度与枢轴。
+    drawWornHatItem(c, equipped.hat, hx, hy, size, dy, sideFacing, hrot)
   }
-  c.restore()
 }
 
 export function drawCat(
@@ -931,10 +1659,13 @@ export function drawCat(
   item = '',
   roam?: BodyPose
 ) {
-  const p = Math.min(1, Math.max(0, age / 1050)), wave = Math.sin(p * Math.PI)
+  const dur = motionDuration(motion)
+  const p = Math.min(1, Math.max(0, age / dur)), wave = Math.sin(p * Math.PI)
   if (p >= 1) motion = undefined
   const quad = isQuadrupedPose(motion, roam)
   const loaf = isLoafPose(motion, roam)
+  const outfitSkin = resolveCatOutfitSkin(profile.id, equipped)
+  const animAtlas = outfitSkin?.atlas ?? getCatAnimSprite(profile.id)
   const sprite = getCatSprite(profile.id)
 
   c.save(); c.translate(x, y); c.scale(scale, scale); c.lineJoin = 'round'; c.lineCap = 'round'
@@ -944,19 +1675,23 @@ export function drawCat(
   const shadowRx = quad ? 54 : loaf ? 52 : 52
   oval(c, 0, 63, shadowRx * shadowScale, 8.2 * shadowScale, 'rgba(110,75,57,' + (.16 * shadowScale) + ')')
 
-  // 软垫仅在地面正面坐姿时垫于身下，行走、蹦跳或高台趴窝时不漂浮错位。
+  // 水彩蓬松坐垫仅在地面正面坐姿时垫于身下，行走、蹦跳或高台趴窝时不漂浮错位。
   if (equipped.mat && !quad && !loaf) {
-    c.save(); c.scale(1, .57); itemArt(c, equipped.mat, 0, 109, 3.15); c.restore()
+    if (!drawWatercolorWearable(c, equipped.mat, 4, 56, 128, false)) {
+      c.save(); c.scale(1, .57); itemArt(c, equipped.mat, 0, 109, 3.15); c.restore()
+    }
   }
 
   // 以脚掌基线 y=62 为呼吸与 Q 弹形变支点；食物和玩具留在房间坐标里。
   c.save()
-  const body = catBodyPose(now, motion, age, roam), stride = roam?.stride ?? 0
+  const body = catBodyPose(now, motion, age, roam, item), stride = roam?.stride ?? 0
   c.translate(body.dx, 62 - body.lift)
   c.scale(body.sx, body.sy); c.translate(0, -62)
 
-  if (sprite) {
-    drawSpriteCatBody(c, sprite, equipped, now, motion, wave, quad, loaf, roam)
+  if (animAtlas) {
+    drawAnimCatBody(c, animAtlas, equipped, now, motion, age, roam, item, outfitSkin?.bakedSlot, profile.id, outfitSkin?.spec.id ?? profile.id)
+  } else if (sprite) {
+    drawSpriteCatBody(c, sprite, equipped, now, motion, wave, quad, loaf, roam, profile.id)
   } else if (quad && roam) {
     drawMochiMoveCat(c, profile, equipped, now, roam)
   } else if (loaf && roam) {
@@ -966,12 +1701,8 @@ export function drawCat(
   }
   c.restore()
 
-  if (motion === 'eat' && p < .78) {
-    const fly = Math.min(1, p / .7)
-    itemArt(c, item, 58 * (1 - fly), 39 - 52 * fly - 18 * Math.sin(fly * Math.PI), .9 - .45 * fly)
-  } else if (motion === 'play') {
-    const tx = 67 - 55 * wave, ty = item === '毛线球' ? 51 - 6 * wave : 5 + 12 * Math.sin(p * 8)
-    c.save(); c.translate(tx, ty); c.rotate(Math.sin(p * 9) * .6); itemArt(c, item, 0, 0); c.restore()
+  if (motion === 'eat' || motion === 'play') {
+    drawItemInteractionFx(c, motion, item, p, now, itemArt)
   }
   c.restore()
 }

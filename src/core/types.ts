@@ -32,7 +32,7 @@ export interface MoveResult {
 }
 export type Breed = 'orange' | 'ragdoll' | 'calico' | 'tuxedo' | 'siamese' | 'silver'
 export type Slot = 'neck' | 'cape' | 'hat' | 'mat'
-export type RoomSlot = 'wallpaper' | 'rug' | 'bed' | 'furniture' | 'cabinet' | 'play' | 'plant' | 'decor'
+export type RoomSlot = 'wallpaper' | 'rug' | 'bed' | 'furniture' | 'cabinet' | 'play' | 'plant' | 'decor' | 'table' | 'lamp' | 'wallArt'
 export interface RoomPos { nx: number; ny: number }
 export interface Cat {
   id: string

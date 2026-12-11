@@ -1,20 +1,23 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { audioFiles, type AudioTrack } from '../src/core/audio'
+import { audioFiles, catMeowSound, type AudioTrack } from '../src/core/audio'
+import { breeds } from '../src/data/cats'
 
 const EXPECTED_TRACKS: AudioTrack[] = [
   'bgm', 'click', 'select', 'lift', 'drop', 'merge', 'hint',
-  'win', 'purr', 'eat', 'play', 'equip', 'buy', 'adopt'
+  'win', 'purr', 'meowOrange', 'meowRagdoll', 'meowCalico', 'meowTuxedo', 'meowSiamese', 'meowSilver',
+  'drink', 'eat', 'play', 'equip', 'buy', 'adopt'
 ]
 const AUDIO_DIR = join(process.cwd(), 'public', 'audio')
 const MAX_TOTAL_BYTES = 350_000
 
 describe('音频资产清单与格式校验', () => {
-  it('audioFiles 完整导出全部 14 组音频且与 public/audio/ 文件完全一致', () => {
+  it('audioFiles 完整导出全部 21 组音频且与 public/audio/ 文件完全一致，6 品种各有专属喵叫', () => {
     const keys = Object.keys(audioFiles).sort()
     expect(keys).toEqual([...EXPECTED_TRACKS].sort())
-    expect(keys).toHaveLength(14)
+    expect(keys).toHaveLength(21)
+    expect(new Set(breeds.map(b => catMeowSound(b.id))).size).toBe(breeds.length)
 
     const diskFiles = readdirSync(AUDIO_DIR).filter(f => !f.startsWith('.')).sort()
     const mappedFiles = Object.values(audioFiles).map(p => {
@@ -24,7 +27,7 @@ describe('音频资产清单与格式校验', () => {
     expect(diskFiles).toEqual(mappedFiles)
   })
 
-  it('14 首均为 44.1 kHz 单声道 MP3，总大小严格低于 350 KB', () => {
+  it('21 首均为 44.1 kHz 单声道 MP3，总大小严格低于 350 KB', () => {
     let totalBytes = 0
     for (const relPath of Object.values(audioFiles)) {
       expect(relPath.endsWith('.mp3')).toBe(true)

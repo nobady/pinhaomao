@@ -295,4 +295,17 @@ it('1-20 关直读主包，21-100 关按需加载抖音分包并缓存、失败�
   await adapter.loadImage('cats/sub/furniture-atlas.png')
   expect(loadSubpackage).toHaveBeenCalledWith(expect.objectContaining({ name: 'cathome' }))
   expect(sources.slice(-2)).toEqual(['subpackages/cathome/room-1f.jpg', 'subpackages/cathome/furniture-atlas.png'])
+
+  // 远端换装皮肤 cats/outfits/ 默认直连 louis2ufei.com 静态 CDN 且不触发分包；显式置空 CDN 时安全拒载回退基础猫。
+  const subCallsBefore = loadSubpackage.mock.calls.length
+  await adapter.loadImage('cats/outfits/orange-outfit-bunny.png')
+  expect(loadSubpackage.mock.calls.length).toBe(subCallsBefore)
+  expect(sources.at(-1)).toBe('https://louis2ufei.com/pinhaomao/cats/outfits/orange-outfit-bunny.png')
+
+  const offlineAdapter = createTTAdapter(api, '', '')
+  await expect(offlineAdapter.loadImage('cats/outfits/orange-outfit-bunny.png')).rejects.toThrow()
+
+  const customCdnAdapter = createTTAdapter(api, '', 'https://cdn.example.com/pinhaomao/')
+  await customCdnAdapter.loadImage('cats/outfits/calico-outfit-sakura.png')
+  expect(sources.at(-1)).toBe('https://cdn.example.com/pinhaomao/cats/outfits/calico-outfit-sakura.png')
 })

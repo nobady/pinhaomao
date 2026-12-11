@@ -16,6 +16,15 @@ const spotMurmurs: Record<SpotKind, string[]> = {
   bed: ['软乎乎猫窝最舒服~', '蜷成小团打个盹~', '呼噜呼噜睡大觉~'],
   play: ['抓一抓真解压！', '扑到玩具啦好开心~', '这里是我的游乐角！']
 }
+const poseMurmurs: Partial<Record<SpotPose, string[]>> = {
+  drink: ['咕噜咕噜喝水水~', '流动的水好清甜呀~', '舔舔小水花~'],
+  eat: ['香喷喷猫粮真好吃~', '咔嚓咔嚓干饭中~', '嗅嗅，有小鱼干味！'],
+  run: ['哒哒哒跑起来啦！', '看我的风火小猫爪~', '今天运动量达标！'],
+  peek: ['躲进毛绒隧道啦~', '探出小脑袋看看~', '拍拍小绒球好开心~'],
+  stargaze: ['哇，有亮晶晶的星星！', '透过镜头看远方~', '发现一颗小猫星座~'],
+  relax: ['淡淡花香好催眠呀~', '听着小曲眯一会儿~', '呼噜呼噜真惬意~'],
+  roll: ['滚来滚去晒肚皮~', '翻个肚皮求贴贴~', '地毯软乎乎的真舒服~']
+}
 
 export const ease = (n: number) => { const p = Math.max(0, Math.min(1, n)); return p * p * (3 - 2 * p) }
 export const mix = (a: number, b: number, p: number) => a + (b - a) * p
@@ -30,7 +39,7 @@ const clampX = (x: number, stage?: RoamStage) => {
 const STEP_RAD_PER_PX = Math.PI / 18
 
 export type SpotKind = 'window' | 'tree' | 'basket' | 'rug' | 'bed' | 'play'
-export type SpotPose = 'perch' | 'nap' | 'play'
+export type SpotPose = 'perch' | 'nap' | 'play' | 'drink' | 'eat' | 'run' | 'peek' | 'stargaze' | 'relax' | 'roll'
 export interface RoomSpot {
   id: string
   kind: SpotKind
@@ -38,6 +47,8 @@ export interface RoomSpot {
   y: number
   scale: number
   preferPose: SpotPose
+  approach?: 'walk' | 'jump'
+  faceDir?: 1 | -1
   launchX?: number
   launchDepth?: number
   midX?: number
@@ -54,7 +65,9 @@ export interface RoamStage {
   maxX?: number
 }
 
-export type RoamMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap'
+export type RoamMode = 'walk' | 'hop' | 'jump' | 'selfPlay' | 'perch' | 'nap' | 'drink' | 'eat' | 'run' | 'peek' | 'stargaze' | 'relax' | 'roll'
+const isSpotActionMode = (mode: RoamMode): boolean =>
+  mode === 'perch' || mode === 'nap' || mode === 'drink' || mode === 'eat' || mode === 'run' || mode === 'peek' || mode === 'stargaze' || mode === 'relax' || mode === 'roll'
 export interface RoamPose {
   x: number
   y: number
@@ -147,46 +160,79 @@ export class CatRoam {
     return list[Math.floor(Math.random() * list.length)]
   }
 
-  hold(now: number) { this.heldUntil = now + 1050 }
+  hold(now: number, durationMs = 1050) { this.heldUntil = now + durationMs }
 
-  // 玩家轻点窗台/猫爬架/吊篮时，立刻呼唤小猫兴冲冲跑去并一跃而上！
+  private pickSpotMurmur(spot: RoomSpot) {
+    return this.pickMurmur(poseMurmurs[spot.preferPose] ?? spotMurmurs[spot.kind])
+  }
+
+  private enterSpotAction(spot: RoomSpot, stage: RoamStage) {
+    this.pendingSpot = undefined
+    this.jumpingToSpot = undefined
+    this.activeSpot = spot
+    this.from = spot.x
+    this.to = spot.x
+    if (spot.approach === 'walk') {
+      const span = Math.max(40, stage.floorBottom - stage.floorTop)
+      this.depth = Math.max(0, Math.min(1, (spot.y - stage.floorTop) / span))
+      this.targetDepth = this.depth
+    }
+    this.mode = spot.preferPose === 'play' ? 'selfPlay' : spot.preferPose
+    this.face = spot.faceDir ?? 1
+    this.elapsed = 0
+    this.duration = spot.preferPose === 'nap' || spot.preferPose === 'relax' ? 5600 : 5000
+    this.line = this.pickSpotMurmur(spot)
+  }
+
+  // 玩家轻点家具/窗台/饮水机时，立刻呼唤小猫跑过去执行对应动作（地面物品走近互动，高台物品起跳落位）！
   goToSpot(spot: RoomSpot, stage: RoamStage, now: number) {
     this.heldUntil = 0
     this.last = now
-    if (this.activeSpot?.id === spot.id && (this.mode === 'perch' || this.mode === 'nap')) {
+    if (this.activeSpot?.id === spot.id && (isSpotActionMode(this.mode) || this.mode === 'selfPlay')) {
       this.elapsed = 0
       this.duration = 5200
-      this.line = this.pickMurmur(spotMurmurs[spot.kind])
+      this.line = this.pickSpotMurmur(spot)
       return
     }
-    if (this.activeSpot && (this.mode === 'perch' || this.mode === 'nap')) {
-      this.queuedSpot = spot
-      this.startJumpDown(this.activeSpot, stage)
+    if (this.activeSpot && isSpotActionMode(this.mode)) {
+      if (this.activeSpot.approach === 'walk') {
+        const curX = this.activeSpot.x
+        const curDepth = this.depth
+        this.activeSpot = undefined
+        this.beginApproachSpot(spot, curX, curDepth, stage, true)
+      } else {
+        this.queuedSpot = spot
+        this.startJumpDown(this.activeSpot, stage)
+      }
       return
     }
     if (this.mode === 'jump') {
       this.queuedSpot = spot
       return
     }
-    // 快照当前地面位置，疾步小跑去起跳点
+    // 快照当前地面位置，疾步小跑去目标位置或起跳点
     const p = this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : 1
     const eased = ease(p)
     const curX = this.mode === 'walk' ? mix(this.from, this.to, eased) : this.from
     const curDepth = this.mode === 'walk' ? mix(this.depth, this.targetDepth, eased) : this.depth
+    this.activeSpot = undefined
     this.beginApproachSpot(spot, curX, curDepth, stage, true)
   }
 
   private beginApproachSpot(spot: RoomSpot, curX: number, curDepth: number, stage: RoamStage, eager: boolean) {
     this.from = clampX(curX, stage)
     this.depth = Math.max(0, Math.min(1, curDepth))
-    const lx = clampX(spot.launchX ?? spot.x, stage)
-    const ld = Math.max(0, Math.min(1, spot.launchDepth ?? 0.08))
-    const dist = Math.hypot(lx - this.from, (ld - this.depth) * Math.max(40, stage.floorBottom - stage.floorTop))
+    const walkUp = spot.approach === 'walk'
+    const lx = clampX(walkUp ? spot.x : (spot.launchX ?? spot.x), stage)
+    const span = Math.max(40, stage.floorBottom - stage.floorTop)
+    const ld = Math.max(0, Math.min(1, walkUp ? (spot.y - stage.floorTop) / span : (spot.launchDepth ?? 0.08)))
+    const dist = Math.hypot(lx - this.from, (ld - this.depth) * span)
     this.pendingSpot = spot
     this.queuedSpot = undefined
     if (dist < 18) {
       this.from = lx; this.to = lx; this.depth = ld; this.targetDepth = ld
-      this.startJumpUp(spot, stage)
+      if (walkUp) this.enterSpotAction(spot, stage)
+      else this.startJumpUp(spot, stage)
       return
     }
     this.mode = 'walk'
@@ -302,6 +348,9 @@ export class CatRoam {
       const live = find(this.activeSpot.id)
       if (live) {
         this.activeSpot = live
+      } else if (this.activeSpot.approach === 'walk') {
+        this.activeSpot = undefined
+        this.startFloorWalk(stage)
       } else {
         this.startJumpDown(this.activeSpot, stage, true)
       }
@@ -338,7 +387,8 @@ export class CatRoam {
         this.depth = this.targetDepth
         this.elapsed = 0
         if (this.pendingSpot) {
-          this.startJumpUp(this.pendingSpot, stage)
+          if (this.pendingSpot.approach === 'walk') this.enterSpotAction(this.pendingSpot, stage)
+          else this.startJumpUp(this.pendingSpot, stage)
         } else {
           // 首次漫步完保留原地扑球/连跳，后续交替主动跳上窗台/猫爬架/吊篮！
           const wantsSpot = this.cycleCount >= 1 && (this.cycleCount % 2 === 1 || Math.random() < 0.48)
@@ -347,11 +397,22 @@ export class CatRoam {
           if (chosen) {
             this.beginApproachSpot(chosen, this.from, this.depth, stage, false)
           } else {
-            this.mode = Math.random() < 0.45 ? 'hop' : 'selfPlay'
-            this.jumps = Math.random() < 0.5 ? 2 : 3
-            this.playProp = this.cycleCount % 2 === 1 ? 'yarn' : 'butterfly'
-            this.duration = this.mode === 'hop' ? this.jumps * 520 : 2200
-            this.line = this.pickMurmur(floorMurmurs)
+            const rollPick = Math.random()
+            if (rollPick < 0.34) {
+              this.mode = 'hop'
+              this.jumps = Math.random() < 0.5 ? 2 : 3
+              this.duration = this.jumps * 520
+              this.line = this.pickMurmur(floorMurmurs)
+            } else if (rollPick < 0.68) {
+              this.mode = 'selfPlay'
+              this.playProp = this.cycleCount % 2 === 1 ? 'yarn' : 'butterfly'
+              this.duration = 2200
+              this.line = this.pickMurmur(floorMurmurs)
+            } else {
+              this.mode = 'roll'
+              this.duration = 2600
+              this.line = this.pickMurmur(poseMurmurs.roll ?? floorMurmurs)
+            }
           }
         }
       } else if (this.mode === 'jump') {
@@ -362,14 +423,7 @@ export class CatRoam {
           this.duration = next.duration
           this.face = next.toX >= next.fromX ? 1 : -1
         } else if (this.jumpingToSpot) {
-          const spot = this.jumpingToSpot
-          this.jumpingToSpot = undefined
-          this.activeSpot = spot
-          this.from = spot.x
-          this.to = spot.x
-          this.mode = spot.preferPose === 'play' ? 'selfPlay' : spot.preferPose
-          this.duration = spot.preferPose === 'nap' ? 5600 : 4800
-          this.line = this.pickMurmur(spotMurmurs[spot.kind])
+          this.enterSpotAction(this.jumpingToSpot, stage)
         } else {
           // 已安全落回地板
           this.from = this.landX
@@ -384,15 +438,17 @@ export class CatRoam {
             this.startFloorWalk(stage)
           }
         }
-      } else if (this.mode === 'perch' || this.mode === 'nap') {
+      } else if (isSpotActionMode(this.mode)) {
         this.elapsed = 0
-        if (this.activeSpot) {
+        if (this.activeSpot && this.activeSpot.approach !== 'walk') {
           this.startJumpDown(this.activeSpot, stage)
         } else {
+          this.activeSpot = undefined
           this.startFloorWalk(stage)
         }
       } else {
         // hop / selfPlay 结束，继续探索全屏宽敞地板
+        this.activeSpot = undefined
         this.from = this.to
         this.depth = this.targetDepth
         this.elapsed = 0
@@ -403,21 +459,23 @@ export class CatRoam {
     const p = this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : 0
     const moving = !paused && now >= this.heldUntil
 
-    // 1) 窗台 / 猫爬架 / 吊篮栖息或打盹姿态（揣手手面包猫）
-    if ((this.mode === 'perch' || this.mode === 'nap') && this.activeSpot) {
+    // 1) 家具/窗台专属互动姿态（栖息/打盹/喝水/干饭/跑轮/钻隧道/观星/香薰小憩）
+    if (isSpotActionMode(this.mode) && this.activeSpot) {
+      const running = this.mode === 'run'
+      const runPhase = this.stepOrigin + (running ? this.elapsed * 0.017 : 0)
       return {
         x: this.activeSpot.x,
         y: this.activeSpot.y,
-        depth: 0,
+        depth: this.depth,
         scale: this.activeSpot.scale,
-        lift: 0,
-        stride: 0,
-        stridePhase: this.stepOrigin,
+        lift: running ? Math.abs(Math.sin(runPhase)) * 5 : 0,
+        stride: running ? Math.sin(runPhase) : 0,
+        stridePhase: runPhase,
         hopPhase: 0,
         squash: 0,
-        face: 1,
+        face: this.activeSpot.faceDir ?? 1,
         mode: moving ? this.mode : undefined,
-        play: 0,
+        play: (Math.sin(this.elapsed / 260) + 1) * 0.5,
         playProp: this.playProp,
         spotId: this.activeSpot.id,
         line: moving && p < 0.78 ? this.line : ''

@@ -331,13 +331,14 @@ it('首通选品种改名 → 猫窝全景进楼层、右侧背包喂食买衣�
   g.tap(195,643)
   expect(g.play).toHaveBeenCalledWith('adopt')
   expect(g.vibrate).toHaveBeenLastCalledWith('heavy')
-  // 默认进入固定四层主题全景小屋页面，右侧展示背包按钮，无底部四栏与亲密值条。
-  expect(g.labels).toEqual(expect.arrayContaining(['← 回主页','猫咪小屋 · 1只猫','1F · 生活层','2F · 玩耍层','3F · 休息层','4F · 观景层','背包']))
+  // 默认进入固定四层主题全景小屋页面，全景清爽无背包按钮，无底部四栏与亲密值条。
+  expect(g.labels).toEqual(expect.arrayContaining(['← 回主页','猫咪小屋 · 1只猫','1F · 生活层','2F · 玩耍层','3F · 休息层','4F · 观景层']))
+  expect(g.labels).not.toContain('背包')
   expect(g.labels).not.toContain('0 / 50')
   expect(g.labels).not.toContain('Lv.1')
-  // 点击 1F 生活层进入单层互动房间
+  // 点击 1F 生活层进入单层互动房间，左侧展示「装扮 / 互动」双入口
   g.tapLabel('1F · 生活层')
-  expect(g.labels).toEqual(expect.arrayContaining(['← 全景','锦团','1F 生活层','饱食 50','心情 60','100%','背包']))
+  expect(g.labels).toEqual(expect.arrayContaining(['← 全景','锦团','1F 生活层','饱食 50','心情 60','100%','装扮','互动']))
   // 抚摸小猫：轻抚短距划动涨心情、不涨亲密值且不误触横向滑房
   g.send('down',58,540); g.send('move',66,544); g.send('up',72,546); g.step()
   expect(g.play).toHaveBeenCalledWith('purr')
@@ -345,25 +346,22 @@ it('首通选品种改名 → 猫窝全景进楼层、右侧背包喂食买衣�
   expect(g.save.cats[0].mood).toBe(68)
   expect(g.save.cats[0].affection).toBe(0)
   expect(g.labels).not.toContain('+6 亲密')
-  // 点右侧「背包」打开整合面板，喂猫条
-  g.tapLabel('背包'); g.step(200)
-  expect(g.labels).toEqual(expect.arrayContaining(['我的背包','喂食','逗猫','穿搭','装扮','小店']))
+  // 点左侧「互动」打开喂食/逗猫/穿搭面板，喂猫条
+  g.tapLabel('互动'); g.step(200)
+  expect(g.labels).toEqual(expect.arrayContaining(['和 锦团 互动','喂食','逗猫','穿搭']))
   g.tapLabel('猫条')
   expect(g.play).toHaveBeenCalledWith('eat')
   expect(g.save.inventory['猫条']).toBe(0)
   expect(g.save.cats[0].hunger).toBe(74)
-  // 在右侧背包中切到「小店」翻到第 2 页购买「小领结」，重复点击提示已拥有
-  g.tapLabel('小店'); g.step(50)
-  g.tap(342,590)
-  g.tapLabel('小领结'); g.tapLabel('小领结')
-  expect(g.labels).toContain('已经拥有啦')
-  expect(g.save.coins).toBe(15)
+  // 切到「穿搭」直接购买并穿戴「小领结」
   g.tapLabel('穿搭'); g.step(50)
+  g.tapLabel('小领结')
+  expect(g.save.coins).toBe(15)
   g.tapLabel('小领结')
   expect(g.play).toHaveBeenCalledWith('equip')
   expect(g.save.cats[0]).toMatchObject({breed:'calico',name:'锦团',affection:0,hunger:74,equipped:{neck:'小领结'}})
-  // 关闭背包、静音并返回全景再回主页
-  g.tap(361,113)
+  // 点顶部珊瑚粉圆球关闭面板、静音并返回全景再回主页
+  g.tap(361,406)
   g.tap(359,29); g.tapLabel('← 全景'); g.tapLabel('← 回主页'); await g.settle()
   expect(debug()).toMatchObject({mode:'map',mapPage:1})
   const restored=game(g.save)
@@ -371,7 +369,7 @@ it('首通选品种改名 → 猫窝全景进楼层、右侧背包喂食买衣�
   expect(restored.labels).toContain('1F · 生活层')
   restored.tapLabel('1F · 生活层')
   expect(restored.labels).toEqual(expect.arrayContaining(['锦团','饱食 74']))
-  restored.tapLabel('背包'); restored.step(200); restored.tapLabel('穿搭')
+  restored.tapLabel('互动'); restored.step(200); restored.tapLabel('穿搭')
   expect(restored.labels).toContain('已穿')
   restored.tapLabel('小领结')
   expect(restored.save.cats[0].equipped).toEqual({})
@@ -399,7 +397,7 @@ it('猫窝入口在未通关时提示，旧档可补领，多猫建多层楼并�
   expect(g.labels).toEqual(expect.arrayContaining(['猫咪小屋 · 2只猫','1F · 生活层','2F · 玩耍层','3F · 休息层','4F · 观景层']))
   // 进入 1 楼后左侧可切猫，回全景再点领养中心提示金币不足
   g.tapLabel('1F · 生活层')
-  g.tap(30,116)
+  g.tap(36,238)
   expect(g.save.selectedCatId).toBe(g.save.cats[0].id)
   g.tapLabel('← 全景')
   g.tapLabel('领养中心'); g.tap(195,643)
@@ -408,14 +406,14 @@ it('猫窝入口在未通关时提示，旧档可补领，多猫建多层楼并�
   expect(debug()).toMatchObject({mode:'map'})
 })
 
-it('短屏下右侧背包可喂食、买玩具并反复玩，取消或副指针不会提交操作',async()=>{
+it('短屏下左侧互动面板可喂食、买玩具并反复玩，取消或副指针不会提交操作',async()=>{
   const g=game({...returningSave(),completedLevels:[1],coins:50,inventory:{'猫条':1}},{
     screen:()=>({width:430,height:700,dpr:3,left:20,right:410,top:50,bottom:650})
   })
   await g.settle()
   g.tapLabel('猫窝'); g.tap(195,521)
   g.tapLabel('1F · 生活层')
-  g.tapLabel('背包'); g.step(200); g.tapLabel('猫条')
+  g.tapLabel('互动'); g.step(200); g.tapLabel('猫条')
   expect(g.save.inventory['猫条']).toBe(0)
   g.tapLabel('逗猫'); g.step(50)
   const bx=g.textX.get('毛线球')!, by=g.textY.get('毛线球')!
@@ -427,8 +425,8 @@ it('短屏下右侧背包可喂食、买玩具并反复玩，取消或副指针�
   expect(g.save.inventory['毛线球']).toBe(1)
   expect(g.save.cats[0].mood).toBe(98)
   expect(g.save.cats[0].affection).toBe(0)
-  // 关闭背包后返回全景
-  g.tap(361,113); g.step(420)
+  // 关闭背包后返回全景（700 屏下背包位于底部，点顶部珊瑚粉关闭球）
+  g.tap(361,338); g.step(420)
   g.tapLabel('← 全景')
   expect(g.labels).not.toContain('毛线球')
   g.tapLabel('← 回主页'); expect(debug().steps).toBe(0)
@@ -599,14 +597,14 @@ it('猫窝录屏计时、取消和重试视频分享、右侧背包小店三次�
   g.tapLabel('分享'); await g.settle()
   expect(share).toHaveBeenLastCalledWith({title:expect.any(String),videoPath:'mock-cat-video.mp4'})
   expect(g.labels).toContain('首次分享 +15 小鱼干')
-  g.tapLabel('背包'); g.step(200); g.tapLabel('小店')
+  g.tapLabel('1F · 生活层'); g.tapLabel('互动'); g.step(200)
   g.tapLabel('看广告免费领 +30 鱼干 (3/3)'); await g.settle()
   expect(debug().daily.shopAdCount).toBe(0)
-  for(let i=0;i<4;i++){ g.tap(255,182); await g.settle() }
+  for(const left of [3,2,1]){ g.tapLabel('看广告免费领 +30 鱼干 ('+left+'/3)'); await g.settle() }
   expect(rewardedVideo).toHaveBeenCalledTimes(4)
   expect(g.save).toMatchObject({coins:105,daily:{shopAdCount:3,shareClaimed:true}})
   g.step(100)
-  expect(g.labels).toContain('看广告免费领 +30 鱼干 (0/3)')
+  expect(g.labels).not.toContain('看广告免费领 +30 鱼干 (1/3)')
   const restored=puzzleGame(g.save)
   await restored.settle()
   expect(debug()).toMatchObject({coins:105,daily:{shopAdCount:3,shareClaimed:true}})
@@ -665,14 +663,15 @@ it('首次交互解锁音频并同步静音，点选静默且全场景 click/buy
   expect(g.play).toHaveBeenLastCalledWith('click')
   g.tapLabel('完成设置')
 
-  // 进入猫窝：打开右侧背包切小店播 click，看广告领鱼干播 buy，关闭背包后分享领鱼干播 buy。
+  // 进入猫窝：进 1F 打开左侧互动播 click，看广告领鱼干播 buy，关闭面板后分享领鱼干播 buy。
   g.tapLabel('猫窝')
-  g.tapLabel('背包'); g.step(200); g.tapLabel('小店')
+  g.tapLabel('1F · 生活层')
+  g.tapLabel('互动'); g.step(200)
   expect(g.play).toHaveBeenLastCalledWith('click')
   g.play.mockClear()
-  g.tap(255,182); await g.settle()
+  g.tapLabel('看广告免费领 +30 鱼干 (3/3)'); await g.settle()
   expect(g.play).toHaveBeenCalledWith('buy')
-  g.tap(361,113)
+  g.tap(361,406)
   g.play.mockClear()
   g.tapLabel('晒猫'); await g.settle() // 开始录屏
   g.tapLabel('00:00'); await g.settle() // 停止并分享获得首享鱼干
@@ -828,7 +827,7 @@ it.each(['finish','skip'])('自取名领养、猫窝教学 %s、进楼层重命�
   expect(g.save.cats[0]).toMatchObject({name:'小云',affection:0})
   if (route==='finish') {
     g.tap(250,g.textY.get('下一步')!)
-    expect(g.labels).toEqual(expect.arrayContaining(['右侧百宝背包','2/3']))
+    expect(g.labels).toEqual(expect.arrayContaining(['左侧装扮与互动','2/3']))
     g.tap(250,g.textY.get('下一步')!)
     expect(g.labels).toEqual(expect.arrayContaining(['自由缩放与拖拽','3/3']))
     expect(g.save.tutorials.homeGuideDone).toBe(false)
@@ -948,25 +947,33 @@ it('多层全景猫咪上下楼走动，进不同楼层独立装扮并经重启�
   g.tap(ox,oy)
   expect(g.save.cats[0].mood).toBe(68)
   expect(g.play).toHaveBeenLastCalledWith('purr')
-  g.tapLabel('背包'); g.step(200); g.tapLabel('穿搭'); g.step(400)
-  expect(latest('orange')[3]).toBeLessThan(110) // 穿搭特写位于左侧，不被右侧背包遮挡
+  g.tapLabel('互动'); g.step(200); g.tapLabel('穿搭'); g.step(400)
+  expect(latest('orange')[3]).toBeCloseTo(195, 0) // 底部面板展开时，穿搭特写小猫居中展示在上方开阔舞台
+  expect(latest('orange')[4]).toBeLessThan(380)
   g.tapLabel('草帽')
   expect(g.save.cats[0].equipped.hat).toBe('草帽')
-  g.tapLabel('装扮'); g.step(50)
-  expect(g.labels).toContain('正在装扮：1F · 生活层（推荐置顶 · 可混搭）')
-  expect(g.labels).toContain('推荐')
-  g.tapLabel('陶瓷食盆')
-  g.tapLabel('猫咪小水碗'); g.tapLabel('猫咪小水碗')
+  g.tap(361,406); g.step(50)
+
+  // 打开左侧「装扮」：点击已有陶瓷食盆隐藏弹窗进入自由摆放并确认；购买并自由摆放猫咪小水碗
+  g.tapLabel('装扮'); g.step(200)
+  expect(g.labels).toEqual(expect.arrayContaining(['1F 生活层 · 装扮','本层已摆 0/11']))
+  g.tapLabel('陶瓷食盆'); g.step(50)
+  expect(g.labels).not.toContain('1F 生活层 · 装扮')
+  expect(g.labels).toContain('✓ 确认摆放')
+  g.tapLabel('✓ 确认摆放'); g.step(50)
+  g.tapLabel('装扮'); g.step(200)
+  g.tapLabel('猫咪小水碗'); g.tapLabel('猫咪小水碗'); g.step(50)
+  g.tapLabel('✓ 确认摆放'); g.step(50)
   expect(g.save.floorRooms[0]).toEqual({cabinet:'陶瓷食盆',play:'猫咪小水碗'})
   expect(g.save.floorRooms[1]).toEqual({})
 
   // 返回全景，再进入 2F 玩耍层单独布置原木猫爬架（1F 保持食盆+水碗不变）
-  g.tap(361,113)
   g.tapLabel('← 全景')
   g.tapLabel('2F · 玩耍层')
-  g.tapLabel('背包'); g.step(200); g.tapLabel('装扮')
-  expect(g.labels).toContain('正在装扮：2F · 玩耍层（推荐置顶 · 可混搭）')
-  g.tapLabel('原木猫爬架')
+  g.tapLabel('装扮'); g.step(200)
+  expect(g.labels).toContain('2F 玩耍层 · 装扮')
+  g.tapLabel('原木猫爬架'); g.step(50)
+  g.tapLabel('✓ 确认摆放'); g.step(50)
   expect(g.save.floorRooms[0]).toEqual({cabinet:'陶瓷食盆',play:'猫咪小水碗'})
   expect(g.save.floorRooms[1]).toEqual({furniture:'原木猫爬架'})
 
@@ -1026,7 +1033,7 @@ it('单层房间内四足行走/跳跃渲染正常，且彻底移除亲密值与
   await g.settle()
   g.tapLabel('猫窝')
   g.tapLabel('1F · 生活层')
-  expect(g.labels).toEqual(expect.arrayContaining(['摩卡','饱食 50','心情 60','背包']))
+  expect(g.labels).toEqual(expect.arrayContaining(['摩卡','饱食 50','心情 60','装扮','互动']))
   expect(g.labels.some(l=>l.includes('Lv.') || l.includes('亲密'))).toBe(false)
   g.step(800)
   const walkCall=draw.mock.calls.at(-1)!
@@ -1258,20 +1265,19 @@ it('单层布置支持按钮与双指捏合镜头缩放（背包展开时也可�
   g.tapLabel('4F · 观景层'); g.step(60)
   expect(g.labels).toEqual(expect.arrayContaining(['4F 观景层','100%','－','＋']))
 
-  // 1) 背包展开装扮时，点击左下角 － / ＋ / 100% 缩放视野且不关闭背包，并置顶观景层推荐配件
-  g.tapLabel('背包'); g.step(200); g.tapLabel('装扮'); g.step(50)
-  expect(g.labels).toContain('正在装扮：4F · 观景层（推荐置顶 · 可混搭）')
-  expect(g.labels).toEqual(expect.arrayContaining(['观星望远镜','暖黄星星灯','云朵猫窝','推荐']))
+  // 1) 装扮面板展开时，点击左上方 － / ＋ / 100% 缩放视野且不关闭面板，并仅展示 4F 观景层专属配件
+  g.tapLabel('装扮'); g.step(200)
+  expect(g.labels).toEqual(expect.arrayContaining(['4F 观景层 · 装扮','本层已摆 3/11','观星望远镜','暖黄星星灯','云朵猫窝']))
   g.tapLabel('－')
   expect(g.labels).toContain('80%')
-  expect(g.labels).toContain('我的背包') // 缩放不会误关背包
+  expect(g.labels).toContain('4F 观景层 · 装扮') // 缩放不会误关面板
   g.tapLabel('＋'); g.tapLabel('＋')
   expect(g.labels).toContain('120%')
   g.tapLabel('120%') // 点百分比一键复位 100%
   expect(g.labels).toContain('100%')
 
   // 关闭背包后测试双指捏合缩放（两指张开放大，捏合缩小）
-  g.tap(361,113); g.step(60)
+  g.tap(361,406); g.step(60)
   g.send('down',150,400,1); g.send('down',240,400,2)
   g.send('move',120,400,1); g.send('move',270,400,2); g.step(40)
   expect(g.labels).toContain('160%')
@@ -1286,6 +1292,170 @@ it('单层布置支持按钮与双指捏合镜头缩放（背包展开时也可�
   g.send('down',300,320); g.send('move',160,320); g.send('move',20,320); g.send('up',20,320); g.step(60)
   g.tap(268,454)
   expect(g.labels).toContain('凑到观星望远镜前看星星啦！')
+})
+
+it('四层扩充功能主题装饰（边几/氛围灯/挂画/隧道/跑轮/推车）加载多图集、支持点选互动与长按拖动',async()=>{
+  const atlas1={width:540,height:540} as HTMLImageElement
+  const atlas2={width:540,height:540} as HTMLImageElement
+  const atlas3={width:540,height:540} as HTMLImageElement
+  const roomImg={width:1152,height:720} as HTMLImageElement
+  const houseImg={width:720,height:1280} as HTMLImageElement
+  const g=game({
+    ...returningSave(),completedLevels:[1],cats:[newCat('orange','橘宝',0)],selectedCatId:'orange',
+    inventory:{
+      '自动饮水机':1,'猫粮收纳推车':1,'玄关暖光立灯':1,'猫咪食谱挂画':1,
+      '原木猫咪跑轮':1,'毛绒钻钻隧道':1,'墙面猫咪跳板':1,'彩球氛围落地灯':1,
+      '香薰床头小几':1,'月亮暖光小夜灯':1,'羽毛捕梦网':1,'助眠留声机柜':1,
+      '观星小茶几':1,'星月手绘挂毯':1,'星球玻璃夜灯':1,'多肉星空花盆':1,'星月云朵地毯':1,'星象地球仪柜':1
+    },
+    floorRooms:[
+      {table:'自动饮水机',furniture:'猫粮收纳推车',lamp:'玄关暖光立灯',wallArt:'猫咪食谱挂画'},
+      {table:'原木猫咪跑轮',bed:'毛绒钻钻隧道',wallArt:'墙面猫咪跳板',lamp:'彩球氛围落地灯'},
+      {table:'香薰床头小几',lamp:'月亮暖光小夜灯',wallArt:'羽毛捕梦网',cabinet:'助眠留声机柜'},
+      {table:'观星小茶几',wallArt:'星月手绘挂毯',lamp:'星球玻璃夜灯',plant:'多肉星空花盆',rug:'星月云朵地毯',cabinet:'星象地球仪柜'}
+    ]
+  },{
+    loadImage:vi.fn(async(path:string)=>{
+      if (path.includes('furniture-atlas-2')) return atlas2
+      if (path.includes('furniture-atlas-3')) return atlas3
+      if (path.includes('furniture-atlas')) return atlas1
+      if (path.includes('room-')) return roomImg
+      if (path.includes('cat-house-4f-bg')) return houseImg
+      return {width:540,height:960} as HTMLImageElement
+    })
+  })
+  await g.settle()
+  g.tapLabel('猫窝'); await g.settle()
+  expect(g.images).toContain(atlas2)
+  expect(g.images).toContain(atlas3)
+
+  // 1F 生活层：进入后向左轻滑点击自动饮水机互动，并长按猫咪食谱挂画自由拖动
+  g.tapLabel('1F · 生活层'); g.step(60)
+  // 1F 初始 scrollX=134；向左滑 120px 后 scrollX=254，自动饮水机 (540,538) -> screenX=286
+  g.send('down',260,300); g.send('move',140,300); g.send('up',140,300); g.step(60)
+  g.tap(286,538)
+  expect(g.labels).toContain('咕噜咕噜喝了一口新鲜流动水~')
+
+  // 长按猫咪食谱挂画（worldX=432, worldY=324 -> screenX=432-254=178）并向右拖移
+  g.send('down',178,324); g.step(400)
+  expect(g.labels).toContain('拖动自由摆放 · 松手放下（靠边自动滑房）')
+  g.send('move',240,290); g.send('up',240,290); g.step(40)
+  expect(g.labels).toContain('已摆好 · 猫咪食谱挂画')
+  expect(g.save.floorRoomPos?.[0]?.wallArt).toBeDefined()
+
+  // 切换到 2F 玩耍层：点击毛绒钻钻隧道触发探险台词，确认跑轮/跳板/彩球灯在 2F 推荐首页
+  g.tapLabel('▲'); g.step(60)
+  expect(g.labels).toContain('2F 玩耍层')
+  g.tap(244,556) // 2F bed 预设位（毛绒钻钻隧道）
+  expect(g.labels).toContain('嗖地一下钻进毛绒隧道探险啦！')
+  g.tapLabel('装扮'); g.step(200)
+  expect(g.labels).toEqual(expect.arrayContaining(['原木猫爬架','原木猫咪跑轮','毛绒钻钻隧道','墙面猫咪跳板','彩球氛围落地灯']))
+})
+
+it('单层左侧装扮仅展示本层家具，点击已拥有隐藏弹窗进入自由拖动摆放，支持确认/收起/取消与房间平移',async()=>{
+  const g=game({
+    ...returningSave(),completedLevels:[1],cats:[newCat('ragdoll','雪球',0)],selectedCatId:'ragdoll',coins:200,
+    inventory:{'陶瓷食盆':1,'小门花环':1,'观星望远镜':1}
+  })
+  await g.settle()
+  g.tapLabel('猫窝')
+  expect(g.labels).not.toContain('背包') // 全景页不展示背包
+  g.tapLabel('1F · 生活层'); g.step(60)
+  expect(g.labels).toEqual(expect.arrayContaining(['装扮','互动']))
+
+  // 1) 打开 1F 装扮：只显示 1F 专属家具（已拥有的 4F 观星望远镜绝不混入 1F），支持「已拥有 / 可购买」筛选
+  g.tapLabel('装扮'); g.step(200)
+  expect(g.labels).toEqual(expect.arrayContaining(['1F 生活层 · 装扮','本层已摆 0/11','全部','已拥有','可购买','陶瓷食盆','小门花环']))
+  expect(g.labels).not.toContain('观星望远镜')
+  g.tapLabel('已拥有'); g.step(50)
+  expect(g.labels).toEqual(expect.arrayContaining(['陶瓷食盆','小门花环']))
+  expect(g.labels).not.toContain('自动饮水机')
+  expect(g.labels).not.toContain('观星望远镜')
+  g.tapLabel('可购买'); g.step(50)
+  expect(g.labels).toContain('自动饮水机')
+  expect(g.labels).not.toContain('陶瓷食盆')
+  g.tapLabel('全部'); g.step(50)
+
+  // 2) 纵向拖动滚动不误买/误摆，上方舞台平移不误关装扮面板
+  const coinsBefore=g.save.coins
+  g.send('down',195,740); g.send('move',195,560); g.send('up',195,560); g.step(120)
+  expect(g.save.coins).toBe(coinsBefore)
+  expect(g.save.floorRooms[0]).toEqual({})
+  g.send('down',260,240); g.send('move',140,240); g.send('up',140,240); g.step(60)
+  expect(g.labels).toContain('1F 生活层 · 装扮')
+
+  // 3) 滚回顶部点击已拥有的「陶瓷食盆」：弹窗立即隐藏，进入自由拖动摆放（出现在视野中心而非默认坐标）
+  g.send('down',195,580); g.send('move',195,780); g.send('up',195,780); g.step(120)
+  g.tapLabel('陶瓷食盆'); g.step(50)
+  expect(g.labels).not.toContain('1F 生活层 · 装扮')
+  expect(g.labels).toEqual(expect.arrayContaining(['✕ 取消','收起','✓ 确认摆放']))
+  // 在画面上轻点右侧空地快速移位，再拖动微调后点「✓ 确认摆放」保存自定义坐标
+  g.tap(290,560); g.step(40)
+  g.send('down',290,560); g.send('move',260,610); g.send('up',260,610); g.step(40)
+  g.tapLabel('✓ 确认摆放'); g.step(50)
+  expect(g.save.floorRooms[0].cabinet).toBe('陶瓷食盆')
+  expect(g.save.floorRoomPos?.[0]?.cabinet).toBeDefined()
+
+  // 4) 再次点「装扮」→「陶瓷食盆」进入调整态，点「收起」即可一键从本层撤下
+  g.tapLabel('装扮'); g.step(200)
+  g.tapLabel('陶瓷食盆'); g.step(50)
+  g.tapLabel('收起'); g.step(50)
+  expect(g.save.floorRooms[0].cabinet).toBeUndefined()
+
+  // 5) 再次点「装扮」→「小门花环」后点「✕ 取消」，不会写入本层
+  g.tapLabel('装扮'); g.step(200)
+  g.tapLabel('小门花环'); g.step(50)
+  g.tapLabel('✕ 取消'); g.step(50)
+  expect(g.save.floorRooms[0].decor).toBeUndefined()
+})
+
+it('6 个猫咪品种抚摸分别播放专属温柔喵叫 + 打呼噜，点击饮水机/食盆/跑轮走近执行专属动作不坐在物品上',async()=>{
+  // 1) 验证不同品种点击抚摸播放各自专属喵叫并叠加温柔打呼噜声 purr
+  const cats=[newCat('orange','橘宝',0),newCat('ragdoll','雪球',1),newCat('silver','汤圆',2)]
+  const g=game({
+    ...returningSave(),completedLevels:[1],cats,selectedCatId:'orange',
+    inventory:{'自动饮水机':1,'陶瓷食盆':1,'原木猫咪跑轮':1},
+    floorRooms:[{table:'自动饮水机',cabinet:'陶瓷食盆'},{table:'原木猫咪跑轮'},{},{}]
+  })
+  const draw=vi.spyOn(catArt,'drawCat')
+  const latest=(id:string)=>draw.mock.calls.filter(call=>call[1].id===id).at(-1)!
+  await g.settle()
+  g.tapLabel('猫窝'); g.tapLabel('1F · 生活层'); g.step(120)
+
+  const [,,,ox,oy]=latest('orange')
+  g.play.mockClear()
+  g.tap(ox,oy)
+  expect(g.play.mock.calls.map(c=>c[0])).toEqual(['meowOrange','purr'])
+
+  // 切到布偶猫（左侧第 2 枚猫头像位于 y=262..302）并轻点抚摸：播放布偶专属喵叫 + purr
+  g.tap(36,282); g.step(80)
+  const [,,,rx,ry]=latest('ragdoll')
+  g.play.mockClear()
+  g.tap(rx,ry)
+  expect(g.play.mock.calls.map(c=>c[0])).toEqual(['meowRagdoll','purr'])
+
+  // 2) 点击 1F 自动饮水机：播放喝水声 drink，猫咪走到饮水机左侧（非坐于正上方）进入喝水动作 drink！
+  g.send('down',260,300); g.send('move',140,300); g.send('up',140,300); g.step(60)
+  g.play.mockClear()
+  g.tap(286,538)
+  expect(g.play).toHaveBeenCalledWith('drink')
+  expect(g.labels).toContain('咕噜咕噜喝了一口新鲜流动水~')
+  // 推进时间让猫咪走近自动饮水机旁并开始喝水
+  for (let i=0;i<30;i++) g.step(120)
+  const drinkingCall=latest('ragdoll')
+  expect(drinkingCall[10]?.mode).toBe('drink')
+  // 自动饮水机位于 worldX=540（screenX=286），猫咪站在其左侧喝水（screenX < 260），不再坐到物品正上方！
+  expect(drinkingCall[3]).toBeLessThan(260)
+
+  // 3) 切到 2F 玩耍层点击原木猫咪跑轮：猫咪走入跑轮进入奔跑动作 run
+  g.tapLabel('▲'); g.step(60)
+  // 2F 原木猫咪跑轮位于 worldX=702, y=538；左滑 370px 后 scrollX=504，点击跑轮上半区 (198, 502)
+  g.send('down',280,220); g.send('move',80,220); g.send('up',80,220); g.step(60)
+  g.send('down',280,220); g.send('move',110,220); g.send('up',110,220); g.step(60)
+  g.tap(198,502)
+  expect(g.labels).toContain('跳上原木跑轮哒哒哒跑起来啦！')
+  for (let i=0;i<35;i++) g.step(120)
+  expect(latest('ragdoll')[10]?.mode).toBe('run')
 })
 
 it.each([667,844])('%i 高度下地图、图鉴翻页、完整原画、分品种领养与猫窝导航可点',async(height)=>{
@@ -1662,4 +1832,53 @@ it('首页 8 只树干小猫随机排布并持续播放动态，轻点小猫播�
   // 推进多帧确认动态渲染与抚摸粒子正常收尾无报错
   g.step(200); g.step(600)
   expect(debug().mode).toBe('map')
+})
+
+it('打开穿搭页预加载当前猫咪一体皮肤，切换樱花披肩加载期间绝不闪现旧贴纸，就绪后无缝展示一体皮肤',async()=>{
+  const baseAnim={width:1280,height:1120,naturalWidth:1280,naturalHeight:1120} as HTMLImageElement
+  const sakuraAtlas={width:1280,height:1120,naturalWidth:1280,naturalHeight:1120} as HTMLImageElement
+  const w2Atlas={width:480,height:480,naturalWidth:480,naturalHeight:480} as HTMLImageElement
+  const roomImg={width:1152,height:720,naturalWidth:1152,naturalHeight:720} as HTMLImageElement
+  const houseImg={width:720,height:1280,naturalWidth:720,naturalHeight:1280} as HTMLImageElement
+  let resolveSakura!: (img: HTMLImageElement)=>void
+  const sakuraPromise=new Promise<HTMLImageElement>(resolve=>{resolveSakura=resolve})
+  const loadImage=vi.fn((path:string)=>{
+    if (path==='cats/outfits/orange-outfit-sakura.png') return sakuraPromise
+    if (path==='cats/sub/orange-anim.png') return Promise.resolve(baseAnim)
+    if (path==='cats/sub/wearables-2.png') return Promise.resolve(w2Atlas)
+    if (path.includes('room-')) return Promise.resolve(roomImg)
+    if (path.includes('cat-house-4f-bg')) return Promise.resolve(houseImg)
+    return Promise.resolve({width:540,height:960} as HTMLImageElement)
+  })
+  const g=game({
+    ...returningSave(),completedLevels:[1],cats:[newCat('orange','橘宝',0)],selectedCatId:'orange',
+    inventory:{'樱花披肩':1}
+  },{loadImage})
+  await g.settle()
+  g.tapLabel('猫窝'); await g.settle()
+  // 已拥有樱花披肩时进入猫窝即开始后台预热远端皮肤
+  expect(loadImage).toHaveBeenCalledWith('cats/outfits/orange-outfit-sakura.png')
+  g.tapLabel('1F · 生活层'); g.step(60)
+  // 打开互动→穿搭页，触发当前品种全部 5 套一体皮肤预热
+  g.tapLabel('互动'); g.step(120)
+  g.tapLabel('穿搭'); g.step(50)
+  expect(loadImage).toHaveBeenCalledWith('cats/sub/orange-outfit-strawberry.png')
+  expect(loadImage).toHaveBeenCalledWith('cats/outfits/orange-outfit-bee.png')
+  expect(loadImage).toHaveBeenCalledWith('cats/outfits/orange-outfit-wings.png')
+  expect(loadImage).toHaveBeenCalledWith('cats/outfits/orange-outfit-bunny.png')
+
+  // 即使樱花披肩尚未下载完就点击穿戴，也绝不把旧版 wearables-2 贴纸画到猫咪身上（仅面板卡片图标本身可能使用 w2）
+  g.tapLabel('樱花披肩'); g.step(50)
+  expect(g.save.cats[0].equipped.cape).toBe('樱花披肩')
+  // 关闭互动面板，只观察舞台上的猫咪绘制：w2 旧贴纸不出现，仅基础猫身
+  g.tap(361,406); g.step(50)
+  expect(g.images).toContain(baseAnim)
+  expect(g.images).not.toContain(w2Atlas)
+  expect(g.images).not.toContain(sakuraAtlas)
+
+  // 远端一体皮肤下载完成后立即重绘，直接切换为整猫一体皮肤
+  resolveSakura(sakuraAtlas)
+  await g.settle()
+  expect(g.images).toContain(sakuraAtlas)
+  expect(g.images).not.toContain(w2Atlas)
 })

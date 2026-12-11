@@ -1,33 +1,90 @@
 // 房间实物与货架缩略图使用同一套局部坐标，换上后能直接认出所购图案。
 import { box, oval, sparkle, type Ctx } from './drawUtils'
 
+export type FurnitureAtlasId = 'main' | 'theme2' | 'theme3' | 'theme4' | 'theme5' | 'theme6'
+
+export const FURNITURE_ATLAS_ASSETS: ReadonlyArray<{ id: FurnitureAtlasId; path: string }> = [
+  { id: 'main', path: 'cats/sub/furniture-atlas.png' },
+  { id: 'theme2', path: 'cats/sub/furniture-atlas-2.png' },
+  { id: 'theme3', path: 'cats/sub/furniture-atlas-3.png' },
+  { id: 'theme4', path: 'cats/sub/furniture-atlas-4.png' },
+  { id: 'theme5', path: 'cats/sub/furniture-atlas-5.png' },
+  { id: 'theme6', path: 'cats/sub/furniture-atlas-6.png' }
+]
+
 const FURNITURE_CELL = 180
-const FURNITURE_MAP: Record<string, [number, number]> = {
-  '云朵猫窝': [0, 0],
-  '草莓软垫窝': [1, 0],
-  '吐司猫窝': [2, 0],
-  '编织吊床': [0, 1],
-  '原木猫爬架': [1, 1],
-  '猫爪喂食柜': [2, 1],
-  '甜品小吧台': [0, 2],
-  '原木小书架': [1, 2],
-  '墙面小搁板': [2, 2]
+const FURNITURE_MAP: Record<string, { atlas: FurnitureAtlasId; cell: [number, number] }> = {
+  // 主图集（9 件基础精选）
+  '云朵猫窝': { atlas: 'main', cell: [0, 0] },
+  '草莓软垫窝': { atlas: 'main', cell: [1, 0] },
+  '吐司猫窝': { atlas: 'main', cell: [2, 0] },
+  '编织吊床': { atlas: 'main', cell: [0, 1] },
+  '原木猫爬架': { atlas: 'main', cell: [1, 1] },
+  '猫爪喂食柜': { atlas: 'main', cell: [2, 1] },
+  '甜品小吧台': { atlas: 'main', cell: [0, 2] },
+  '原木小书架': { atlas: 'main', cell: [1, 2] },
+  '墙面小搁板': { atlas: 'main', cell: [2, 2] },
+  // 图集二（1F 生活 / 2F 玩耍 / 3F 休息 9 件主题扩充）
+  '自动饮水机': { atlas: 'theme2', cell: [0, 0] },
+  '猫粮收纳推车': { atlas: 'theme2', cell: [1, 0] },
+  '玄关暖光立灯': { atlas: 'theme2', cell: [2, 0] },
+  '猫咪食谱挂画': { atlas: 'theme2', cell: [0, 1] },
+  '原木猫咪跑轮': { atlas: 'theme2', cell: [1, 1] },
+  '毛绒钻钻隧道': { atlas: 'theme2', cell: [2, 1] },
+  '墙面猫咪跳板': { atlas: 'theme2', cell: [0, 2] },
+  '彩球氛围落地灯': { atlas: 'theme2', cell: [1, 2] },
+  '香薰床头小几': { atlas: 'theme2', cell: [2, 2] },
+  // 图集三（3F 休息 / 4F 观景 9 件主题扩充）
+  '月亮暖光小夜灯': { atlas: 'theme3', cell: [0, 0] },
+  '羽毛捕梦网': { atlas: 'theme3', cell: [1, 0] },
+  '助眠留声机柜': { atlas: 'theme3', cell: [2, 0] },
+  '观星小茶几': { atlas: 'theme3', cell: [0, 1] },
+  '星月手绘挂毯': { atlas: 'theme3', cell: [1, 1] },
+  '星球玻璃夜灯': { atlas: 'theme3', cell: [2, 1] },
+  '多肉星空花盆': { atlas: 'theme3', cell: [0, 2] },
+  '星月云朵地毯': { atlas: 'theme3', cell: [1, 2] },
+  '星象地球仪柜': { atlas: 'theme3', cell: [2, 2] },
+  // 图集四（原矢量喂食/玩耍/地毯 9 件全面水彩化）
+  '猫咪小水碗': { atlas: 'theme4', cell: [0, 0] },
+  '陶瓷食盆': { atlas: 'theme4', cell: [1, 0] },
+  '猫抓板沙发': { atlas: 'theme4', cell: [2, 0] },
+  '毛线球花篮': { atlas: 'theme4', cell: [0, 1] },
+  '软糯抱枕堆': { atlas: 'theme4', cell: [1, 1] },
+  '立式逗猫棒架': { atlas: 'theme4', cell: [2, 1] },
+  '向日葵毯': { atlas: 'theme4', cell: [0, 2] },
+  '彩虹编织毯': { atlas: 'theme4', cell: [1, 2] },
+  '猫爪圆地毯': { atlas: 'theme4', cell: [2, 2] },
+  // 图集五（原矢量高家具/绿植/墙饰 9 件全面水彩化）
+  '草莓猫爪毯': { atlas: 'theme5', cell: [0, 0] },
+  '木质猫爬架': { atlas: 'theme5', cell: [1, 0] },
+  '暖阳吊篮': { atlas: 'theme5', cell: [2, 0] },
+  '观星望远镜': { atlas: 'theme5', cell: [0, 1] },
+  '花架绿植': { atlas: 'theme5', cell: [1, 1] },
+  '陶土小盆栽': { atlas: 'theme5', cell: [2, 1] },
+  '垂吊绿萝架': { atlas: 'theme5', cell: [0, 2] },
+  '猫爪小挂钟': { atlas: 'theme5', cell: [1, 2] },
+  '小门花环': { atlas: 'theme5', cell: [2, 2] },
+  // 图集六（2×2：两款吊灯挂饰全面水彩化）
+  '彩旗吊灯': { atlas: 'theme6', cell: [0, 1] },
+  '暖黄星星灯': { atlas: 'theme6', cell: [1, 1] }
 }
 
-let furnitureAtlas: HTMLImageElement | undefined
+const furnitureAtlases = new Map<FurnitureAtlasId, HTMLImageElement>()
 
-export function setFurnitureAtlas(img: HTMLImageElement) {
-  furnitureAtlas = img
+export function setFurnitureAtlas(img: HTMLImageElement, id: FurnitureAtlasId = 'main') {
+  furnitureAtlases.set(id, img)
 }
-export function getFurnitureAtlas(): HTMLImageElement | undefined {
-  if (!furnitureAtlas) return undefined
-  const w = furnitureAtlas.naturalWidth || furnitureAtlas.width || 0
-  const h = furnitureAtlas.naturalHeight || furnitureAtlas.height || 0
-  // 真实 3×3 家具精灵图集为 540×540（正方形）；避免误用竖版单测假图。
-  return w >= FURNITURE_CELL * 3 && h >= FURNITURE_CELL * 3 && Math.abs(w / h - 1) < 0.08 ? furnitureAtlas : undefined
+export function getFurnitureAtlas(id: FurnitureAtlasId = 'main'): HTMLImageElement | undefined {
+  const img = furnitureAtlases.get(id)
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  // 真实家具精灵图集为 540×540（3×3）或 360×360（2×2）；避免误用竖版单测假图。
+  const minDim = FURNITURE_CELL * (id === 'theme6' ? 2 : 3)
+  return w >= minDim && h >= minDim && Math.abs(w / h - 1) < 0.08 ? img : undefined
 }
 export function clearFurnitureAtlas() {
-  furnitureAtlas = undefined
+  furnitureAtlases.clear()
 }
 
 const ink = '#7B5B47'
@@ -61,17 +118,17 @@ export function wallMotif(c: Ctx, name: string, x: number, y: number) {
 }
 
 export function roomArt(c: Ctx, name: string, x: number, y: number, sx: number, sy = sx) {
-  const cell = FURNITURE_MAP[name]
-  const atlas = cell ? getFurnitureAtlas() : undefined
-  if (cell && atlas) {
+  const entry = FURNITURE_MAP[name]
+  const atlas = entry ? getFurnitureAtlas(entry.atlas) : undefined
+  if (entry && atlas) {
     c.save()
     c.translate(x, y)
     c.scale(sx, sy)
     const size = 96
     c.drawImage(
       atlas,
-      cell[0] * FURNITURE_CELL,
-      cell[1] * FURNITURE_CELL,
+      entry.cell[0] * FURNITURE_CELL,
+      entry.cell[1] * FURNITURE_CELL,
       FURNITURE_CELL,
       FURNITURE_CELL,
       -size / 2,
@@ -393,6 +450,140 @@ export function roomArt(c: Ctx, name: string, x: number, y: number, sx: number, 
       flower(c, 12, 13, 6.5, '#F8B6C4')
       // 顶部粉色小蝴蝶结
       oval(c, -6, -21, 6, 4, '#F49FB0'); oval(c, 6, -21, 6, 4, '#F49FB0'); oval(c, 0, -21, 3.2, 3.2, '#E07E92')
+      break
+    // ── 四层功能主题扩充贴纸绘本风配件（18 件精灵图集兜底矢量精绘）──
+    case '自动饮水机':
+      oval(c, 0, 22, 34, 11, '#E2B888')
+      c.beginPath(); c.ellipse(0, 22, 34, 11, 0, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 1.9; c.stroke()
+      oval(c, -18, -10, 7, 9, '#FFF7E8'); oval(c, 18, -10, 7, 9, '#FFF7E8')
+      box(c, -26, -8, 52, 26, 12, '#FFF9EE', ink, 2)
+      oval(c, 0, -6, 22, 8, '#B8E0F4')
+      thread(c, 12, -8, 14, -30, 2, -26, '#96CBE6', 4)
+      thread(c, 2, -26, -1, -16, 0, -6, '#D9F3FF', 3)
+      break
+    case '猫粮收纳推车':
+      box(c, -26, -18, 52, 46, 7, '#E6BE90', ink, 2)
+      box(c, -20, -10, 40, 14, 4, '#F4D5AD', ink, 1.5)
+      box(c, -20, 10, 40, 12, 4, '#F4D5AD', ink, 1.5)
+      box(c, -16, -28, 16, 18, 5, '#F8C6D0', ink, 1.6)
+      box(c, 4, -22, 14, 12, 4, '#C6E0EE', ink, 1.6)
+      oval(c, -20, 32, 4.5, 4.5, '#A67A56'); oval(c, 20, 32, 4.5, 4.5, '#A67A56')
+      break
+    case '玄关暖光立灯':
+      c.strokeStyle = ink; c.lineWidth = 3.2
+      c.beginPath(); c.moveTo(0, -4); c.lineTo(-16, 36); c.moveTo(0, -4); c.lineTo(16, 36); c.moveTo(0, -4); c.lineTo(0, 32); c.stroke()
+      oval(c, 0, -20, 26, 20, 'rgba(255,232,162,.35)')
+      c.beginPath(); c.moveTo(-14, -34); c.lineTo(14, -34); c.lineTo(22, -8); c.lineTo(-22, -8); c.closePath()
+      c.fillStyle = '#FCE2C4'; c.fill(); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      break
+    case '猫咪食谱挂画':
+      box(c, -24, -30, 48, 60, 6, '#DFB384', ink, 2.2)
+      box(c, -18, -24, 36, 48, 4, '#FFF9EE', '#C49A6E', 1.4)
+      oval(c, 0, -10, 10, 5.5, '#A6C8DC')
+      box(c, -12, 2, 10, 16, 3, '#E8F3FA', ink, 1.4)
+      pawPrint(c, 7, 10, 0.55, '#E997A6')
+      break
+    case '原木猫咪跑轮':
+      box(c, -26, 22, 52, 12, 5, '#DDA978', ink, 2)
+      oval(c, 0, -4, 30, 30, '#E9C396')
+      c.beginPath(); c.arc(0, -4, 30, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 2.2; c.stroke()
+      oval(c, 0, -4, 21, 21, '#D2A16E')
+      oval(c, 0, -4, 16, 16, '#FFF7E8')
+      c.beginPath(); c.arc(0, -4, 16, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 1.6; c.stroke()
+      break
+    case '毛绒钻钻隧道':
+      box(c, -30, -14, 62, 34, 16, '#B8DFCF', ink, 2.1)
+      oval(c, -20, 3, 18, 18, '#FFF7EA')
+      c.beginPath(); c.arc(-20, 3, 18, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      oval(c, -20, 3, 12, 12, '#8EB9A7')
+      thread(c, -20, -9, -20, -2, -20, 3, ink, 1.3)
+      oval(c, -20, 5, 5, 5, '#F5A9B8')
+      break
+    case '墙面猫咪跳板':
+      box(c, -32, -22, 28, 12, 5, '#E8C296', ink, 1.8)
+      box(c, 2, -4, 28, 12, 5, '#E8C296', ink, 1.8)
+      box(c, -26, 14, 28, 12, 5, '#E8C296', ink, 1.8)
+      break
+    case '彩球氛围落地灯':
+      oval(c, 0, 32, 16, 6, '#DFB384')
+      thread(c, 0, 30, 0, 4, 0, -18, ink, 3)
+      oval(c, 0, -26, 11, 11, '#F8B9C6')
+      oval(c, -16, -6, 10, 10, '#FCE49E')
+      oval(c, 16, 2, 10, 10, '#B9E2CC')
+      break
+    case '香薰床头小几':
+      box(c, -22, 0, 5, 32, 2, '#D8A778', ink, 1.6)
+      box(c, 17, 0, 5, 32, 2, '#D8A778', ink, 1.6)
+      oval(c, 0, -2, 28, 10, '#EBC496')
+      c.beginPath(); c.ellipse(0, -2, 28, 10, 0, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      box(c, -16, -18, 12, 14, 4, '#C8E4EE', ink, 1.5)
+      box(c, 4, -14, 14, 10, 4, '#FFF7E8', ink, 1.5)
+      box(c, -16, 14, 32, 10, 4, '#F7C2CC', ink, 1.5)
+      break
+    case '月亮暖光小夜灯':
+      oval(c, -10, 32, 18, 6, '#E2B788')
+      thread(c, -14, 30, -16, -34, 8, -28, ink, 3)
+      oval(c, 10, -12, 18, 18, 'rgba(255,232,148,.42)')
+      oval(c, 8, -12, 11, 11, '#FFE799')
+      oval(c, 13, -15, 8, 8, '#FFF7E8')
+      oval(c, 8, -2, 16, 6, '#FFFDF7')
+      break
+    case '羽毛捕梦网':
+      c.beginPath(); c.arc(0, -12, 18, 0, Math.PI * 2); c.strokeStyle = '#C99E72'; c.lineWidth = 3; c.stroke()
+      c.beginPath(); c.arc(0, -12, 18, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 1.4; c.stroke()
+      for (const [fx, col] of [[-14, '#F7BAC6'], [0, '#FCE3A2'], [14, '#F7BAC6']] as const) {
+        thread(c, fx, 6, fx, 14, fx, 20, '#B58962', 1.4)
+        oval(c, fx, 26, 4.5, 9, col)
+      }
+      break
+    case '助眠留声机柜':
+      box(c, -26, -4, 52, 36, 8, '#E6BE90', ink, 2)
+      box(c, -18, 10, 36, 16, 3, '#FFF6E8')
+      box(c, -14, 12, 6, 12, 1.5, '#F5B8C4'); box(c, -6, 12, 6, 12, 1.5, '#B6D9EE'); box(c, 2, 12, 6, 12, 1.5, '#FCE2A2')
+      oval(c, -4, -18, 12, 12, '#F3CE8A')
+      c.beginPath(); c.arc(-4, -18, 12, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 1.8; c.stroke()
+      break
+    case '观星小茶几':
+      box(c, -22, 10, 6, 18, 2, '#D8A778', ink, 1.6)
+      box(c, 16, 10, 6, 18, 2, '#D8A778', ink, 1.6)
+      oval(c, 0, 6, 36, 14, '#EBC496')
+      c.beginPath(); c.ellipse(0, 6, 36, 14, 0, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      oval(c, 4, -8, 11, 9, '#CBBCE4')
+      oval(c, -16, -2, 8, 6, '#FFF7E8')
+      break
+    case '星月手绘挂毯':
+      thread(c, -24, -22, 0, -34, 24, -22, ink, 1.6)
+      box(c, -28, -24, 56, 5, 2.5, '#D7A87A', ink, 1.6)
+      c.beginPath(); c.moveTo(-22, -19); c.lineTo(22, -19); c.lineTo(22, 16); c.lineTo(0, 28); c.lineTo(-22, 16); c.closePath()
+      c.fillStyle = '#9FB4D6'; c.fill(); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      oval(c, -6, -4, 7, 7, '#FFE488'); oval(c, -3, -6, 5.5, 5.5, '#9FB4D6')
+      sparkle(c, 10, -8, 4, '#FFF2B8')
+      break
+    case '星球玻璃夜灯':
+      box(c, -14, 16, 28, 16, 5, '#DFB384', ink, 1.8)
+      oval(c, 0, -6, 20, 20, '#FDE39C')
+      c.beginPath(); c.arc(0, -6, 20, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      c.save(); c.translate(0, -6); c.rotate(-0.28)
+      c.beginPath(); c.ellipse(0, 0, 32, 8, 0, 0, Math.PI * 2); c.strokeStyle = '#F3C776'; c.lineWidth = 4; c.stroke()
+      c.restore()
+      break
+    case '多肉星空花盆':
+      oval(c, 0, 6, 28, 24, '#B9C2E6')
+      c.beginPath(); c.ellipse(0, 6, 28, 24, 0, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 2; c.stroke()
+      oval(c, -6, -6, 10, 10, '#8CC19A'); oval(c, 8, -4, 9, 9, '#A7D4A2'); oval(c, 0, -14, 8, 8, '#7FAF88')
+      sparkle(c, -14, 10, 4, '#FFE588')
+      break
+    case '星月云朵地毯':
+      oval(c, 0, 0, 42, 26, '#C4BBE0')
+      oval(c, 0, 0, 34, 20, '#FFF8EC')
+      oval(c, -8, 0, 9, 9, '#FFE38A'); oval(c, -5, -2, 7.5, 7.5, '#FFF8EC')
+      sparkle(c, 14, -4, 4.5, '#FFE38A'); sparkle(c, 10, 8, 3.5, '#FFE38A')
+      break
+    case '星象地球仪柜':
+      box(c, -32, -2, 64, 34, 7, '#E6BE90', ink, 2)
+      pawPrint(c, -16, 15, 0.45, '#E596A6'); pawPrint(c, -2, 15, 0.45, '#E596A6')
+      oval(c, 14, -20, 14, 14, '#9AC4E0')
+      c.beginPath(); c.arc(14, -20, 14, 0, Math.PI * 2); c.strokeStyle = ink; c.lineWidth = 1.9; c.stroke()
       break
   }
   c.restore()

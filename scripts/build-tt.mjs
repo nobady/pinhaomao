@@ -1,4 +1,4 @@
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 
 const dir = new URL('../dist-tt/', import.meta.url)
@@ -7,7 +7,10 @@ await mkdir(dir, { recursive: true })
 await build({
   entryPoints: ['src/main.ts'], outfile: 'dist-tt/game.js', format: 'iife',
   // 构建时替换常量，抖音运行时无需 Node 环境变量。
-  define: { __TT_AD_UNIT_ID__: JSON.stringify(process.env.TT_AD_UNIT_ID || '') },
+  define: {
+    __TT_AD_UNIT_ID__: JSON.stringify(process.env.TT_AD_UNIT_ID || ''),
+    __TT_CDN_BASE_URL__: JSON.stringify(process.env.TT_CDN_BASE_URL ?? 'https://louis2ufei.com/pinhaomao')
+  },
   target: 'es2020', bundle: true, minify: true, legalComments: 'none'
 })
 
@@ -58,6 +61,16 @@ await mkdir(catSubDir, { recursive: true })
 await writeFile(new URL('game.js', catSubDir), '// cathome subpackage\n')
 await cp(new URL('../public/cats/sub/', import.meta.url), catSubDir, { recursive: true })
 subpackages.push({ name: 'cathome', root: catSubRoot })
+// 远端换装皮肤单独导出到 dist-cdn/cats/outfits/（绝不塞入 dist-tt，严守 20MB 抖音总包红线）。
+const outfitsSrc = new URL('../public/cats/outfits/', import.meta.url)
+const cdnOutfitsDir = new URL('../dist-cdn/cats/outfits/', import.meta.url)
+await rm(cdnOutfitsDir, { recursive: true, force: true })
+try {
+  await access(outfitsSrc)
+  await mkdir(cdnOutfitsDir, { recursive: true })
+  await cp(outfitsSrc, cdnOutfitsDir, { recursive: true })
+} catch { /* 尚未生成远端皮肤时安全跳过。 */ }
+
 const json = (name, value) => writeFile(new URL(name, dir), JSON.stringify(value, null, 2) + '\n')
 await json('game.json', { deviceOrientation: 'portrait', showStatusBar: false, subpackages })
 await json('project.config.json', {

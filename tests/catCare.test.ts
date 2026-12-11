@@ -29,25 +29,15 @@ it('六种猫（含银渐层）均有独立绘本配色、精灵路径、性格�
 })
 
 it('目录的价格、类别与穿戴槽位完整，能直接读取全部关卡奖励',()=>{
-  expect(items.map(i=>[i.name,i.price,i.slot??i.kind])).toEqual([
-    ['猫条',15,'snack'],['小鱼干零食',20,'snack'],['冻干',25,'snack'],
-    ['毛线球',35,'toy'],['逗猫棒',45,'toy'],['蝴蝶结',40,'neck'],['小领结',25,'neck'],
-    ['项圈',60,'neck'],['草莓披风',30,'cape'],['草帽',55,'hat'],['小橘帽',70,'hat'],['软垫',50,'mat'],
-    ['樱花墙纸',40,'wallpaper'],['星空墙纸',55,'wallpaper'],['向日葵毯',35,'rug'],['彩虹编织毯',50,'rug'],
-    ['木质猫爬架',65,'furniture'],['暖阳吊篮',75,'furniture'],['花架绿植',40,'decor'],['彩旗吊灯',45,'decor'],
-    ['云朵猫窝',55,'bed'],['草莓软垫窝',50,'bed'],['吐司猫窝',45,'bed'],
-    ['编织吊床',70,'furniture'],['原木猫爬架',80,'furniture'],
-    ['猫爪喂食柜',60,'cabinet'],['甜品小吧台',75,'cabinet'],['原木小书架',65,'cabinet'],
-    ['猫抓板沙发',55,'play'],['毛线球花篮',40,'play'],
-    ['猫爪圆地毯',45,'rug'],['草莓猫爪毯',45,'rug'],
-    ['陶土小盆栽',30,'plant'],['垂吊绿萝架',45,'plant'],
-    ['墙面小搁板',40,'decor'],['猫爪小挂钟',50,'decor'],
-    ['观星望远镜',75,'furniture'],['暖黄星星灯',50,'decor'],
-    ['软糯抱枕堆',45,'play'],['立式逗猫棒架',55,'cabinet'],
-    ['陶瓷食盆',40,'cabinet'],['猫咪小水碗',35,'play'],['小门花环',35,'decor']
-  ])
-  expect(items.filter(i=>i.kind==='wearable')).toHaveLength(7)
-  expect(items.filter(i=>i.kind==='room')).toHaveLength(31)
+  expect(items.filter(i=>i.kind==='snack')).toHaveLength(16)
+  expect(items.filter(i=>i.kind==='toy')).toHaveLength(16)
+  expect(items.filter(i=>i.kind==='wearable')).toHaveLength(16)
+  expect(items.filter(i=>i.kind==='room')).toHaveLength(49)
+  expect(new Set(items.map(i=>i.name)).size).toBe(items.length)
+  for (const item of items) {
+    expect(item.price).toBeGreaterThan(0)
+    if (item.kind === 'wearable' || item.kind === 'room') expect(item.slot).toBeTruthy()
+  }
   expect(FLOOR_THEMES.map(f=>f.title)).toEqual(['1F · 生活层','2F · 玩耍层','3F · 休息层','4F · 观景层'])
   for (const theme of FLOOR_THEMES) {
     for (const name of theme.recommended) expect(findItem(name)?.kind).toBe('room')
@@ -193,26 +183,39 @@ describe('背包、互动与楼层独立装扮',()=>{
     expect(restored.floorRooms[1]).toEqual({wallpaper:'星空墙纸'})
   })
 
-  it('8 个预设房间槽位独立并存，四层装扮互不覆盖且重启持久化',()=>{
+  it('11 个预设房间槽位独立并存，四层装扮互不覆盖且重启持久化',()=>{
     const s=adopted()
-    s.coins=2000
-    const set1=['樱花墙纸','猫爪圆地毯','云朵猫窝','原木猫爬架','猫爪喂食柜','猫抓板沙发','陶土小盆栽','墙面小搁板']
+    s.coins=3000
+    const set1=[
+      '樱花墙纸','猫爪圆地毯','云朵猫窝','猫粮收纳推车','猫爪喂食柜','猫抓板沙发',
+      '陶土小盆栽','墙面小搁板','自动饮水机','玄关暖光立灯','猫咪食谱挂画'
+    ]
     for (const name of set1) {
       expect(buyItem(s,name)).toBe(true)
       expect(toggleFloorRoom(s,0,name)).toBe(true)
     }
-    expect(buyItem(s,'草莓软垫窝')).toBe(true)
-    expect(buyItem(s,'甜品小吧台')).toBe(true)
-    expect(toggleFloorRoom(s,3,'草莓软垫窝')).toBe(true)
-    expect(toggleFloorRoom(s,3,'甜品小吧台')).toBe(true)
+    expect(buyItem(s,'观星小茶几')).toBe(true)
+    expect(buyItem(s,'星月手绘挂毯')).toBe(true)
+    expect(buyItem(s,'星球玻璃夜灯')).toBe(true)
+    expect(buyItem(s,'星月云朵地毯')).toBe(true)
+    expect(buyItem(s,'星象地球仪柜')).toBe(true)
+    expect(toggleFloorRoom(s,3,'观星小茶几')).toBe(true)
+    expect(toggleFloorRoom(s,3,'星月手绘挂毯')).toBe(true)
+    expect(toggleFloorRoom(s,3,'星球玻璃夜灯')).toBe(true)
+    expect(toggleFloorRoom(s,3,'星月云朵地毯')).toBe(true)
+    expect(toggleFloorRoom(s,3,'星象地球仪柜')).toBe(true)
     expect(floorRoom(s,0)).toEqual({
-      wallpaper:'樱花墙纸',rug:'猫爪圆地毯',bed:'云朵猫窝',furniture:'原木猫爬架',
-      cabinet:'猫爪喂食柜',play:'猫抓板沙发',plant:'陶土小盆栽',decor:'墙面小搁板'
+      wallpaper:'樱花墙纸',rug:'猫爪圆地毯',bed:'云朵猫窝',furniture:'猫粮收纳推车',
+      cabinet:'猫爪喂食柜',play:'猫抓板沙发',plant:'陶土小盆栽',decor:'墙面小搁板',
+      table:'自动饮水机',lamp:'玄关暖光立灯',wallArt:'猫咪食谱挂画'
     })
-    expect(floorRoom(s,3)).toEqual({bed:'草莓软垫窝',cabinet:'甜品小吧台'})
+    expect(floorRoom(s,3)).toEqual({
+      table:'观星小茶几',wallArt:'星月手绘挂毯',lamp:'星球玻璃夜灯',
+      rug:'星月云朵地毯',cabinet:'星象地球仪柜'
+    })
     const restored=readSave(JSON.stringify(s),30)
     expect(restored.floorRooms[0]).toEqual(floorRoom(s,0))
-    expect(restored.floorRooms[3]).toEqual({bed:'草莓软垫窝',cabinet:'甜品小吧台'})
+    expect(restored.floorRooms[3]).toEqual(floorRoom(s,3))
   })
 
   it('家具自定义坐标按楼层归一化保存与夹紧，经重启持久化且忽略壁纸与非法值',()=>{
