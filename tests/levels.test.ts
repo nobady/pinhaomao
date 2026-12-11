@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { validateLevel } from '../src/core/levelValidator'
-import { chapters, levelDifficulty, levels, levelStars, levelTimeLimitSec } from '../src/data/levels'
+import { chapters, levelDifficulty, levels, levelStars, levelThumbImage, levelTimeLimitSec } from '../src/data/levels'
 
 const CHAPTER_RANGES: readonly (readonly [number, number])[] = [
   [0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 70],
@@ -65,6 +65,14 @@ it.each(levels)('第 $id 关具备完整配置和真实 JPEG 插画', level => {
   const jpg = readFileSync(new URL('../public/' + level.image, import.meta.url))
   expect(jpg.readUInt16BE(0)).toBe(0xffd8)
   expect(jpg.readUInt16BE(jpg.length - 2)).toBe(0xffd9)
+  const thumbPath = levelThumbImage(level)
+  if (level.id > 10) {
+    const thumb = readFileSync(new URL('../public/' + thumbPath, import.meta.url))
+    expect(thumb.readUInt16BE(0)).toBe(0xffd8)
+    expect(thumb.readUInt16BE(thumb.length - 2)).toBe(0xffd9)
+  } else {
+    expect(thumbPath).toBe(level.image)
+  }
 })
 
 it.each([{ timeLimitSec: 59 }, { timeLimitSec: NaN }, { rows: 4 }, { cols: 4, rows: 3 }, { cols: 0 }, { cols: 2.5 }, { rows: NaN }, { rows: 17 }, { cols: 11 }, { stars: 0 as never }, { stars: 6 as never }, { id: 0 }, { id: 140 }, { image: 'level-01.jpg' }, { rewardCoins: -1 }, { item: '' }])(

@@ -1,4 +1,4 @@
-import { access, cp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { build } from 'esbuild'
 
 const dir = new URL('../dist-tt/', import.meta.url)
@@ -14,36 +14,36 @@ await build({
   target: 'es2020', bundle: true, minify: true, legalComments: 'none'
 })
 
-// 主包仅放第 1–10 关 810×1440 高清图（~1.8MB，主包总计 <3.5MB），第 11–139 关按每 10 关拆入 13 个抖音分包（单包均 <2.0MB，总包 <28MB），
-// 既严守抖音 4MB 主包与 30MB 总包红线，又让全部 139 关插画在 3× 视网膜屏上保持高清锐利不发糊。
+// 主包仅保留第 1–10 关高清拼图原画（~1.75MB，主包总计 ~3.3MB < 4MB），保证首屏秒开与弱网可玩；
+// 第 11 关及以上全部导出到 dist-cdn/puzzles/ 走远端 CDN，抖音小游戏总包压至 ~7MB（远低于 20MB 红线），后续无限扩关也不涨包体。
 await rm(new URL('puzzles/', dir), { recursive: true, force: true })
 await rm(new URL('subpackages/', dir), { recursive: true, force: true })
 await mkdir(new URL('puzzles/', dir), { recursive: true })
 
 const srcPuzzles = new URL('../public/puzzles/', import.meta.url)
+const cdnPuzzlesDir = new URL('../dist-cdn/puzzles/', import.meta.url)
+await rm(cdnPuzzlesDir, { recursive: true, force: true })
+await mkdir(cdnPuzzlesDir, { recursive: true })
+
 const subpackages = []
-const totalLevels = 139
-
-for (let id = 1; id <= 10; id++) {
-  const file = `level-${String(id).padStart(2, '0')}.jpg`
-  await cp(new URL(file, srcPuzzles), new URL(`puzzles/${file}`, dir))
-}
-
-const totalPacks = Math.ceil(totalLevels / 10)
-for (let pack = 2; pack <= totalPacks; pack++) {
-  const name = `puzzles${pack}`
-  const root = `subpackages/${name}`
-  const packDir = new URL(`${root}/`, dir)
-  await mkdir(packDir, { recursive: true })
-  await writeFile(new URL('game.js', packDir), `// ${name} subpackage\n`)
-  const start = (pack - 1) * 10 + 1
-  const end = Math.min(totalLevels, pack * 10)
-  for (let id = start; id <= end; id++) {
-    const file = `level-${String(id).padStart(2, '0')}.jpg`
-    await cp(new URL(file, srcPuzzles), new URL(file, packDir))
+const puzzleFiles = (await readdir(srcPuzzles)).filter(f => /^level-\d+\.jpg$/.test(f)).sort()
+for (const file of puzzleFiles) {
+  const id = Number(/^level-(\d+)\.jpg$/.exec(file)[1])
+  if (id <= 10) {
+    await cp(new URL(file, srcPuzzles), new URL(`puzzles/${file}`, dir))
+  } else {
+    await cp(new URL(file, srcPuzzles), new URL(file, cdnPuzzlesDir))
   }
-  subpackages.push({ name, root })
 }
+
+// 第 11+ 关轻量本地缩略图打入独立分包 thumbs（~1.96MB < 4MB），首页与图鉴 0ms 秒出不闪占位图。
+const srcThumbs = new URL('../public/puzzles/thumbs/', import.meta.url)
+const thumbsSubRoot = 'subpackages/thumbs'
+const thumbsSubDir = new URL(`${thumbsSubRoot}/`, dir)
+await mkdir(thumbsSubDir, { recursive: true })
+await writeFile(new URL('game.js', thumbsSubDir), '// thumbs subpackage\n')
+await cp(srcThumbs, thumbsSubDir, { recursive: true })
+subpackages.push({ name: 'thumbs', root: thumbsSubRoot })
 
 await rm(new URL('audio/', dir), { recursive: true, force: true })
 await cp(new URL('../public/audio/', import.meta.url), new URL('audio/', dir), { recursive: true })

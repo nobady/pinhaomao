@@ -5,7 +5,7 @@ import { formatHeartCountdown, MAX_HEARTS } from '../core/stamina'
 import { effectiveUnlockAllAds, formatUnlockAllCountdown, isAllLevelsUnlocked, isLevelAccessible, UNLOCK_ALL_REQUIRED_ADS } from '../core/unlockAll'
 import type { Level, Point, Save } from '../core/types'
 import { breeds } from '../data/cats'
-import { levelStars, levels, type LevelStars } from '../data/levels'
+import { levelStars, levelThumbImage, levels, type LevelStars } from '../data/levels'
 import type { OffscreenCanvasLike } from '../platform/adapter'
 import { catFace } from './catArt'
 import { box, heart, icon, inside, label, oval, sparkle, type Ctx, type Rect } from './drawUtils'
@@ -2362,7 +2362,7 @@ export class HomeMapScene {
         box(c, r.x - 2.5, r.y - 2.5, r.w + 5, r.h + 5, 16, 'rgba(252,202,220,.56)')
       }
 
-      const img = images.get(l.image)
+      const img = images.get(l.image) ?? images.get(levelThumbImage(l))
       const bakedCard = this.getBakedCard(l, img, done, current, locked)
       if (bakedCard) {
         c.drawImage(bakedCard as unknown as CanvasImageSource, r.x - CARD_PAD, r.y - CARD_PAD, CARD_CACHE_W, CARD_CACHE_H)
@@ -2611,7 +2611,7 @@ export class HomeMapScene {
         innerHighlight(c, r, 14, 2.2)
 
         const photo: Rect = { x: r.x + 6, y: r.y + 6, w: r.w - 12, h: r.h - 35 }
-        thumbnail(c, images.get(l.image), photo, 9)
+        thumbnail(c, images.get(l.image) ?? images.get(levelThumbImage(l)), photo, 9)
         if (locked) box(c, photo.x, photo.y, photo.w, photo.h, 9, 'rgba(248,243,253,.54)')
 
         if (done) {
@@ -2768,7 +2768,7 @@ export class HomeMapScene {
 
     if (this.artwork) {
       const l = this.artwork
-      const img = images.get(l.image)
+      const img = images.get(l.image) ?? images.get(levelThumbImage(l))
       drawAlbumSky(c, bounds, h)
       // 顶部标题小胶囊
       const titlePill: Rect = { x: 86, y: 16, w: 218, h: 36 }

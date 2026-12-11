@@ -123,3 +123,9 @@ export const levels: Level[] = levelSpecs.map(([name, cols, rows, stars], idx) =
   const item = idx < firstItems.length ? firstItems[idx] : extendedItems[(idx - firstItems.length) % extendedItems.length]
   return level(id, name, cols, rows, stars, item)
 })
+
+// 首页地图与图鉴优先读取本地轻量缩略图（1–10 关直接复用主包原画，11+ 关走独立本地 thumbs 分包 0ms 秒出不闪占位图）。
+export function levelThumbImage(item: Pick<Level, 'id' | 'image'>): string {
+  if (item.id <= 10) return item.image
+  return `puzzles/thumbs/level-${String(item.id).padStart(2, '0')}.jpg`
+}

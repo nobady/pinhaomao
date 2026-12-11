@@ -14,7 +14,7 @@ import { FURNITURE_ATLAS_ASSETS, setFurnitureAtlas } from '../render/roomArt'
 import { catMeowSound, type Sound } from '../core/audio'
 import { readSave, reward, saveKey } from '../core/storage'
 import type { Breed, MoveResult, Point, RoomSlot, Save } from '../core/types'
-import { levels } from '../data/levels'
+import { levels, levelThumbImage } from '../data/levels'
 import type { Input, PlatformAdapter, Screen, VibrateStyle } from '../platform/adapter'
 import { inside, type Ctx } from '../render/drawUtils'
 import { PuzzleScene, WIN_CELEBRATION_MS } from '../render/puzzleScene'
@@ -273,9 +273,18 @@ export class GameApp {
       }
     }
     for (const level of this.map.visibleLevels) {
-      if (!this.images.has(level.image)) void this.image(level.image).then(()=>this.repaint()).catch(()=>{
+      const thumb = levelThumbImage(level)
+      if (!this.images.has(thumb)) void this.image(thumb).then(()=>this.repaint()).catch(()=>{
         // 缩略图失败保留纸底，下次翻回本页或打开原图时可以重试。
       })
+    }
+    // 首页地图静默预热「当前关 + 下一关」的高清 CDN 原画（仅 11 关及以上），点进当前关即可秒出超清图。
+    if (this.map.section === 'map') {
+      for (const id of [this.save.unlockedLevel, this.save.unlockedLevel + 1]) {
+        const lv = levels[id - 1]
+        if (!lv || lv.id <= 10 || this.images.has(lv.image)) continue
+        void this.image(lv.image).then(()=>this.repaint()).catch(()=>{ /* 进关时仍会以本地缩略图兜底并重试高清。 */ })
+      }
     }
   }
   private get hasActivePuzzle() { return !!this.scene && this.scene.winTime===undefined }
@@ -324,11 +333,39 @@ export class GameApp {
   }
   private load(scene: PuzzleScene) {
     scene.imageFailed = false
-    void this.image(scene.level.image).then(image => {
+    const hdPath = scene.level.image
+    const cachedHd = this.images.get(hdPath)
+    if (cachedHd) {
+      scene.image = cachedHd
+      return
+    }
+    const thumbPath = levelThumbImage(scene.level)
+    if (thumbPath !== hdPath) {
+      const cachedThumb = this.images.get(thumbPath)
+      if (cachedThumb) {
+        // 先用本地缩略图秒铺满棋盘，待远端高清图就绪后原地无缝替换为 810×1440 超清原画。
+        scene.image = cachedThumb
+      } else {
+        void this.image(thumbPath).then(thumb => {
+          if (this.scene === scene && !scene.image) {
+            scene.image = thumb
+            this.fullPaint = true
+            this.repaint()
+          }
+        }).catch(() => { /* 本地缩略图缺席时直接等待高清图返回。 */ })
+      }
+    }
+    void this.image(hdPath).then(image => {
       // 快速切换时只把图片交给发起请求的场景，迟到的旧图不会覆盖当前关卡。
       scene.image = image
-    }).catch(() => { scene.imageFailed = true }).finally(() => {
-      if (this.scene === scene) this.repaint()
+      scene.imageFailed = false
+    }).catch(() => {
+      if (!scene.image) scene.imageFailed = true
+    }).finally(() => {
+      if (this.scene === scene) {
+        this.fullPaint = true
+        this.repaint()
+      }
     })
   }
   private enter(id: number) {
@@ -1003,7 +1040,12 @@ export class GameApp {
       const level=levels.find(l=>action==='level-'+l.id || action==='art-'+l.id)
       if (!level) return
       if (action.startsWith('art-')) {
-        if (this.save.completedLevels.includes(level.id)) map.artwork=level
+        if (this.save.completedLevels.includes(level.id)) {
+          map.artwork=level
+          if (!this.images.has(level.image)) {
+            void this.image(level.image).then(()=>this.repaint()).catch(()=>{})
+          }
+        }
         else map.open('notice','完成本关即可收藏这幅画作')
       } else if (isLevelAccessible(this.save,level.id,now)) { this.enter(level.id); return }
       else map.open('notice','请先完成第 '+(level.id-1)+' 关')

@@ -444,7 +444,7 @@ it('主页猫爬架自动定位到最高解锁关，支持连续竖向拖拽与�
   expect(g.loadImage).toHaveBeenCalledWith(HOME_BG_IMAGE)
   for (const catImg of HOME_CAT_IMAGES) expect(g.loadImage).toHaveBeenCalledWith(catImg)
   expect(g.loadImage.mock.calls.length).toBeGreaterThanOrEqual(1 + HOME_CAT_IMAGES.length + 5)
-  expect(g.loadImage.mock.calls.length).toBeLessThanOrEqual(1 + HOME_CAT_IMAGES.length + 9)
+  expect(g.loadImage.mock.calls.length).toBeLessThanOrEqual(1 + HOME_CAT_IMAGES.length + 11)
   expect(g.labels).not.toContain('上一页')
   expect(g.labels).not.toContain('下一页')
   expect(g.labels).not.toContain('«5')
@@ -488,7 +488,8 @@ it('从底部逐段滑到第 139 关，缩略图按需加载且高关卡可点',
   expect(seen.size).toBe(139)
   expect(g.loadImage).toHaveBeenCalledWith(HOME_BG_IMAGE)
   for (const catImg of HOME_CAT_IMAGES) expect(g.loadImage).toHaveBeenCalledWith(catImg)
-  expect(g.loadImage).toHaveBeenCalledTimes(140 + HOME_CAT_IMAGES.length)
+  // 1 张背景 + 8 只树猫 + 139 张本地缩略图（1-10 主包原画 + 11-139 thumbs）+ 1 张当前关（139）高清预热
+  expect(g.loadImage).toHaveBeenCalledTimes(141 + HOME_CAT_IMAGES.length)
   g.tapLabel('关卡139')
   expect(debug()).toMatchObject({mode:'puzzle',levelId:139,remainingSec:330})
 })
@@ -1881,4 +1882,34 @@ it('打开穿搭页预加载当前猫咪一体皮肤，切换樱花披肩加载�
   await g.settle()
   expect(g.images).toContain(sakuraAtlas)
   expect(g.images).not.toContain(w2Atlas)
+})
+
+it('11+ 关首页直读本地缩略图并后台静默预热当前/下一关高清图，进关秒用缩略图兜底并无缝切换高清原画',async()=>{
+  const thumb50 = {width:200,height:356} as HTMLImageElement
+  const hd50 = {width:810,height:1440} as HTMLImageElement
+  let resolveHd50!: (img: HTMLImageElement) => void
+  const hd50Promise = new Promise<HTMLImageElement>(r => { resolveHd50 = r })
+  const loadImage = vi.fn((path: string) => {
+    if (path === 'puzzles/thumbs/level-50.jpg') return Promise.resolve(thumb50)
+    if (path === 'puzzles/level-50.jpg') return hd50Promise
+    return Promise.resolve({width:540,height:960} as HTMLImageElement)
+  })
+  const g = game({...returningSave(), unlockedLevel: 50}, {loadImage})
+  await g.settle()
+  // 首页立即加载本地缩略图，同时后台静默预热第 50 关与第 51 关 CDN 高清原画
+  expect(loadImage).toHaveBeenCalledWith('puzzles/thumbs/level-50.jpg')
+  expect(loadImage).toHaveBeenCalledWith('puzzles/level-50.jpg')
+  expect(loadImage).toHaveBeenCalledWith('puzzles/level-51.jpg')
+
+  // 即使 CDN 高清图尚未下完，点进第 50 关也能立即用本地缩略图渲染棋盘（零白屏）
+  g.tapLabel('关卡50'); await g.settle()
+  expect(debug()).toMatchObject({mode:'puzzle', levelId:50})
+  expect(g.images).toContain(thumb50)
+  expect(g.images).not.toContain(hd50)
+
+  // CDN 高清原画到达后原地无缝升级为 810×1440 超清图
+  resolveHd50(hd50)
+  await g.settle()
+  expect(g.images).toContain(hd50)
+  expect(g.images).not.toContain(thumb50)
 })

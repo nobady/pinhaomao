@@ -178,19 +178,22 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId, cdn
   const loadedSubpackages = new Map<string, Promise<void>>()
 
   function resolveImageTarget(src: string): { pack?: string; resolved: string } {
+    const base = cdnBaseUrl.trim().replace(/\/+$/, '')
     if (src.startsWith('cats/outfits/')) {
-      const base = cdnBaseUrl.trim().replace(/\/+$/, '')
       return { resolved: base ? `${base}/${src}` : '' }
     }
     if (src.startsWith('cats/sub/')) {
       return { pack: 'cathome', resolved: 'subpackages/cathome/' + src.slice('cats/sub/'.length) }
     }
+    if (src.startsWith('puzzles/thumbs/')) {
+      return { pack: 'thumbs', resolved: 'subpackages/thumbs/' + src.slice('puzzles/thumbs/'.length) }
+    }
     const m = /^puzzles\/level-(\d+)\.jpg$/.exec(src)
     if (!m) return { resolved: src }
     const id = Number(m[1])
+    // 第 1–10 关保留在主包秒开可玩；第 11 关及以上全部走远端静态 CDN，大幅压降抖音小游戏总包体积。
     if (!Number.isInteger(id) || id <= 10) return { resolved: src }
-    const pack = 'puzzles' + Math.ceil(id / 10)
-    return { pack, resolved: `subpackages/${pack}/level-${m[1]}.jpg` }
+    return { resolved: base ? `${base}/${src}` : '' }
   }
 
   function ensureSubpackage(pack: string): Promise<void> {
@@ -254,7 +257,7 @@ export function createTTAdapter(api: MiniGame, adUnitId = ttConfig.adUnitId, cdn
     },
     async loadImage(src) {
       const { pack, resolved } = resolveImageTarget(src)
-      if (!resolved) throw new Error('远端换装 CDN 未配置 ' + src)
+      if (!resolved) throw new Error('远端 CDN 未配置 ' + src)
       if (pack) await ensureSubpackage(pack)
       return new Promise((resolve, reject) => {
         // 先注册回调再赋包内路径，兼容缓存命中时同步完成或异步 onload 两种宿主。
