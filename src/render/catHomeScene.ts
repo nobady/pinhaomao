@@ -1,13 +1,18 @@
 import { canAdoptFree, currentCat, DOLLHOUSE_FLOORS, floorRoom } from '../core/catCare'
+import type { OffscreenCanvasLike, PlatformAdapter } from '../platform/adapter'
 import type { Cat, Point, RoomSlot, Save } from '../core/types'
-import { breeds, floorTheme, items, type Item } from '../data/cats'
+import { breeds, floorTheme, getFurnitureInteraction, items, type Item } from '../data/cats'
 import { catBodyPose, catFace, drawCat, hitTestCat, isQuadrupedPose, itemArt, motionDuration, STATUS_MOTION_MS, type CatMotion } from './catArt'
 import { drawMiniCatEars, drawQuickActionBtn, drawRibbonToast, drawSpeechBubble, drawStatPopBubble, type BubbleMood } from './catBubbles'
+import { drawFurnitureInteractionFx } from './catFurnitureFx'
 import { box, guideHand, heart, icon, inside, label, oval, roundedPath, sparkle, spotlight, type Ctx, type Rect } from './drawUtils'
 import { enamel, raised } from './storybook'
 import { CatRoam, depthScale, ease, mix, type RoamStage, type RoomSpot } from './catRoam'
-import { CatTowerRoam } from './catTowerRoam'
-import { roomArt, wallMotif } from './roomArt'
+import { CatTowerRoam, ELEVATOR_NX, FLOOR_WALK_NY, PULLEY_CENTER, TowerElevator, type TowerFurnitureSpot } from './catTowerRoam'
+import { dioramaRect, ISO_FLOOR_SPECS, isoBoundsAtDepth, isoToWorld, type IsoDiamond } from './isoDiorama'
+import { roomArt, roomArtSize } from './roomArt'
+import { PlayroomView, highStep, lowStep, tubeAxis } from './playroom'
+import { placeFurniture, type PlacedFurniture } from './roomLayout'
 import { macaron, theme as t } from './theme'
 
 export type HomeViewMode = 'overview' | 'floor'
@@ -15,7 +20,7 @@ export type PanelMode = 'none' | 'decor' | 'interact'
 export type InteractTab = 'snack' | 'toy' | 'wearable'
 export type DecorFilter = 'all' | 'owned' | 'unowned'
 export type QuickTrayMode = 'none' | 'feed' | 'play'
-export type TreehouseAsset = 'house-bg' | 'room-1f' | 'room-2f' | 'room-3f' | 'room-4f'
+export type TreehouseAsset = 'house-bg' | 'room-surfaces' | 'room-upper-surfaces' | 'basket-back' | 'basket-front'
 
 export interface CatStatusReaction {
   motion: CatMotion
@@ -78,13 +83,12 @@ export function resolveCatStatusReaction(cat: Cat, toggleCount = 0): CatStatusRe
 
 export const TREEHOUSE_ASSETS: ReadonlyArray<{ id: TreehouseAsset; path: string }> = [
   { id: 'house-bg', path: 'cats/cat-house-4f-bg.jpg' },
-  { id: 'room-1f', path: 'cats/sub/room-1f.jpg' },
-  { id: 'room-2f', path: 'cats/sub/room-2f.jpg' },
-  { id: 'room-3f', path: 'cats/sub/room-3f.jpg' },
-  { id: 'room-4f', path: 'cats/sub/room-4f.jpg' }
+  // 按全景原画拆成上下两组，每张图只含两层的建筑表面，不烘入玩家家具。
+  { id: 'room-surfaces', path: 'cats/sub/house-lower.jpg' },
+  { id: 'room-upper-surfaces', path: 'cats/sub/house-upper.jpg' },
+  { id: 'basket-back', path: 'cats/cat-basket.png' },
+  { id: 'basket-front', path: 'cats/cat-basket-front.png' },
 ]
-
-const FLOOR_ROOM_ASSETS: readonly TreehouseAsset[] = ['room-1f', 'room-2f', 'room-3f', 'room-4f']
 
 const treehouseImages = new Map<TreehouseAsset, HTMLImageElement>()
 
@@ -97,11 +101,14 @@ export function getTreehouseAsset(id: TreehouseAsset): HTMLImageElement | undefi
   const w = img.naturalWidth || img.width || 0
   const h = img.naturalHeight || img.height || 0
   if (id === 'house-bg') {
-    // 真实 9:16 竖版四层小屋背景图（720×1280）；排除单测 540×960 假图。
+    // 真实 9:16 竖版四层猫屋背景图（720×1280）；排除单测 540×960 假图。
     return w >= 600 && h >= 1000 ? img : undefined
   }
-  // 真实宽幅楼层室内背景图（1152×720 或 720×720）；排除单测 540×960 竖版假图。
-  return w >= 500 && h >= 500 && w >= h * 0.92 ? img : undefined
+  if (id === 'basket-back' || id === 'basket-front') {
+    return w >= 80 && h >= 80 ? img : undefined
+  }
+  // 贴图按固定像素区域采样，旧盒景与占位图均沿用几何兜底。
+  return w === 1080 && h === 1920 ? img : undefined
 }
 export function clearTreehouseAssets() {
   treehouseImages.clear()
@@ -146,14 +153,13 @@ const interactBtnRect: Rect = { x: 8, y: 154, w: 58, h: 56 }
 const portraitRect = (i: number): Rect => ({ x: 16, y: 218 + i * 44, w: 40, h: 40 })
 const adoptionBtnRect: Rect = { x: 322, y: 54, w: 60, h: 54 }
 const recordBtnRect = (hasAdoption: boolean): Rect => ({ x: 324, y: hasAdoption ? 114 : 54, w: 56, h: 54 })
+const orbitResetBtnRect = (hasAdoption: boolean): Rect => ({ x: 324, y: hasAdoption ? 174 : 114, w: 56, h: 54 })
 
-// 单层房间底部左侧紧凑镜头缩放条（背包在底部展开时自动上浮至背包左上方，随时缩放视野！）
-export const ROOM_ZOOM_MIN = 0.55
-export const ROOM_ZOOM_MAX = 1.60
+// 单层房间全屏沉浸式 9:16 竖版 2.5D 视角展示，固定 100% 满屏零留边，支持环视和俯仰
+export const ROOM_DEFAULT_ZOOM = 1
+export const ROOM_ZOOM_MIN = 1
+export const ROOM_ZOOM_MAX = 1
 export const ROOM_ZOOM_STEP = 0.20
-const zoomOutBtn = (y: number): Rect => ({ x: 10, y, w: 32, h: 30 })
-const zoomResetBtn = (y: number): Rect => ({ x: 42, y, w: 48, h: 30 })
-const zoomInBtn = (y: number): Rect => ({ x: 90, y, w: 32, h: 30 })
 
 // 全景四层梦幻猫耳树屋（cat-house-4f-bg.jpg）精确楼层区段（归一化 0..1 坐标）
 export const OVERVIEW_TOP = 50
@@ -161,216 +167,25 @@ const BACKPACK_COLS = 3
 const BACKPACK_CARD_H = 92
 const BACKPACK_CARD_GAP = 8
 const FLOOR_ZONES = [
-  // 1F（底楼生活层，楼梯在右）
-  { ceilNy: 0.725, backNy: 0.808, walkNy: 0.836, bottomNy: 0.862, stairSide: 'right' as const },
-  // 2F（二楼玩耍层，楼梯在左）
-  { ceilNy: 0.588, backNy: 0.678, walkNy: 0.702, bottomNy: 0.725, stairSide: 'left' as const },
-  // 3F（三楼休息层，楼梯在右）
-  { ceilNy: 0.448, backNy: 0.548, walkNy: 0.566, bottomNy: 0.588, stairSide: 'right' as const },
-  // 4F（顶楼阁楼观景层，楼梯入口在右）
-  { ceilNy: 0.345, backNy: 0.415, walkNy: 0.432, bottomNy: 0.448, stairSide: 'right' as const }
+  // 1F（底楼生活层，2.5D 加高猫屋：左外梯 + 右吊篮，室内全宽通透）
+  { ceilNy: 0.720, backNy: 0.814, walkNy: FLOOR_WALK_NY[0], bottomNy: 0.856, stairSide: 'left' as const },
+  // 2F（二楼玩耍层，左外梯 + 右阳台吊篮）
+  { ceilNy: 0.566, backNy: 0.671, walkNy: FLOOR_WALK_NY[1], bottomNy: 0.708, stairSide: 'left' as const },
+  // 3F（三楼休息层，左外梯直通 4F + 右阳台吊篮）
+  { ceilNy: 0.412, backNy: 0.520, walkNy: FLOOR_WALK_NY[2], bottomNy: 0.556, stairSide: 'left' as const },
+  // 4F（顶楼阁楼观景层，左外梯直达 + 右阳台吊篮）
+  { ceilNy: 0.258, backNy: 0.374, walkNy: FLOOR_WALK_NY[3], bottomNy: 0.402, stairSide: 'left' as const }
 ] as const
 
 const guidePages = [
-  ['四层主题猫咪小屋', '1F生活、2F玩耍、3F休息、4F观景，', '猫咪会上下楼梯串门，点任意楼层即可进房！'],
+  ['四层主题猫屋', '1F生活、2F玩耍、3F休息、4F观景，', '猫咪会爬左外梯、坐右吊篮上下串门，点任意楼层即可进房！'],
   ['左侧装扮与互动', '进房后点左侧「装扮」一键布置本层精美家具，', '点「互动」随时喂零食、逗猫、换可爱穿搭！'],
-  ['缩放视野与互动', '进房后可双指或点左下角 +/- 放大缩小视野，', '左右滑动逛房间，点小猫或家具随时亲密互动！']
+  ['沉浸式逛房互动', '进房自动全屏竖版 2.5D 呈现整层空间，', '点小猫或家具即可亲密互动，左右环视，上下调整视角！']
 ]
-
-interface SlotAnchor {
-  x: number
-  y: number
-}
-
-interface RoomLayout {
-  roomW: number
-  wy: number
-  wh: number
-  windowX: number
-  treeX: number
-  treeY: number
-  treeScale: number
-  basketX: number
-  basketY: number
-  basketScale: number
-  slots: Record<RoomSlot, SlotAnchor>
-  spots: RoomSpot[]
-  tapTargets: Array<{ spot: RoomSpot; rect: Rect; hit?: (wp: Point) => boolean }>
-}
-
-const FLOOR_WINDOW_NX = [0.50, 0.67, 0.36, 0.50] as const
-const FLOOR_SUN_WINDOWS: readonly (readonly number[])[] = [[0.50], [0.33, 0.67], [0.36], [0.50]]
-// 各层原画真实踢脚线比例（1F/4F=0.715，2F=0.722，3F=0.762）；无原画矢量兜底统一使用 0.715 基线。
-const FLOOR_BASEBOARD_RATIO = [0.715, 0.722, 0.762, 0.715] as const
-// 各层木地板真实梯形透视左右边界（归一化 X，后窄前宽，自动避开立柱、拱门与上下楼木梯）
-const FLOOR_TRAPEZOID = [
-  { backL: 0.235, backR: 0.705, frontL: 0.075, frontR: 0.925 }, // 1F：避开左侧粉拱门/立柱与右侧木梯
-  { backL: 0.245, backR: 0.825, frontL: 0.075, frontR: 0.925 }, // 2F：避开左侧木梯与右侧树干立柱
-  { backL: 0.175, backR: 0.715, frontL: 0.075, frontR: 0.925 }, // 3F：避开左侧树干立柱与右侧木梯
-  { backL: 0.205, backR: 0.710, frontL: 0.075, frontR: 0.925 }  // 4F：避开左侧立柱与右侧楼梯护栏
-] as const
-
-interface StandingDecorSpec {
-  baseScale: number
-  footOff: number
-  shadowRx: number
-  shadowRy: number
-  shadowDx?: number
-  hanging?: boolean
-}
-
-function isWallDecor(slot: RoomSlot, name?: string): boolean {
-  return slot === 'wallArt' || (slot === 'decor' && name !== '花架绿植')
-}
-
-function floorTrapezoidX(floorIndex: number, depth: number, roomW: number, pad = 42): { minX: number; maxX: number } {
-  const fIdx = Math.max(0, Math.min(3, floorIndex))
-  const t = FLOOR_TRAPEZOID[fIdx]
-  const d = Math.max(0, Math.min(1, depth))
-  const left = Math.round(roomW * mix(t.backL, t.frontL, d)) + pad
-  const right = Math.round(roomW * mix(t.backR, t.frontR, d)) - pad
-  if (left > right) {
-    const mid = Math.round((left + right) * 0.5)
-    return { minX: mid, maxX: mid }
-  }
-  return { minX: left, maxX: right }
-}
 
 function floorDepthRatio(y: number, floor: number, bottom: number): number {
   const span = Math.max(80, bottom - floor)
   return Math.max(0, Math.min(1, (y - floor) / span))
-}
-
-function floorDepthScale(y: number, floor: number, bottom: number): number {
-  const depth = floorDepthRatio(y, floor, bottom)
-  // 真实 2.5D 透视近大远小曲线：靠踢脚线远小 0.80，靠前景近大 1.18
-  const curved = depth * (0.85 + 0.15 * depth)
-  return mix(0.80, 1.18, curved)
-}
-
-function standingDecorSpec(slot: RoomSlot, name: string): StandingDecorSpec {
-  if (slot === 'cabinet') {
-    if (name === '陶瓷食盆') return { baseScale: 1.05, footOff: 25, shadowRx: 40, shadowRy: 11 }
-    if (name === '立式逗猫棒架') return { baseScale: 1.15, footOff: 44, shadowRx: 26, shadowRy: 9.5, shadowDx: 12 }
-    return { baseScale: 1.24, footOff: 52, shadowRx: 50, shadowRy: 14 }
-  }
-  if (slot === 'furniture') {
-    if (name === '原木猫爬架') return { baseScale: 1.52, footOff: 64, shadowRx: 54, shadowRy: 15 }
-    if (name === '木质猫爬架') return { baseScale: 1.26, footOff: 51, shadowRx: 50, shadowRy: 14 }
-    if (name === '观星望远镜') return { baseScale: 1.22, footOff: 50, shadowRx: 36, shadowRy: 12 }
-    if (name === '猫粮收纳推车') return { baseScale: 1.22, footOff: 50, shadowRx: 46, shadowRy: 13.5 }
-    if (name === '编织吊床') return { baseScale: 1.26, footOff: 58, shadowRx: 48, shadowRy: 12, hanging: true }
-    return { baseScale: 1.18, footOff: 56, shadowRx: 44, shadowRy: 11.5, hanging: true }
-  }
-  if (slot === 'table') {
-    if (name === '原木猫咪跑轮') return { baseScale: 1.28, footOff: 52, shadowRx: 46, shadowRy: 13 }
-    if (name === '自动饮水机') return { baseScale: 1.04, footOff: 38, shadowRx: 44, shadowRy: 13 }
-    if (name === '香薰床头小几') return { baseScale: 1.14, footOff: 47, shadowRx: 38, shadowRy: 12 }
-    return { baseScale: 1.14, footOff: 44, shadowRx: 46, shadowRy: 13.5 }
-  }
-  if (slot === 'lamp') {
-    if (name === '星球玻璃夜灯') return { baseScale: 1.06, footOff: 45, shadowRx: 30, shadowRy: 10 }
-    if (name === '月亮暖光小夜灯') return { baseScale: 1.26, footOff: 54, shadowRx: 30, shadowRy: 10, shadowDx: -14 }
-    if (name === '彩球氛围落地灯') return { baseScale: 1.26, footOff: 54, shadowRx: 28, shadowRy: 9.5 }
-    return { baseScale: 1.26, footOff: 54, shadowRx: 34, shadowRy: 11 }
-  }
-  if (slot === 'decor' && name === '花架绿植') {
-    return { baseScale: 0.96, footOff: 40, shadowRx: 38, shadowRy: 11.5 }
-  }
-  if (slot === 'plant') {
-    if (name === '多肉星空花盆') return { baseScale: 1.08, footOff: 43, shadowRx: 34, shadowRy: 11 }
-    return { baseScale: 1.08, footOff: 42, shadowRx: 32, shadowRy: 11 }
-  }
-  if (slot === 'bed') {
-    if (name === '毛绒钻钻隧道') return { baseScale: 1.10, footOff: 36, shadowRx: 50, shadowRy: 14.5 }
-    return { baseScale: 1.10, footOff: 38, shadowRx: 48, shadowRy: 15 }
-  }
-  if (name === '毛线球花篮') return { baseScale: 1.06, footOff: 37, shadowRx: 42, shadowRy: 13 }
-  if (name === '猫抓板沙发') return { baseScale: 1.06, footOff: 35, shadowRx: 48, shadowRy: 14 }
-  return { baseScale: 1.06, footOff: 34, shadowRx: 42, shadowRy: 13 }
-}
-
-function decorGroundY(slot: RoomSlot, name: string | undefined, y: number): number {
-  if (slot === 'rug' || isWallDecor(slot, name)) return y
-  return y + standingDecorSpec(slot, name ?? '').footOff
-}
-
-function decorDepthScale(slot: RoomSlot, name: string | undefined, y: number, floor: number, bottom: number): number {
-  return floorDepthScale(decorGroundY(slot, name, y), floor, bottom)
-}
-
-function rugDimensions(y: number, floor: number, bottom: number) {
-  const span = Math.max(80, bottom - floor)
-  const d = floorDepthRatio(y, floor, bottom)
-  const scale = floorDepthScale(y, floor, bottom)
-  // 越靠踢脚线透视压扁越明显，越靠前景越舒展铺平在木地板上
-  const perspFlat = mix(0.76, 1.05, d)
-  const baseRw = Math.min(176, 112 + span * 0.28)
-  const baseRh = Math.min(34, 18 + span * 0.075)
-  const rw = baseRw * scale
-  const rh = baseRh * scale * perspFlat
-  return { rw, rh, scale, halfW: rw, halfH: rh }
-}
-
-function solveStandingY(
-  slot: RoomSlot,
-  name: string | undefined,
-  targetFootY: number,
-  floor: number,
-  bottom: number
-): number {
-  const spec = standingDecorSpec(slot, name ?? '')
-  const clampedFoot = Math.max(floor + 12, Math.min(bottom - 8, Math.round(targetFootY)))
-  let y = Math.round(clampedFoot - spec.footOff * floorDepthScale(clampedFoot, floor, bottom))
-  for (let i = 0; i < 3; i++) {
-    const d = decorDepthScale(slot, name, y, floor, bottom)
-    y = Math.round(clampedFoot - spec.footOff * d)
-  }
-  return y
-}
-
-function clampDecorPos(
-  slot: RoomSlot,
-  name: string | undefined,
-  x: number,
-  y: number,
-  roomW: number,
-  h: number,
-  floor: number,
-  bottom: number,
-  floorIndex: number
-): SlotAnchor {
-  if (isWallDecor(slot, name)) {
-    const isCeilingLight = slot === 'decor' && (name === '彩旗吊灯' || name === '暖黄星星灯')
-    const minY = isCeilingLight ? Math.max(96, Math.round(h * 0.12)) : Math.max(112, Math.round(h * 0.15))
-    const maxY = isCeilingLight ? Math.min(floor - 110, Math.round(h * 0.34)) : Math.max(minY + 40, floor - 52)
-    const minX = Math.round(roomW * 0.08)
-    const maxX = Math.round(roomW * 0.92)
-    return { x: Math.max(minX, Math.min(maxX, Math.round(x))), y: Math.max(minY, Math.min(maxY, Math.round(y))) }
-  }
-  if (slot === 'rug') {
-    const midY = Math.round((floor + bottom) * 0.5)
-    let cy = Math.max(floor + 34, Math.min(bottom - 28, Math.round(y)))
-    for (let i = 0; i < 3; i++) {
-      const { halfH } = rugDimensions(cy, floor, bottom)
-      const minY = floor + Math.max(30, Math.ceil(halfH) + 2)
-      const maxY = bottom - Math.max(26, Math.ceil(halfH) + 2)
-      cy = minY <= maxY ? Math.max(minY, Math.min(maxY, Math.round(y))) : midY
-    }
-    const { halfW } = rugDimensions(cy, floor, bottom)
-    const d = floorDepthRatio(cy, floor, bottom)
-    const xPad = Math.max(36, Math.min(74, Math.round(halfW * 0.6)))
-    const { minX, maxX } = floorTrapezoidX(floorIndex, d, roomW, xPad)
-    return { x: Math.max(minX, Math.min(maxX, Math.round(x))), y: cy }
-  }
-  // 严格按家具真实底座脚底夹紧于木地板（floor+12 ~ bottom-8），杜绝悬空或穿墙
-  const minY = solveStandingY(slot, name, floor + 12, floor, bottom)
-  const maxY = Math.max(minY, solveStandingY(slot, name, bottom - 8, floor, bottom))
-  const cy = Math.max(minY, Math.min(maxY, Math.round(y)))
-  const footY = decorFootY(slot, name ?? '', cy, floor, bottom)
-  const footDepth = floorDepthRatio(footY, floor, bottom)
-  const { minX, maxX } = floorTrapezoidX(floorIndex, footDepth, roomW, 44)
-  return { x: Math.max(minX, Math.min(maxX, Math.round(x))), y: cy }
 }
 
 function drawSoftEllipseGradient(
@@ -444,451 +259,157 @@ function drawWallShadow(c: Ctx, x: number, y: number, rx: number, ry: number, li
   )
 }
 
-// 1F~4F 全部 10 个槽位固定美学排布表：按真实建筑结构避让楼梯、1F粉拱门与窗玻璃，
-// 后排靠墙（lamp/plant/cabinet/furniture/花架绿植）、中景（rug/table/食盆）、前景左右（bed/play）错落有层次，满装 10 槽零遮挡零悬空。
-function fixedSlotAnchor(
-  fIdx: number,
-  slot: RoomSlot,
-  name: string | undefined,
-  roomW: number,
-  h: number,
-  floor: number,
-  bottom: number
-): SlotAnchor {
-  if (slot === 'wallpaper') {
-    return { x: Math.round(roomW * 0.5), y: Math.round(floor * 0.5) }
-  }
-  const floorSpan = Math.max(80, bottom - floor)
-  const atFloor = (nx: number, depth: number): SlotAnchor => {
-    const footY = floor + floorSpan * depth
-    const y = slot === 'rug' ? Math.round(footY) : solveStandingY(slot, name, footY, floor, bottom)
-    return clampDecorPos(slot, name, Math.round(roomW * nx), y, roomW, h, floor, bottom, fIdx)
-  }
-  const atWall = (nx: number, ny: number): SlotAnchor =>
-    clampDecorPos(slot, name, Math.round(roomW * nx), Math.round(h * ny), roomW, h, floor, bottom, fIdx)
-
-  if (slot === 'rug') {
-    const rugSpec = [
-      { nx: 0.48, depth: 0.50 }, // 1F：客厅中轴阳光地毯
-      { nx: 0.52, depth: 0.50 }, // 2F：双窗正中游乐地毯
-      { nx: 0.50, depth: 0.50 }, // 3F：樱花卧室中心地毯
-      { nx: 0.50, depth: 0.52 }  // 4F：猫耳大窗月光地毯
-    ][fIdx]
-    return atFloor(rugSpec.nx, rugSpec.depth)
-  }
-
-  if (slot === 'lamp') {
-    const lampSpec = [
-      { nx: 0.265, depth: 0.12 }, // 1F：左柱旁迎宾玄关暖灯
-      { nx: 0.785, depth: 0.12 }, // 2F：右角柱旁氛围落地灯
-      { nx: 0.215, depth: 0.14 }, // 3F：左侧木柱旁月亮小夜灯
-      { nx: 0.240, depth: 0.14 }  // 4F：左后角星球玻璃夜灯
-    ][fIdx]
-    return atFloor(lampSpec.nx, lampSpec.depth)
-  }
-
-  if (slot === 'plant') {
-    const plantSpec = [
-      { nx: 0.355, depth: 0.15 }, // 1F：窗帘左侧小盆栽
-      { nx: 0.295, depth: 0.14 }, // 2F：左窗下绿植（避让左侧木梯）
-      { nx: 0.420, depth: 0.14 }, // 3F：樱花窗右侧垂吊绿萝架
-      { nx: 0.360, depth: 0.15 }  // 4F：猫耳窗左弧下多肉星空花盆
-    ][fIdx]
-    return atFloor(plantSpec.nx, plantSpec.depth)
-  }
-
-  if (slot === 'cabinet') {
-    if (name === '陶瓷食盆') {
-      const bowlSpec = [
-        { nx: 0.425, depth: 0.36 },
-        { nx: 0.400, depth: 0.36 },
-        { nx: 0.450, depth: 0.36 },
-        { nx: 0.450, depth: 0.36 }
-      ][fIdx]
-      return atFloor(bowlSpec.nx, bowlSpec.depth)
-    }
-    if (name === '立式逗猫棒架') {
-      const standSpec = [
-        { nx: 0.525, depth: 0.15 },
-        { nx: 0.435, depth: 0.16 },
-        { nx: 0.530, depth: 0.15 },
-        { nx: 0.500, depth: 0.15 }
-      ][fIdx]
-      return atFloor(standSpec.nx, standSpec.depth)
-    }
-    const cabSpec = [
-      { nx: 0.525, depth: 0.12 }, // 1F：中央阳光窗下喂食柜/小吧台
-      { nx: 0.460, depth: 0.12 }, // 2F：双窗正中实墙前原木小书架
-      { nx: 0.530, depth: 0.13 }, // 3F：淡紫实墙前助眠留声机柜
-      { nx: 0.500, depth: 0.13 }  // 4F：猫耳大窗正中下星象地球仪柜
-    ][fIdx]
-    return atFloor(cabSpec.nx, cabSpec.depth)
-  }
-
-  if (slot === 'furniture') {
-    const furnSpec = [
-      { nx: 0.645, depth: 0.14 }, // 1F：窗右侧、木梯左前猫粮推车/爬架
-      { nx: 0.670, depth: 0.14 }, // 2F：右窗阳光区原木猫爬架
-      { nx: 0.650, depth: 0.15 }, // 3F：右实墙靠窗光编织吊床/暖阳吊篮
-      { nx: 0.635, depth: 0.14 }  // 4F：窗右侧、避让楼梯护栏的观星望远镜
-    ][fIdx]
-    return atFloor(furnSpec.nx, furnSpec.depth)
-  }
-
-  if (slot === 'table') {
-    const tableSpec = [
-      { nx: 0.635, depth: 0.40 }, // 1F：右侧中景自动饮水机
-      { nx: 0.635, depth: 0.42 }, // 2F：右中景原木猫咪跑轮
-      { nx: 0.360, depth: 0.40 }, // 3F：左中景香薰床头小几
-      { nx: 0.375, depth: 0.42 }  // 4F：左中景观星小茶几
-    ][fIdx]
-    return atFloor(tableSpec.nx, tableSpec.depth)
-  }
-
-  if (slot === 'bed') {
-    const bedSpec = [
-      { nx: 0.240, depth: 0.68 }, // 1F：前左舒适猫窝区（避让粉拱门）
-      { nx: 0.300, depth: 0.68 }, // 2F：前左毛绒钻钻隧道（避让左木梯）
-      { nx: 0.240, depth: 0.68 }, // 3F：前左云朵/草莓猫窝
-      { nx: 0.240, depth: 0.68 }  // 4F：前左云朵/吐司观星窝
-    ][fIdx]
-    return atFloor(bedSpec.nx, bedSpec.depth)
-  }
-
-  if (slot === 'play') {
-    if (name === '猫咪小水碗') {
-      const waterSpec = [
-        { nx: 0.720, depth: 0.64 },
-        { nx: 0.740, depth: 0.64 },
-        { nx: 0.700, depth: 0.64 },
-        { nx: 0.690, depth: 0.68 }
-      ][fIdx]
-      return atFloor(waterSpec.nx, waterSpec.depth)
-    }
-    const playSpec = [
-      { nx: 0.740, depth: 0.70 }, // 1F：前右游乐角（避让右侧楼梯柱）
-      { nx: 0.780, depth: 0.70 }, // 2F：前右毛线球花篮/猫抓板沙发
-      { nx: 0.740, depth: 0.70 }, // 3F：前右软糯抱枕堆
-      { nx: 0.700, depth: 0.72 }  // 4F：前右安全地板区（避让护栏）
-    ][fIdx]
-    return atFloor(playSpec.nx, playSpec.depth)
-  }
-
-  if (slot === 'wallArt') {
-    const wallSpec = [
-      { nx: 0.310, ny: 0.39 }, // 1F：左柱与中央窗之间实墙（不遮窗）
-      { nx: 0.500, ny: 0.39 }, // 2F：双窗正中实墙（墙面猫咪跳板）
-      { nx: 0.560, ny: 0.37 }, // 3F：樱花窗右侧淡紫实墙（羽毛捕梦网）
-      { nx: 0.255, ny: 0.46 }  // 4F：左柱与猫耳大窗之间墙面（星月挂毯）
-    ][fIdx]
-    return atWall(wallSpec.nx, wallSpec.ny)
-  }
-
-  // slot === 'decor'：按落地花架 / 顶梁吊灯 / 门饰 / 墙饰分别归位
-  if (name === '花架绿植') {
-    const standPlantSpec = [
-      { nx: 0.420, depth: 0.13 },
-      { nx: 0.560, depth: 0.14 },
-      { nx: 0.315, depth: 0.14 }, // 3F：左灯(0.215)与绿萝(0.420)正中
-      { nx: 0.430, depth: 0.14 }
-    ][fIdx]
-    return atFloor(standPlantSpec.nx, standPlantSpec.depth)
-  }
-  if (name === '彩旗吊灯' || name === '暖黄星星灯') {
-    return atWall(0.50, fIdx === 3 ? 0.165 : 0.16)
-  }
-  if (name === '小门花环') {
-    return fIdx === 0 ? atWall(0.125, 0.43) : atWall(fIdx === 1 ? 0.89 : fIdx === 2 ? 0.655 : 0.745, 0.42)
-  }
-  const wallDecorSpec = [
-    { nx: 0.665, ny: 0.37 }, // 1F：中央窗右侧、楼梯上方墙面
-    { nx: 0.890, ny: 0.38 }, // 2F：右侧斜墙面（避让双窗）
-    { nx: 0.655, ny: 0.38 }, // 3F：右侧实墙区
-    { nx: 0.745, ny: 0.45 }  // 4F：猫耳大窗右侧墙面（猫爪小挂钟/搁板）
-  ][fIdx]
-  return atWall(wallDecorSpec.nx, wallDecorSpec.ny)
-}
-
-function buildRoomLayout(
-  h: number,
+function furnitureSpot(
+  f: PlacedFurniture,
   floor: number,
   bottom: number,
-  roomW: number,
-  decor: Save['room'],
-  floorIndex: number
-): RoomLayout {
-  const fIdx = Math.max(0, Math.min(3, floorIndex))
-  // 对齐新版 1F~4F 水彩原画真实窗户上沿与窗台位置
-  const wy = Math.max(118, Math.round(h * 0.265))
-  const sillY = Math.round(h * (fIdx >= 2 ? 0.615 : 0.588))
-  const wh = Math.max(84, sillY - wy)
-  const windowX = Math.round(roomW * FLOOR_WINDOW_NX[fIdx])
+  diorama?: { x: number; y: number; w: number; h: number },
+  diamond?: IsoDiamond
+): RoomSpot {
+  const { item, x, y, w, h } = f
+  const tree = item.name === '多层实木猫爬架'
+  const basket = item.name === '编织猫吊床'
+  const wallShelves = item.name === '壁挂猫跳台'
+  const daybed = item.name === '观景软榻卧椅'
 
-  // 全部 10 个槽位始终使用各楼层固定合理位置，彻底屏蔽老存档的随机偏移/旋转/翻转
-  const resolveSlot = (slot: RoomSlot): SlotAnchor =>
-    fixedSlotAnchor(fIdx, slot, decor[slot], roomW, h, floor, bottom)
-
-  const slots: Record<RoomSlot, SlotAnchor> = {
-    wallpaper: resolveSlot('wallpaper'),
-    rug: resolveSlot('rug'),
-    bed: resolveSlot('bed'),
-    furniture: resolveSlot('furniture'),
-    cabinet: resolveSlot('cabinet'),
-    play: resolveSlot('play'),
-    plant: resolveSlot('plant'),
-    decor: resolveSlot('decor'),
-    table: resolveSlot('table'),
-    lamp: resolveSlot('lamp'),
-    wallArt: resolveSlot('wallArt')
-  }
-
-  const furnitureAnchor = slots.furniture
-  const furnDepth = decorDepthScale('furniture', decor.furniture, furnitureAnchor.y, floor, bottom)
-  const treeScale = (decor.furniture === '原木猫爬架' ? 1.52 : 1.26) * furnDepth
-  const basketScale = (decor.furniture === '编织吊床' ? 1.26 : 1.18) * furnDepth
-
-  const spots: RoomSpot[] = []
-  const tapTargets: Array<{ spot: RoomSpot; rect: Rect; hit?: (wp: Point) => boolean }> = []
-  const clampFloorSpotY = (rawY: number) => Math.max(floor + 16, Math.min(bottom - 16, Math.round(rawY)))
-
-  const windowSpot: RoomSpot = {
-    id: 'window',
-    kind: 'window',
-    x: windowX,
-    y: sillY + 2,
-    scale: 0.56,
-    preferPose: 'perch',
-    launchX: windowX,
-    launchDepth: 0.08
-  }
-  spots.push(windowSpot)
-  tapTargets.push({ spot: windowSpot, rect: { x: windowX - 72, y: wy, w: 144, h: wh + 18 } })
-
-  if (decor.furniture === '木质猫爬架' || decor.furniture === '原木猫爬架') {
-    const isAtlasTree = decor.furniture === '原木猫爬架'
-    const fx = furnitureAnchor.x, fy = furnitureAnchor.y
-    const footY = decorFootY('furniture', decor.furniture, fy, floor, bottom)
-    const treeSpot: RoomSpot = {
-      id: 'tree',
-      kind: 'tree',
-      x: isAtlasTree ? fx - 10 * furnDepth : fx - 13.5 * treeScale,
-      y: isAtlasTree ? fy - 46 * furnDepth : fy - 38 * treeScale + 2,
-      scale: 0.54,
-      preferPose: 'perch',
-      launchX: fx - 44 * furnDepth,
-      launchDepth: Math.max(0.08, Math.min(0.85, floorDepthRatio(footY, floor, bottom))),
-      midX: isAtlasTree ? fx + 18 * furnDepth : fx + 14 * treeScale,
-      midY: isAtlasTree ? fy - 10 * furnDepth : fy - 9 * treeScale + 2,
-      midScale: 0.58
+  // 家具和猫共享地板锚点，离地高度单独传递，环视时仍落在同一台面。
+  if (f.iso && diorama && diamond) {
+    const pt = isoToWorld(diamond, f.iso.spotU, f.iso.spotV, diorama.w, diorama.h)
+    const jump = f.iso.rise > 0 || basket || item.pose === 'perch'
+    const spotX = diorama.x + pt.x
+    const spotY = diorama.y + pt.y - f.iso.rise
+    const launchU = Math.max(0.14, Math.min(0.86, f.iso.spotU + 0.08))
+    const launchV = Math.max(0.14, Math.min(0.86, f.iso.spotV + 0.08))
+    const launchPt = isoToWorld(diamond, launchU, launchV, diorama.w, diorama.h)
+    const launchDepth = Math.max(0.08, Math.min(0.92, (launchU + launchV) * 0.5))
+    const finalDepth = Math.max(0, Math.min(1, (f.iso.spotU + f.iso.spotV) * 0.5))
+    const finalScale = jump
+      ? 0.42
+      : (item.pose === 'nap' || (item.pose === 'peek' && item.name !== '储物木箱' && item.name !== '趣味穿行猫隧道'))
+        ? Math.min(depthScale(finalDepth) * 0.88, Math.max(0.36, w / 155))
+        : depthScale(finalDepth) * 0.88
+    const spot: RoomSpot = {
+      id: item.name,
+      line: item.line,
+      kind: tree ? 'tree' : basket ? 'basket' : item.pose === 'nap' ? 'bed' : item.slot === 'rug' ? 'rug' : 'play',
+      preferPose: item.pose,
+      approach: jump ? 'jump' : 'walk',
+      faceDir: f.iso.spotFace,
+      x: spotX,
+      y: spotY,
+      rise: f.iso.rise,
+      scale: finalScale,
+      launchX: diorama.x + launchPt.x,
+      launchDepth
     }
-    spots.push(treeSpot)
-    tapTargets.unshift({ spot: treeSpot, rect: decorHitRect('furniture', decor.furniture, furnitureAnchor, roomW, floor, bottom) })
-  }
-
-  if (decor.furniture === '暖阳吊篮' || decor.furniture === '编织吊床') {
-    const fx = furnitureAnchor.x, fy = furnitureAnchor.y
-    const basketSpot: RoomSpot = {
-      id: 'basket',
-      kind: 'basket',
-      x: fx,
-      y: fy + 10 * furnDepth,
-      scale: 0.54,
-      preferPose: 'nap',
-      launchX: fx - 18,
-      launchDepth: Math.max(0.12, Math.min(0.82, floorDepthRatio(fy + 58 * furnDepth, floor, bottom)))
+    // 玩耍层在地面网格内设定真实落点，高度与地面坐标分开参与投影。
+    if (tree || wallShelves || item.name === '趣味穿行猫隧道') {
+      const u = f.iso.u, v = f.iso.v
+      const at = (du: number, dv = 0) => {
+        const p = isoToWorld(diamond, u + du, v + dv, diorama.w, diorama.h)
+        return { x: diorama.x + p.x, y: diorama.y + p.y }
+      }
+      if (tree || wallShelves) {
+        const low = at(.05), high = at(-.05)
+        spot.x = high.x
+        spot.y = high.y - highStep
+        spot.rise = highStep
+        spot.midX = low.x
+        spot.midY = low.y - lowStep
+        spot.midRise = lowStep
+        const launch = at(tree ? .16 : 0, tree ? .12 : .21)
+        spot.launchX = launch.x
+        spot.launchDepth = Math.max(.05, Math.min(.9, ((launch.y - floor) / (bottom - floor) - .14) / .76))
+      } else {
+        // 入口与出口在管身两侧等距留出猫咪的站位。
+        const du = .18 * tubeAxis.u, dv = .18 * tubeAxis.v
+        const entrance = at(du, dv)
+        spot.x = entrance.x
+        spot.y = entrance.y
+        spot.exit = at(-du, -dv)
+      }
     }
-    spots.push(basketSpot)
-    tapTargets.unshift({ spot: basketSpot, rect: decorHitRect('furniture', decor.furniture, furnitureAnchor, roomW, floor, bottom) })
+    return spot
   }
 
-  if (decor.furniture === '观星望远镜') {
-    const fx = furnitureAnchor.x, fy = furnitureAnchor.y
-    const sy = clampFloorSpotY(decorFootY('furniture', decor.furniture, fy, floor, bottom) + 2)
-    const scopeDepth = floorDepthRatio(sy, floor, bottom)
-    const scopeSpot: RoomSpot = {
-      id: 'telescope',
-      kind: 'window',
-      x: fx - 46 * furnDepth,
-      y: sy,
-      scale: depthScale(scopeDepth),
-      preferPose: 'stargaze',
-      approach: 'walk',
-      faceDir: 1,
-      launchX: fx - 54 * furnDepth,
-      launchDepth: scopeDepth
+  const depth = floorDepthRatio(f.groundY, floor, bottom)
+  const jump = basket || item.pose === 'perch'
+  const scale = depthScale(depth)
+  const catReach = 46 * scale
+  let spotX = x
+  let spotY = f.groundY
+  let faceDir: 1 | -1 = 1
+  const launchX = x - w * 0.42
+  const launchDepth = depth
+
+  if (jump) {
+    spotY = tree ? y - h * 0.46 : basket ? y + h * 0.35 : wallShelves ? y - h * 0.02 : daybed ? y + h * 0.06 : y + h * 0.08
+    if (tree) spotX = x - w * 0.15
+    if (wallShelves) spotX = x + w * 0.10
+  } else if (item.pose === 'nap' || item.pose === 'peek') {
+    if (item.name === '趣味穿行猫隧道') {
+      spotX = x - w * 0.5 - catReach * 0.35
+      spotY = f.footY - 4
+      faceDir = -1
+    } else if (item.name === '储物木箱') {
+      spotX = x + w * 0.5 + catReach * 1.02
+      spotY = f.footY - 4
+      faceDir = -1
+    } else {
+      spotY = f.footY - h * 0.12
     }
-    spots.push(scopeSpot)
-    tapTargets.unshift({ spot: scopeSpot, rect: decorHitRect('furniture', decor.furniture, furnitureAnchor, roomW, floor, bottom) })
   }
+  const clampedSpotY = jump ? spotY : Math.max(floor + 6, Math.min(bottom - 4, spotY))
+  const finalDepth = floorDepthRatio(clampedSpotY, floor, bottom)
+  const finalScale = jump
+    ? 0.46
+    : (item.pose === 'nap' || (item.pose === 'peek' && item.name !== '储物木箱' && item.name !== '趣味穿行猫隧道'))
+      ? Math.min(depthScale(finalDepth), w / 140)
+      : depthScale(finalDepth)
 
-  if (decor.furniture === '猫粮收纳推车') {
-    const fx = furnitureAnchor.x, fy = furnitureAnchor.y
-    const sy = clampFloorSpotY(decorFootY('furniture', decor.furniture, fy, floor, bottom) + 2)
-    const cartDepth = floorDepthRatio(sy, floor, bottom)
-    const cartSpot: RoomSpot = {
-      id: 'cart',
-      kind: 'play',
-      x: fx - 48 * furnDepth,
-      y: sy,
-      scale: depthScale(cartDepth),
-      preferPose: 'eat',
-      approach: 'walk',
-      faceDir: 1,
-      launchX: fx - 54 * furnDepth,
-      launchDepth: cartDepth
-    }
-    spots.push(cartSpot)
-    tapTargets.unshift({ spot: cartSpot, rect: decorHitRect('furniture', decor.furniture, furnitureAnchor, roomW, floor, bottom) })
+  const spot: RoomSpot = {
+    id: item.name,
+    line: item.line,
+    kind: tree ? 'tree' : basket ? 'basket' : item.pose === 'nap' ? 'bed' : item.slot === 'rug' ? 'rug' : 'play',
+    preferPose: item.pose,
+    approach: jump ? 'jump' : 'walk',
+    faceDir,
+    x: spotX,
+    y: clampedSpotY,
+    scale: finalScale,
+    launchX,
+    launchDepth
   }
-
-  if (decor.cabinet) {
-    const cx = slots.cabinet.x, cy = slots.cabinet.y
-    const cd = decorDepthScale('cabinet', decor.cabinet, cy, floor, bottom)
-    const sy = clampFloorSpotY(decorFootY('cabinet', decor.cabinet, cy, floor, bottom) + 2)
-    const cabDepth = floorDepthRatio(sy, floor, bottom)
-    const cabPose = decor.cabinet === '助眠留声机柜' ? 'relax'
-      : decor.cabinet === '星象地球仪柜' ? 'stargaze'
-      : decor.cabinet === '立式逗猫棒架' ? 'play'
-      : 'eat'
-    const cabSpot: RoomSpot = {
-      id: 'cabinet',
-      kind: 'play',
-      x: cx - 50 * cd,
-      y: sy,
-      scale: depthScale(cabDepth),
-      preferPose: cabPose,
-      approach: 'walk',
-      faceDir: 1,
-      launchX: cx - 56 * cd,
-      launchDepth: cabDepth
-    }
-    spots.push(cabSpot)
-    tapTargets.unshift({ spot: cabSpot, rect: decorHitRect('cabinet', decor.cabinet, slots.cabinet, roomW, floor, bottom) })
+  if (tree) {
+    spot.midX = x + w * 0.18
+    spot.midY = y + h * 0.08
   }
-
-  if (decor.table) {
-    const tx = slots.table.x, ty = slots.table.y
-    const td = decorDepthScale('table', decor.table, ty, floor, bottom)
-    const footY = decorFootY('table', decor.table, ty, floor, bottom)
-    const isWheel = decor.table === '原木猫咪跑轮'
-    const isFountain = decor.table === '自动饮水机'
-    const isAroma = decor.table === '香薰床头小几'
-    const sy = clampFloorSpotY(isWheel ? footY - 8 * td : footY + 2)
-    const tableDepth = floorDepthRatio(sy, floor, bottom)
-    const tableSpot: RoomSpot = {
-      id: 'table',
-      kind: 'play',
-      x: isWheel ? tx + 2 : tx - 50 * td,
-      y: sy,
-      scale: depthScale(tableDepth),
-      preferPose: isFountain ? 'drink' : isWheel ? 'run' : isAroma ? 'relax' : 'stargaze',
-      approach: 'walk',
-      faceDir: 1,
-      launchX: tx - 54 * td,
-      launchDepth: tableDepth
-    }
-    spots.push(tableSpot)
-    tapTargets.unshift({ spot: tableSpot, rect: decorHitRect('table', decor.table, slots.table, roomW, floor, bottom) })
-  }
-
-  if (decor.bed) {
-    const bx = slots.bed.x, by = slots.bed.y
-    const bd = decorDepthScale('bed', decor.bed, by, floor, bottom)
-    const footY = decorFootY('bed', decor.bed, by, floor, bottom)
-    const isTunnel = decor.bed === '毛绒钻钻隧道'
-    const sy = clampFloorSpotY(isTunnel ? footY - 4 * bd : by + 10 * bd)
-    const bedDepth = floorDepthRatio(footY, floor, bottom)
-    const bedSpot: RoomSpot = {
-      id: 'bed',
-      kind: 'bed',
-      x: isTunnel ? bx - 30 * bd : bx,
-      y: sy,
-      scale: depthScale(bedDepth),
-      preferPose: isTunnel ? 'peek' : 'nap',
-      approach: isTunnel ? 'walk' : 'jump',
-      faceDir: 1,
-      launchX: bx + 46 * bd,
-      launchDepth: bedDepth
-    }
-    spots.push(bedSpot)
-    tapTargets.unshift({ spot: bedSpot, rect: decorHitRect('bed', decor.bed, slots.bed, roomW, floor, bottom) })
-  }
-
-  if (decor.play) {
-    const px = slots.play.x, py = slots.play.y
-    const pd = decorDepthScale('play', decor.play, py, floor, bottom)
-    const footY = decorFootY('play', decor.play, py, floor, bottom)
-    const isWater = decor.play === '猫咪小水碗'
-    const isPillows = decor.play === '软糯抱枕堆'
-    const sy = clampFloorSpotY(isPillows ? py + 10 * pd : footY + 2)
-    const playDepth = floorDepthRatio(footY, floor, bottom)
-    const playSpot: RoomSpot = {
-      id: 'play',
-      kind: 'play',
-      x: isPillows ? px : px - 48 * pd,
-      y: sy,
-      scale: depthScale(playDepth),
-      preferPose: isWater ? 'drink' : isPillows ? 'nap' : 'play',
-      approach: isPillows ? 'jump' : 'walk',
-      faceDir: 1,
-      launchX: px - 48 * pd,
-      launchDepth: playDepth
-    }
-    spots.push(playSpot)
-    tapTargets.unshift({ spot: playSpot, rect: decorHitRect('play', decor.play, slots.play, roomW, floor, bottom) })
-  }
-
-  const rugDepth = floorDepthRatio(slots.rug.y, floor, bottom)
-  const rugSpot: RoomSpot = {
-    id: 'rug',
-    kind: 'rug',
-    x: slots.rug.x,
-    y: clampFloorSpotY(slots.rug.y + 4),
-    scale: depthScale(rugDepth),
-    preferPose: 'roll',
-    approach: 'walk',
-    faceDir: 1,
-    launchX: slots.rug.x,
-    launchDepth: rugDepth
-  }
-  spots.push(rugSpot)
-  const rugName = decor.rug ?? '猫爪圆地毯'
-  tapTargets.push({
-    spot: rugSpot,
-    rect: decorHitRect('rug', rugName, slots.rug, roomW, floor, bottom),
-    hit: wp => hitTestDecor(wp, 'rug', rugName, slots.rug, roomW, floor, bottom)
-  })
-
-  return {
-    roomW,
-    wy,
-    wh,
-    windowX,
-    treeX: furnitureAnchor.x,
-    treeY: furnitureAnchor.y,
-    treeScale,
-    basketX: furnitureAnchor.x,
-    basketY: furnitureAnchor.y,
-    basketScale,
-    slots,
-    spots,
-    tapTargets
-  }
+  return spot
 }
 
-function drawBasketFrontLip(c: Ctx, x: number, y: number, scale: number) {
-  c.save(); c.translate(x, y); c.scale(scale, scale)
-  c.beginPath()
-  c.moveTo(-31, 4); c.quadraticCurveTo(0, 16, 31, 4)
-  c.bezierCurveTo(27, 34, -27, 34, -31, 4)
-  c.fillStyle = '#DBB17F'; c.fill()
-  c.strokeStyle = '#B98F66'; c.lineWidth = 1.4
-  for (let i = -21; i <= 21; i += 7) {
-    c.beginPath(); c.moveTo(i, 9); c.quadraticCurveTo(i + 4, 15, i * .7, 22); c.stroke()
+function buildRoomLayout(h: number, floor: number, bottom: number, roomW: number, decor: Save['room'], fIdx: number, view: PlayroomView) {
+  const safeFloor = Math.max(0, Math.min(3, fIdx))
+  const diorama = dioramaRect(roomW, h)
+  const spec = ISO_FLOOR_SPECS[safeFloor]
+  const furniture = placeFurniture(decor, safeFloor, roomW, h, floor, bottom)
+  const spots = furniture.map(f => furnitureSpot(f, floor, bottom, diorama, spec.diamond))
+  const ws = spec.windowSpot
+  if (ws) {
+    // 仅观景层可上窗台。寻路仍在地面完成，起跳后再加上实际窗台高度。
+    const pt = isoToWorld(spec.diamond, ws.u, ws.v, diorama.w, diorama.h)
+    const launch = isoToWorld(spec.diamond, ws.u, ws.v + .24, diorama.w, diorama.h)
+    spots.unshift({ id: 'window', kind: 'window', x: diorama.x + pt.x, y: diorama.y + pt.y - view.sillRise,
+      rise: view.sillRise, scale: .42, preferPose: 'perch', approach: 'jump', faceDir: -1,
+      launchX: diorama.x + launch.x, launchDepth: .32 })
   }
-  c.beginPath(); c.moveTo(-27, 13); c.quadraticCurveTo(0, 26, 27, 13)
-  c.strokeStyle = '#BE9368'; c.lineWidth = 2; c.stroke()
-  c.restore()
+  // 只收集当前楼层已摆的实体，地毯与壁挂无需绕行；同一帧多只猫共享地板数据。
+  const obstacles = furniture.flatMap(f => f.support === 'floor' && f.iso?.radius ? [f.iso] : [])
+  const floorMap = {
+    // 未摆放的物品不能生成隐形障碍。
+    diamond: spec.diamond, box: diorama, obstacles,
+    key: [safeFloor, h, ...obstacles.map(o => o.name)].join('/')
+  }
+  return { diorama, spec, furniture, spots, floorMap }
 }
 
 function drawButterfly(c: Ctx, x: number, y: number, now: number) {
@@ -951,10 +472,10 @@ function drawBackArrowIcon(c: Ctx, cx: number, cy: number) {
   c.restore()
 }
 
-function drawFloorChevron(c: Ctx, cx: number, cy: number, dir: -1 | 1) {
+function drawFloorChevron(c: Ctx, cx: number, cy: number, dir: -1 | 1, color = '#966BA6') {
   c.save()
   c.translate(cx, cy)
-  c.strokeStyle = '#966BA6'
+  c.strokeStyle = color
   c.lineWidth = 2.1
   c.lineCap = 'round'
   c.lineJoin = 'round'
@@ -1051,522 +572,39 @@ function wallBadge(
   if (dot) { oval(c, cx + 14, cy - 13, 5, 5, '#FFFDFB'); oval(c, cx + 14, cy - 13, 3.6, 3.6, macaron.coral) }
 }
 
-function drawRoomBackdrop(
-  c: Ctx,
-  worldVis: Rect,
-  h: number,
-  floor: number,
-  bottom: number,
-  now: number,
-  decor: Save['room'],
-  layout: RoomLayout,
-  floorIndex: number,
-  scrollX: number,
-  _scrollY: number,
-  _zoom: number,
-  bgCoverBounds?: Rect
-) {
-  const sky = decor.wallpaper === '星空墙纸', pink = decor.wallpaper === '樱花墙纸'
-  const fIdx = Math.max(0, Math.min(3, floorIndex))
-  const roomBg = getTreehouseAsset(FLOOR_ROOM_ASSETS[fIdx])
-  const { roomW, slots } = layout
-
-  // 严格限制在房间基准框 (0..roomW, 0..h) 内的可见切片，绝不做上下/左右镜像拉伸
-  const visX0 = Math.max(0, worldVis.x - 10)
-  const visX1 = Math.min(roomW, worldVis.x + worldVis.w + 10)
-  const visY0 = Math.max(0, worldVis.y - 10)
-  const visY1 = Math.min(h, worldVis.y + worldVis.h + 10)
-
-  if (roomBg) {
-    // 缩放出框时严格锁定在 (0..roomW, 0..h)；满屏态遇刘海/安全区外扩时以踢脚线为锚点等比 cover 放大覆盖全屏，绝无拉伸或镜像。
-    const imgW = roomBg.naturalWidth || roomBg.width
-    const imgH = roomBg.naturalHeight || roomBg.height
-    let bgX = 0, bgY = 0, bgW = roomW, bgH = h
-    if (bgCoverBounds && imgW > 0 && imgH > 0) {
-      const baseRatio = FLOOR_BASEBOARD_RATIO[fIdx]
-      const anchorY = h * baseRatio
-      const aspect = imgW / imgH
-      const reachX0 = bgCoverBounds.x
-      const reachX1 = bgCoverBounds.x + bgCoverBounds.w
-      const reachY0 = bgCoverBounds.y
-      const reachY1 = bgCoverBounds.y + bgCoverBounds.h
-      const needH = Math.max(h, (anchorY - reachY0) / baseRatio, (reachY1 - anchorY) / (1 - baseRatio))
-      const needW = Math.max(roomW, reachX1 - reachX0)
-      bgH = Math.max(needH, needW / aspect)
-      bgW = bgH * aspect
-      bgY = anchorY - baseRatio * bgH
-      bgX = Math.max(reachX1 - bgW, Math.min(reachX0, (roomW - bgW) * 0.5))
-    }
-    const drawX0 = Math.max(bgX, worldVis.x - 10)
-    const drawX1 = Math.min(bgX + bgW, worldVis.x + worldVis.w + 10)
-    const drawY0 = Math.max(bgY, worldVis.y - 10)
-    const drawY1 = Math.min(bgY + bgH, worldVis.y + worldVis.h + 10)
-    if (drawX1 > drawX0 && drawY1 > drawY0) {
-      const sx0 = ((drawX0 - bgX) / bgW) * imgW
-      const sw = Math.min(imgW - sx0, ((drawX1 - drawX0) / bgW) * imgW)
-      const sy0 = ((drawY0 - bgY) / bgH) * imgH
-      const sh = Math.min(imgH - sy0, ((drawY1 - drawY0) / bgH) * imgH)
-      if (sw > 0 && sh > 0) {
-        c.drawImage(roomBg, sx0, sy0, sw, sh, drawX0, drawY0, drawX1 - drawX0, drawY1 - drawY0)
-      }
-    }
-
-    if (decor.wallpaper && visX1 > visX0) {
-      c.save()
-      c.fillStyle = sky ? 'rgba(138,172,214,.26)' : 'rgba(248,196,208,.26)'
-      c.fillRect(visX0, visY0, visX1 - visX0, Math.max(0, floor - visY0))
-      const startCol = Math.max(0, Math.floor((visX0 - 48) / 64))
-      const endCol = Math.ceil((visX1 + 48) / 64)
-      for (let y = 118, row = 0; y < floor - 18; y += 46, row++) {
-        if (y < visY0 - 24 || y > visY1 + 24) continue
-        const rowShift = (row % 2) * 26
-        for (let col = startCol; col <= endCol; col++) {
-          const x = 28 + rowShift + col * 64
-          if (x < 20 || x > roomW - 20) continue
-          if (Math.abs(x - layout.windowX) < 88 && y > layout.wy - 10 && y < layout.wy + layout.wh + 14) continue
-          wallMotif(c, decor.wallpaper, x, y)
-        }
-      }
-      c.restore()
-    }
-  } else {
-    // 矢量暖木宽房兜底（单测或首帧加载前，同样严格锁定在 0..roomW, 0..h 画框内）
-    const floorWallTop = fIdx === 2 ? '#FAE7CA' : fIdx === 3 ? '#FBF0D9' : '#FCEFD7'
-    c.fillStyle = enamel(c, 0, floor, sky ? '#A8BFD6' : pink ? '#F5D6D6' : floorWallTop, sky ? '#E1E8EB' : pink ? '#FCE9DC' : '#F3D8B2')
-    c.fillRect(0, 0, roomW, floor)
-    const startStripe = Math.max(14, Math.floor(visX0 / 32) * 32 + 14)
-    for (let x = startStripe; x < Math.min(roomW, visX1 + 16); x += 32) {
-      c.fillStyle = 'rgba(255,255,247,.22)'; c.fillRect(x, 0, 2, floor)
-    }
-    if (decor.wallpaper) {
-      const startCol = Math.max(0, Math.floor((visX0 - 40) / 56))
-      const endCol = Math.ceil((visX1 + 40) / 56)
-      for (let y = 114, row = 0; y < floor - 10; y += 38, row++) {
-        const rowShift = (row % 2) * 22
-        for (let col = startCol; col <= endCol; col++) {
-          const x = 16 + rowShift + col * 56
-          if (x >= 10 && x <= roomW - 12) wallMotif(c, decor.wallpaper, x, y)
-        }
-      }
-    }
-    c.fillStyle = enamel(c, floor, Math.max(40, h - floor), '#DFB68B', '#EBC9A2')
-    c.fillRect(0, floor, roomW, h - floor)
-    box(c, 0, floor - 8, roomW, 8, 2, '#C29772')
-
-    // 仅无原画矢量兜底时绘制踢脚线接触影；真实水彩原画自带自然踢脚线阴影，避免横穿楼梯栏杆产生生硬横带
-    if (visX1 > visX0) {
-      const seamGrad = c.createLinearGradient(0, floor - 3, 0, floor + 26)
-      seamGrad.addColorStop(0, 'rgba(84,52,28,.18)')
-      seamGrad.addColorStop(0.45, 'rgba(98,64,36,.07)')
-      seamGrad.addColorStop(1, 'rgba(98,64,36,0)')
-      c.fillStyle = seamGrad
-      c.fillRect(visX0, floor - 3, visX1 - visX0, 29)
-    }
-
-    const { wy, wh, windowX } = layout
-    if (windowX + 76 >= visX0 && windowX - 76 <= visX1) {
-      raised(c, { x: windowX - 60, y: wy, w: 120, h: wh }, 12, '#DFC7A7', '#BD9876', '#AC8568', 3)
-      box(c, windowX - 54, wy + 6, 108, wh - 12, 8, enamel(c, wy, wh, '#B7DBDA', '#F9E6BA'))
-      oval(c, windowX + 24, wy + 22, 10, 10, '#FFF2C6')
-      c.fillStyle = '#FAE6C7'; c.fillRect(windowX - 2, wy + 6, 4, wh - 12); c.fillRect(windowX - 53, wy + wh * .54, 105, 4)
-      raised(c, { x: windowX - 66, y: wy + wh - 3, w: 132, h: 9 }, 4, '#EED6B4', '#CFA77E', '#A9815F', 2.5)
+// 全景与单层共用静止的家具原画，互动反馈只附着在猫或独立的星光上。
+function drawFurniture(c: Ctx, f: PlacedFurniture, roomH: number) {
+  const { item, w, h, x, y } = f
+  const vines = item.name === '悬挂藤蔓与盆栽'
+  if (f.support === 'floor' || f.support === 'rug') {
+    drawGroundedShadow(c, x, f.footY, w * 0.42, Math.min(h * 0.09, w * 0.12))
+  } else if (f.support === 'wall') {
+    drawWallShadow(c, x, y, w * 0.44, h * 0.4)
+  }
+  if (f.support === 'beam' || vines) {
+    const beamY = roomH * (vines ? 0.25 : item.slot === 'lamp' ? 0.035 : 0.15)
+    c.strokeStyle = '#A48664'
+    c.lineWidth = Math.max(0.65, roomH * 0.0024)
+    const ends = vines ? [-0.25, 0.26] : [0]
+    for (const dx of ends) {
+      c.beginPath(); c.moveTo(f.x + w * dx, beamY); c.lineTo(x + w * dx, y - h / 2 + 1); c.stroke()
     }
   }
-
-  // 2.5D 景深微视差氛围层（窗外体积光束 + 顶梁轻影 + 双层微光浮尘；完全零 shadowBlur，保持 60 FPS）
-  drawFloorThemeAccents(c, fIdx, roomW, h, floor, bottom, now, visX0, visX1, visY0, visY1, scrollX, !!roomBg)
-
-  // 墙面装扮（墙饰 + 挂画/壁挂，视口裁剪）
-  if (decor.decor && isWallDecor('decor', decor.decor)) {
-    const wideWall = decor.decor === '彩旗吊灯' || decor.decor === '暖黄星星灯'
-    if (wideWall || (slots.decor.x >= visX0 - 80 && slots.decor.x <= visX1 + 80)) {
-      drawWallSlot(c, decor.decor, slots.decor.x, slots.decor.y, roomW)
-    }
+  if (item.slot === 'lamp' || vines || item.name === '编织猫吊床') {
+    const lamp = item.slot === 'lamp'
+    drawSoftEllipseGradient(c, x, y + h * 0.12, w * 0.9, h * 0.67,
+      lamp ? 'rgba(255,219,134,.62)' : 'rgba(255,224,165,.16)', 'rgba(255,231,168,.09)', 'rgba(255,231,168,0)')
   }
-  if (decor.wallArt) {
-    if (slots.wallArt.x >= visX0 - 96 && slots.wallArt.x <= visX1 + 96) {
-      drawWallSlot(c, decor.wallArt, slots.wallArt.x, slots.wallArt.y, roomW)
-    }
-  }
-
-  // 地毯（随纵深透视缩放与压扁 + 边缘贴地接触影，视口裁剪）
-  const { rw, rh, halfW } = rugDimensions(slots.rug.y, floor, bottom)
-  if (slots.rug.x >= visX0 - halfW - 20 && slots.rug.x <= visX1 + halfW + 20) {
-    if (decor.rug) {
-      drawRugSlot(c, decor.rug, slots.rug.x, slots.rug.y, rw, rh)
-    } else if (!roomBg) {
-      oval(c, slots.rug.x, slots.rug.y + 3, rw, rh, '#BD947D')
-      oval(c, slots.rug.x, slots.rug.y, rw, rh, '#E5B8A0')
-    }
-  }
-}
-
-function drawFloorThemeAccents(
-  c: Ctx,
-  fIdx: number,
-  roomW: number,
-  h: number,
-  floor: number,
-  bottom: number,
-  now: number,
-  visX0: number,
-  visX1: number,
-  visY0: number,
-  visY1: number,
-  scrollX: number,
-  hasRoomBg: boolean
-) {
-  c.save()
-  c.lineJoin = 'round'
-  c.lineCap = 'round'
-  const camOffset = scrollX - roomW * 0.35
-  const beamParallax = camOffset * 0.055
-  const midDustParallax = camOffset * 0.095
-  const nearParallax = -camOffset * 0.045
-  const breath = 0.88 + 0.12 * Math.sin(now / 2400 + fIdx)
-
-  // 1) 窗外远景柔和体积光束（横向滑房时产生轻微 2.5D 景深视差，不偏移任何家具/猫咪坐标）
-  const winList = FLOOR_SUN_WINDOWS[fIdx] ?? FLOOR_SUN_WINDOWS[0]
-  const isNight = fIdx === 3
-  const isSakura = fIdx === 2
-  const beamTopY = Math.round(h * 0.36)
-  const beamBotY = Math.min(h, bottom + 14)
-  for (const wnx of winList) {
-    const wx = Math.round(roomW * wnx) + beamParallax
-    if (wx < visX0 - 220 || wx > visX1 + 220) continue
-    const slant = fIdx === 1 ? 36 : fIdx === 2 ? 54 : fIdx === 3 ? 16 : 24
-    const topHalf = isNight ? 112 : 68
-    const botHalf = isNight ? 176 : 128
-    const beam = c.createLinearGradient(wx, beamTopY, wx + slant, beamBotY)
-    if (isNight) {
-      beam.addColorStop(0, `rgba(218,224,255,${(0.13 * breath).toFixed(3)})`)
-      beam.addColorStop(0.55, `rgba(255,244,214,${(0.08 * breath).toFixed(3)})`)
-      beam.addColorStop(1, 'rgba(255,244,214,0)')
-    } else if (isSakura) {
-      beam.addColorStop(0, `rgba(255,232,226,${(0.16 * breath).toFixed(3)})`)
-      beam.addColorStop(0.58, `rgba(255,240,204,${(0.09 * breath).toFixed(3)})`)
-      beam.addColorStop(1, 'rgba(255,240,204,0)')
-    } else {
-      beam.addColorStop(0, `rgba(255,244,202,${(0.17 * breath).toFixed(3)})`)
-      beam.addColorStop(0.60, `rgba(255,240,192,${(0.08 * breath).toFixed(3)})`)
-      beam.addColorStop(1, 'rgba(255,240,192,0)')
-    }
-    c.fillStyle = beam
-    c.beginPath()
-    c.moveTo(wx - topHalf, beamTopY)
-    c.lineTo(wx + topHalf, beamTopY)
-    c.lineTo(wx + slant + botHalf, beamBotY)
-    c.lineTo(wx + slant - botHalf, beamBotY)
-    c.closePath()
-    c.fill()
-  }
-
-  // 2) 顶梁近景暖木柔影（微反向视差，增强室内挑高立体感）
-  const beamShadeH = Math.max(28, Math.round(h * 0.055))
-  const topGrad = c.createLinearGradient(0, 0, 0, beamShadeH)
-  topGrad.addColorStop(0, 'rgba(92,58,34,.14)')
-  topGrad.addColorStop(1, 'rgba(92,58,34,0)')
-  c.fillStyle = topGrad
-  c.fillRect(visX0, 0, visX1 - visX0, beamShadeH)
-
-  // 3) 4F 星空顶梁微闪星辰 + 3F 飘落淡樱柔光点
-  if (isNight) {
-    for (const [nx, nyRatio, r] of [[0.35, 0.14, 4.2], [0.45, 0.125, 3.4], [0.55, 0.125, 3.4], [0.65, 0.14, 4.2], [0.84, 0.18, 3.8]] as const) {
-      const sx = Math.round(roomW * nx) + nearParallax * 0.45
-      if (sx < visX0 - 20 || sx > visX1 + 20) continue
-      const sy = Math.round(h * nyRatio)
-      const tw = 0.55 + 0.45 * Math.sin(now / 850 + nx * 12)
-      c.globalAlpha = tw
-      sparkle(c, sx, sy, r, '#FFE89B')
-    }
-    c.globalAlpha = 1
-  }
-
-  // 4) 中景与前景双层阳光浮尘（不同视差速率，营造通透空气感）
-  const dustSpanY = Math.max(120, bottom - Math.round(h * 0.22))
-  for (let i = 0; i < 12; i++) {
-    const isNear = i % 3 === 0
-    const pShift = isNear ? nearParallax : midDustParallax
-    const mx = 74 + i * Math.round((roomW - 148) / 11) + pShift + Math.sin(now / (isNear ? 960 : 1240) + i * 1.9) * (isNear ? 16 : 11)
-    if (mx < visX0 - 16 || mx > visX1 + 16) continue
-    const my = Math.round(h * 0.18) + ((i * 62 + now / (isNear ? 34 : 46)) % dustSpanY)
-    if (my < visY0 - 16 || my > visY1 + 16) continue
-    const r = isNear ? 3.8 : 2.8
-    oval(c, mx, my, r, r, isSakura && isNear ? 'rgba(255,222,232,.46)' : 'rgba(255,246,204,.42)')
-    sparkle(c, mx, my, r * 0.72, isNight ? 'rgba(232,240,255,.82)' : 'rgba(255,252,232,.80)')
-  }
-
-  // 兜底无原画时保留轻微地面装饰点缀
-  if (!hasRoomBg && fIdx === 0) {
-    const doorX = Math.round(roomW * 0.14)
-    if (doorX >= visX0 - 70 && doorX <= visX1 + 70) {
-      oval(c, doorX + 2, floor + 26, 48, 13, 'rgba(98,64,36,.14)')
-      oval(c, doorX, floor + 23, 46, 12, '#E8C59B')
-    }
-  }
-  c.restore()
-}
-
-function drawWallSlot(c: Ctx, name: string, x: number, y: number, roomW: number) {
-  if (name === '彩旗吊灯') {
-    roomArt(c, name, x, y, roomW / 96, 1.8)
-  } else if (name === '暖黄星星灯') {
-    roomArt(c, name, x, y, 3.2, 1.45)
-  } else {
-    const s = name === '墙面猫咪跳板' ? 1.24
-      : name === '星月手绘挂毯' ? 1.12
-      : name === '猫咪食谱挂画' || name === '羽毛捕梦网' ? 1.04
-      : name === '墙面小搁板' ? 1.02
-      : name === '小门花环' ? 0.94
-      : 0.86
-    const sw = name === '墙面猫咪跳板' ? 50 : name === '墙面小搁板' ? 42 : 30
-    const sh = name === '星月手绘挂毯' || name === '羽毛捕梦网' ? 38 : name === '墙面小搁板' ? 16 : 28
-    drawWallShadow(c, x, y + 6, sw, sh, 0)
-    roomArt(c, name, x, y, s, s)
-  }
-}
-
-function drawRugSlot(c: Ctx, name: string, x: number, y: number, rw: number, rh: number) {
-  c.save()
-  c.translate(x + 1.5, y + 2.6)
-  // 双层贴地边缘接触影：紧贴地毯外轮廓与底部，平铺木地板零浮空感
-  drawSoftEllipseGradient(
-    c,
-    0,
-    0,
-    rw * 1.01,
-    rh * 0.98,
-    'rgba(84,52,28,.22)',
-    'rgba(98,64,36,.12)',
-    'rgba(98,64,36,0)'
-  )
-  drawSoftEllipseGradient(
-    c,
-    0,
-    0.8,
-    rw * 0.94,
-    rh * 0.88,
-    'rgba(62,36,18,.18)',
-    'rgba(62,36,18,.08)',
-    'rgba(62,36,18,0)'
-  )
-  c.restore()
-  // 全部 5 款地毯均已水彩 PNG 化，按真实 2.5D 透视压扁比例平铺于木地板上
-  roomArt(c, name, x, y, rw / 42.5, rh / 31.5)
-}
-
-function drawStandingDecor(
-  c: Ctx,
-  slot: RoomSlot,
-  name: string,
-  x: number,
-  y: number,
-  floor: number,
-  bottom: number,
-  basketSway: number,
-  now = 0
-) {
-  const spec = standingDecorSpec(slot, name)
-  const depth = decorDepthScale(slot, name, y, floor, bottom)
-  const shadowDx = (spec.shadowDx ?? 0) * depth
-
-  if (spec.hanging) {
-    const bx = x + basketSway, by = y
-    const beamY = Math.round(floor * 0.19)
-    drawGroundedShadow(c, bx, Math.max(floor + 24, y + spec.footOff * depth), spec.shadowRx * depth, spec.shadowRy * depth, 6)
-    c.strokeStyle = '#9D7552'; c.lineWidth = 2.2
-    if (name === '编织吊床') {
-      c.beginPath(); c.moveTo(x - 46 * depth, beamY); c.lineTo(bx - 42 * depth, by - 22 * depth); c.stroke()
-      c.beginPath(); c.moveTo(x + 46 * depth, beamY); c.lineTo(bx + 42 * depth, by - 22 * depth); c.stroke()
-    } else {
-      c.beginPath(); c.moveTo(x, beamY); c.lineTo(bx, by - 58 * depth); c.stroke()
-    }
-    roomArt(c, name, bx, by, spec.baseScale * depth, spec.baseScale * depth)
-    return
-  }
-
-  const scale = spec.baseScale * depth
-  drawGroundedShadow(c, x + shadowDx, y + spec.footOff * depth, spec.shadowRx * depth, spec.shadowRy * depth, 0)
-
-  if (slot === 'lamp') {
-    const isPlanet = name === '星球玻璃夜灯'
-    // 柔和动态暖光晕（替代高开销 shadowBlur，氛围治愈且保持 60 FPS）
-    const glowY = y - (isPlanet ? 8 : 26) * depth
-    const pulse = 0.94 + 0.08 * Math.sin(now / 1100)
-    const glowR = (isPlanet ? 52 : 62) * depth * pulse
-    const glow = c.createRadialGradient(x, glowY, 6, x, glowY, glowR)
-    glow.addColorStop(0, name === '彩球氛围落地灯' ? 'rgba(255,232,196,.46)' : 'rgba(255,232,158,.48)')
-    glow.addColorStop(0.55, 'rgba(255,232,168,.18)')
-    glow.addColorStop(1, 'rgba(255,232,168,0)')
-    c.fillStyle = glow
-    c.fillRect(x - glowR, glowY - glowR, glowR * 2, glowR * 2)
-  }
-
-  roomArt(c, name, x, y, scale, scale)
-}
-
-function decorFootY(slot: RoomSlot, name: string, y: number, floor: number, bottom: number): number {
-  const spec = standingDecorSpec(slot, name)
-  const d = decorDepthScale(slot, name, y, floor, bottom)
-  return y + spec.footOff * d
-}
-
-function decorHitRect(slot: RoomSlot, name: string, anchor: SlotAnchor, roomW: number, floor: number, bottom: number): Rect {
-  const { x, y } = anchor
-  if (slot === 'rug') {
-    const { halfW, halfH } = rugDimensions(y, floor, bottom)
-    return { x: x - halfW * 0.96, y: y - halfH * 1.12, w: halfW * 1.92, h: halfH * 2.24 }
-  }
-  if (slot === 'decor' && (name === '彩旗吊灯' || name === '暖黄星星灯')) {
-    return { x: Math.max(40, x - roomW * 0.22), y: y - 30, w: Math.min(roomW * 0.44, 260), h: 66 }
-  }
-  if (isWallDecor(slot, name)) {
-    return { x: x - 50, y: y - 44, w: 100, h: 88 }
-  }
-  const d = decorDepthScale(slot, name, y, floor, bottom)
-  if (slot === 'furniture') {
-    return { x: x - 56 * d, y: y - 66 * d, w: 112 * d, h: 130 * d }
-  }
-  if (slot === 'lamp') {
-    return { x: x - 44 * d, y: y - 64 * d, w: 88 * d, h: 124 * d }
-  }
-  if (slot === 'cabinet' || slot === 'table') {
-    return { x: x - 54 * d, y: y - 54 * d, w: 108 * d, h: 108 * d }
-  }
-  return { x: x - 48 * d, y: y - 44 * d, w: 96 * d, h: 88 * d }
-}
-
-function hitTestDecor(
-  wp: Point,
-  slot: RoomSlot,
-  name: string,
-  anchor: SlotAnchor,
-  roomW: number,
-  floor: number,
-  bottom: number,
-  pad = 0
-): boolean {
-  const lx = wp.x - anchor.x
-  const ly = wp.y - anchor.y
-
-  if (slot === 'rug') {
-    const { rw, rh } = rugDimensions(anchor.y, floor, bottom)
-    if (name === '彩虹编织毯') {
-      const rx = rw * 1.02 + pad
-      const ry = rh * 1.16 + pad
-      return Math.abs(lx) <= rx && Math.abs(ly) <= ry
-    }
-    const rx = rw * 1.04 + pad
-    const ry = rh * (name === '向日葵毯' ? 1.32 : 1.18) + pad
-    return (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry) <= 1
-  }
-
-  const rect = decorHitRect(slot, name, anchor, roomW, floor, bottom)
-  return inside(wp, { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 })
+  const source = roomArtSize(item.name)
+  roomArt(c, item.name, x, y, w / source.w, h / source.h)
 }
 
 function decorateBtnForFloor(rect: Rect): Rect {
   return { x: rect.x + rect.w - 48, y: rect.y + 4, w: 42, h: 19 }
 }
 
-function drawHouseFloorDecor(
-  c: Ctx,
-  rect: Rect,
-  floorIndex: number,
-  ownerLabel: string,
-  decor: Save['room'],
-  now: number,
-  pressed: boolean,
-  decoratePressed: boolean,
-  backY: number,
-  walkY: number,
-  _stairSide: 'left' | 'right'
-) {
+function drawHouseFloorLabel(c: Ctx, rect: Rect, ownerLabel: string, pressed: boolean, decoratePressed: boolean) {
   const { x, y, w, h } = rect
-  const wallH = Math.max(24, backY - y)
-  const sky = decor.wallpaper === '星空墙纸'
-
-  // 1) 本层独立墙纸柔光与花纹（裁剪在房间背墙内）
-  if (decor.wallpaper) {
-    c.save()
-    c.beginPath()
-    roundedPath(c, x + 6, y + 4, w - 12, wallH - 4, 6)
-    c.clip()
-    c.fillStyle = sky ? 'rgba(140,178,224,.30)' : 'rgba(250,192,206,.30)'
-    c.fillRect(x + 6, y + 4, w - 12, wallH - 4)
-    for (let wy = y + 14, row = 0; wy < backY - 6; wy += 24, row++) {
-      for (let wx = x + 16 + (row % 2) * 16; wx < x + w - 14; wx += 36) {
-        wallMotif(c, decor.wallpaper, wx, wy)
-      }
-    }
-    c.restore()
-  }
-
-  // 2) 本层全部 11 个装扮槽微缩呈现（严格按四层树屋原画避让楼梯与地洞护栏，错落不重叠）
-  const fIdx = Math.max(0, Math.min(3, floorIndex))
-  const zone = [
-    // 1F：右楼梯，左宽敞区 [0.08..0.55]
-    { back: [0.10, 0.21, 0.34, 0.48], mid: [0.28, 0.44], front: [0.16, 0.50], wall: [0.22, 0.40] },
-    // 2F：左楼梯 + 右前洞口护栏，中右区 [0.43..0.88]
-    { back: [0.85, 0.46, 0.59, 0.74], mid: [0.56, 0.64], front: [0.47, 0.64], wall: [0.56, 0.74] },
-    // 3F：左前洞口护栏 + 右楼梯，中后区 [0.14..0.57]
-    { back: [0.12, 0.25, 0.40, 0.54], mid: [0.45, 0.37], front: [0.36, 0.53], wall: [0.30, 0.48] },
-    // 4F：右洞口护栏 + 居中阁楼窗，左中区 [0.08..0.60]
-    { back: [0.11, 0.23, 0.37, 0.53], mid: [0.35, 0.24], front: [0.16, 0.50], wall: [0.22, 0.60] }
-  ][fIdx]
-
-  if (decor.decor === '彩旗吊灯') {
-    roomArt(c, decor.decor, x + w * 0.5, y + 12, 2.2, 0.78)
-  } else if (decor.decor === '暖黄星星灯') {
-    roomArt(c, decor.decor, x + w * 0.5, y + 14, 1.45, 0.72)
-  } else if (decor.decor && decor.decor !== '花架绿植') {
-    roomArt(c, decor.decor, x + w * zone.wall[0], y + wallH * 0.50, 0.30)
-  }
-  if (decor.wallArt) {
-    roomArt(c, decor.wallArt, x + w * zone.wall[1], y + wallH * 0.50, 0.34)
-  }
-  if (decor.rug) {
-    const rugX = x + w * zone.mid[0]
-    if (decor.rug === '星月云朵地毯') {
-      roomArt(c, decor.rug, rugX, walkY + 3, 0.90, 0.30)
-    } else {
-      roomArt(c, decor.rug, rugX, walkY + 3, 0.94, 0.24)
-    }
-  }
-  if (decor.lamp) {
-    const lx = x + w * zone.back[0]
-    oval(c, lx, backY - 11, 13, 13, 'rgba(255,232,158,.38)')
-    roomArt(c, decor.lamp, lx, backY - 5, 0.34)
-  }
-  if (decor.plant) {
-    roomArt(c, decor.plant, x + w * zone.back[1], backY - 1, 0.28)
-  }
-  if (decor.decor === '花架绿植') {
-    roomArt(c, decor.decor, x + w * ((zone.back[1] + zone.back[2]) * 0.5), backY - 2, 0.34)
-  }
-  if (decor.cabinet) {
-    roomArt(c, decor.cabinet, x + w * zone.back[2], backY - 5, 0.34)
-  }
-  if (decor.furniture === '木质猫爬架' || decor.furniture === '原木猫爬架' || decor.furniture === '观星望远镜' || decor.furniture === '猫粮收纳推车') {
-    roomArt(c, decor.furniture, x + w * zone.back[3], backY - 6, decor.furniture === '原木猫爬架' ? 0.48 : 0.42)
-  }
-  if (decor.furniture === '暖阳吊篮' || decor.furniture === '编织吊床') {
-    const fx = x + w * zone.back[3]
-    const sway = Math.sin(now / 1200 + floorIndex) * 2
-    c.beginPath(); c.moveTo(fx, y + 2); c.lineTo(fx + sway, backY - 22)
-    c.strokeStyle = '#AC8762'; c.lineWidth = 1.4; c.stroke()
-    roomArt(c, decor.furniture, fx + sway, backY - 4, 0.40)
-  }
-  if (decor.table) {
-    roomArt(c, decor.table, x + w * zone.mid[1], walkY - 2, 0.32)
-  }
-  if (decor.bed) {
-    roomArt(c, decor.bed, x + w * zone.front[0], walkY + 2, 0.34)
-  }
-  if (decor.play) {
-    roomArt(c, decor.play, x + w * zone.front[1], walkY + 3, 0.30)
-  }
-
   // 按下反馈轻高光
   if (pressed) {
     box(c, x + 2, y + 2, w - 4, h - 4, 8, 'rgba(255,250,235,.22)')
@@ -1598,55 +636,6 @@ function drawMacaronBloom(c: Ctx, cx: number, cy: number, r: number, color: stri
   c.fillStyle = g
   c.fillRect(cx - r, cy - r, r * 2, r * 2)
   c.restore()
-}
-
-// 柔和梦幻粉奶香芋水彩纸纹渐变底衬（与主页图鉴/猫耳树屋统一，缩放露出画框留白时治愈通透）
-function drawRoomCanvasBackdrop(c: Ctx, bounds: Rect, h: number) {
-  const { x, y, w, h: bh } = bounds
-  const g = c.createLinearGradient(0, y, 0, y + bh)
-  g.addColorStop(0, '#FDEFF4')
-  g.addColorStop(0.30, '#F7ECFA')
-  g.addColorStop(0.65, '#FFF6EE')
-  g.addColorStop(1, '#FCE7EE')
-  c.fillStyle = g
-  c.fillRect(x, y, w, bh)
-
-  // 极淡柔焦水彩光晕
-  drawMacaronBloom(c, x + w * 0.16, y + bh * 0.14, 152, '#FFFBF6', 0.56)
-  drawMacaronBloom(c, x + w * 0.86, y + bh * 0.22, 146, '#EFE4FA', 0.44)
-  drawMacaronBloom(c, x + w * 0.20, y + bh * 0.82, 156, '#FFEAD9', 0.42)
-  drawMacaronBloom(c, x + w * 0.84, y + bh * 0.86, 160, '#FCDCEB', 0.46)
-
-  // 几颗淡粉迷你猫爪印暗纹（落在上下留白与侧边，缩放露框时自然点缀）
-  const paws = [
-    [42, Math.max(66, h * 0.10), -0.24, 15],
-    [346, Math.max(88, h * 0.13), 0.22, 14],
-    [196, Math.max(118, h * 0.15), -0.14, 13],
-    [46, h - Math.max(86, h * 0.12), 0.20, 15],
-    [344, h - Math.max(76, h * 0.11), -0.22, 14],
-    [214, h - Math.max(64, h * 0.08), 0.16, 13]
-  ] as const
-  for (const [px, py, rot, sz] of paws) {
-    c.save()
-    c.translate(px, py)
-    c.rotate(rot)
-    icon(c, 'paw', 0, 0, sz, 'rgba(225,168,190,.16)')
-    c.restore()
-  }
-
-  // 柔光奶油白与淡金小星光点缀
-  const stars = [
-    [98, Math.max(74, h * 0.11), 3.6, true],
-    [288, Math.max(68, h * 0.10), 3.2, false],
-    [34, Math.round(h * 0.17), 2.8, false],
-    [356, Math.round(h * 0.18), 3.0, true],
-    [104, h - Math.max(72, h * 0.09), 3.2, false],
-    [292, h - Math.max(92, h * 0.12), 3.8, true],
-    [172, h - Math.max(106, h * 0.14), 2.8, false]
-  ] as const
-  for (const [sx, sy, sr, gold] of stars) {
-    sparkle(c, sx, sy, sr, gold ? 'rgba(252,224,116,.58)' : 'rgba(255,255,255,.84)')
-  }
 }
 
 function drawMiniPaw(c: Ctx, x: number, y: number, rx: number, ry: number) {
@@ -1681,7 +670,6 @@ export class CatHomeScene {
     sticky?: boolean
   }
   guideStep = 0
-  roomFlash = -Infinity
 
   // 聚焦居中猫咪与底部快捷喂食/陪玩托盘状态
   quickTrayMode: QuickTrayMode = 'none'
@@ -1692,37 +680,43 @@ export class CatHomeScene {
   catSpotlight?: {
     catId: string
     since: number
-    fromX: number
-    fromFeetY: number
     fromScale: number
-    targetX: number
-    targetFeetY: number
     targetScale: number
-    targetDepth: number
     active: boolean
   }
   private happyFullToggle = new Map<string, number>()
 
-  // 全景上下滑动状态 + 单层超宽房左右/上下滑动与镜头缩放状态
+  // 全景独立上下滚动，单层共用环视和俯仰。
   scrollY = 0
   private scrollVel = 0
   private scrollAt = 0
-  roomZoom = 1
+  roomZoom = ROOM_DEFAULT_ZOOM
   roomScrollX = 0
   roomScrollY = 0
-  private roomScrollVel = 0
-  private roomScrollVelY = 0
-  private roomScrollAt = 0
-  private roomScrollTarget?: number
-  private roomScrollTargetY?: number
+  // 四层共用环视镜头，松手保留构图，切换楼层重置。
+  private roomYaw = 0
+  private roomTilt = 0
+  private orbitHintUntil = 0
+  private roomCache?: { key: string; canvas: OffscreenCanvasLike; atlas: HTMLImageElement }
+  // 记录最近一帧实际镜头，触摸、家具和猫的命中必须反解同一组偏移。
+  private camera = { z: 1, x: 0, y: 0 }
+  private focusAmount = 0
+  private focusOffset = { x: 0, y: 0 }
+  private frameAt = 0
   private roomNeedsCenter = true
+  // 手动环视接管特写构图，退出特写后才恢复跟随。
+  private holdFraming = false
+  private orbitResetAnim?: { since: number; fromYaw: number; fromTilt: number }
+  private placementSpark?: { slot: RoomSlot; since: number }
 
   private walks = new Map<string, CatRoam>()
   private towerWalks = new Map<string, CatTowerRoam>()
+  private towerElevator = new TowerElevator()
   private cameraAt = 0
   private focusFrom = new Map<string, number>()
 
-  constructor(readonly save: Save, private readonly enteredAt: number, readonly fromPuzzle = false) {
+  constructor(readonly save: Save, private readonly enteredAt: number, readonly fromPuzzle = false,
+    private createCanvas?: PlatformAdapter['createCanvas']) {
     if (!save.tutorials.homeGuideDone) this.guideStep = 1
     this.syncActiveFloor()
   }
@@ -1784,12 +778,6 @@ export class CatHomeScene {
 
   backpackTop(h: number): number {
     return this.backpackRect(h).y
-  }
-
-  private zoomBarY(h: number): number {
-    if (this.backpackOpen) return Math.max(88, this.backpackRect(h).y - 38)
-    if (this.quickTrayOpen) return Math.max(88, this.quickTrayRect(h).y - 38)
-    return h - 48
   }
 
   private quickTraySlideY(now?: number): number {
@@ -1884,6 +872,7 @@ export class CatHomeScene {
   }
 
   clearCatFocus() {
+    this.holdFraming = false
     this.catSpotlight = undefined
     this.closeQuickTray()
     if (this.feedback?.sticky) {
@@ -1980,16 +969,16 @@ export class CatHomeScene {
     }
   }
 
-  // 四层贴纸小屋自适应取景框（兼顾 390×667 与 390×844，四层完整可见零裁切、无需滚动）
+  // 2.5D 加高四层猫屋自适应取景框（兼顾 390×667 与 390×844，左侧外梯与右侧滑轮吊篮 100% 完整可见零裁切）
   private overviewMetrics(h: number) {
     const floors = this.floorCount
     const viewTop = OVERVIEW_TOP
     const viewBottom = h - 4
-    const imgH = Math.min(h - 6, 780)
-    const imgW = Math.min(436, imgH * (9 / 16))
+    const imgH = Math.min(h - 14, 738)
+    const imgW = Math.min(410, imgH * (9 / 16))
     const finalH = imgW * (16 / 9)
     const imgX = (390 - imgW) / 2
-    const imgY = Math.max(4, (h - finalH) / 2 + 12)
+    const imgY = Math.max(4, Math.min(42, (h - finalH) * 0.52))
     const toX = (nx: number) => imgX + nx * imgW
     const toY = (ny: number) => imgY + ny * finalH
     const floorRect = (f: number): Rect => {
@@ -2019,9 +1008,9 @@ export class CatHomeScene {
     this.scrollAt = Date.now()
   }
 
-  roomWidth(h: number): number {
-    // 严格保持 1152×720（1.6:1）原画横纵比（844h 下宽 1350px，任意逻辑高度零拉伸变形）
-    return Math.round(h * (1152 / 720))
+  roomWidth(_h: number): number {
+    // 环视只改变投影，四层都沿用同一逻辑宽度。
+    return 390
   }
 
   private roomScrollBounds(h: number, z = this.roomZoom) {
@@ -2042,11 +1031,11 @@ export class CatHomeScene {
 
   private ensureRoomScroll(h: number) {
     if (this.roomNeedsCenter) {
-      this.roomZoom = 1
-      const b0 = this.roomScrollBounds(h, 1)
-      // 进房默认落在左偏中区（约 14% 处），既能立即看到猫咪、猫窝与窗景，又左右留足超大探索空间。
-      this.roomScrollX = Math.round(b0.maxX * 0.14)
-      this.roomScrollY = 0
+      this.roomZoom = ROOM_DEFAULT_ZOOM
+      const b0 = this.roomScrollBounds(h, ROOM_DEFAULT_ZOOM)
+      // 进房默认全屏竖版 100% 居中展示，完整呈现 2.5D 立体房间与全部 7 件家具。
+      this.roomScrollX = Math.round((b0.minX + b0.maxX) * 0.5)
+      this.roomScrollY = b0.minY
       this.roomNeedsCenter = false
     }
     const b = this.roomScrollBounds(h)
@@ -2057,16 +1046,16 @@ export class CatHomeScene {
   screenToWorld(p: Point, h: number): Point {
     this.ensureRoomScroll(h)
     return {
-      x: p.x / this.roomZoom + this.roomScrollX,
-      y: p.y / this.roomZoom + this.roomScrollY
+      x: p.x / this.camera.z + this.camera.x,
+      y: p.y / this.camera.z + this.camera.y
     }
   }
 
   worldToScreen(wx: number, wy: number, h: number): Point {
     this.ensureRoomScroll(h)
     return {
-      x: (wx - this.roomScrollX) * this.roomZoom,
-      y: (wy - this.roomScrollY) * this.roomZoom
+      x: (wx - this.camera.x) * this.camera.z,
+      y: (wy - this.camera.y) * this.camera.z
     }
   }
 
@@ -2077,10 +1066,6 @@ export class CatHomeScene {
     const wx = focalScreenX / oldZ + this.roomScrollX
     const wy = focalScreenY / oldZ + this.roomScrollY
     this.roomZoom = z
-    this.roomScrollTarget = undefined
-    this.roomScrollTargetY = undefined
-    this.roomScrollVel = 0
-    this.roomScrollVelY = 0
     this.roomScrollX = wx - focalScreenX / z
     this.roomScrollY = wy - focalScreenY / z
     this.ensureRoomScroll(h)
@@ -2093,62 +1078,58 @@ export class CatHomeScene {
 
   scrollRoomBy(dx: number, h: number, dy = 0) {
     this.ensureRoomScroll(h)
-    this.roomScrollTarget = undefined
-    this.roomScrollTargetY = undefined
-    const b = this.roomScrollBounds(h)
-    this.roomScrollX = Math.max(b.minX, Math.min(b.maxX, this.roomScrollX + dx / this.roomZoom))
-    this.roomScrollY = Math.max(b.minY, Math.min(b.maxY, this.roomScrollY + dy / this.roomZoom))
+    this.stopRoomScroll()
+    // 手指开始转镜时冻结已显示的特写倍率与偏移，避免猫的投影反过来拖动整间屋子。
+    this.holdFraming = !!this.catSpotlight?.active
+    // 两次约一屏的拖动可绕行一周，角度归一化避免长时间累积精度误差。
+    this.orbitHintUntil = 0
+    this.roomYaw = (this.roomYaw - dx * Math.PI / 360) % (2 * Math.PI)
+    // 输入已按画布比例换算，上滑抬高视点。给俯仰限位，以免穿过地板或倒置。
+    this.roomTilt = Math.max(-1, Math.min(1, this.roomTilt + dy / (h * .28)))
+  }
+
+  /** 是否已偏离默认正视角（用于显示轻巧的「回正」罗盘按钮）。 */
+  get isOrbitOffset(): boolean {
+    const wrapped = Math.atan2(Math.sin(this.roomYaw), Math.cos(this.roomYaw))
+    return this.viewMode === 'floor' && (Math.abs(wrapped) > 0.08 || Math.abs(this.roomTilt) > 0.08)
+  }
+
+  /** 平滑 ease-out 回正到默认正视角（320ms 阻尼回正，杜绝生硬闪切）。 */
+  resetOrbit(now: number) {
+    const wrappedYaw = Math.atan2(Math.sin(this.roomYaw), Math.cos(this.roomYaw))
+    this.orbitResetAnim = { since: now, fromYaw: wrappedYaw, fromTilt: this.roomTilt }
+    this.orbitHintUntil = 0
   }
 
   stopRoomScroll() {
-    this.roomScrollVel = 0
-    this.roomScrollVelY = 0
-    this.roomScrollTarget = undefined
-    this.roomScrollTargetY = undefined
+    // 按下即打断回正动画，避免第一段手势被下一帧回正覆盖。
+    this.orbitResetAnim = undefined
   }
 
-  flingRoom(velocityX: number, velocityY = 0) {
-    this.roomScrollTarget = undefined
-    this.roomScrollTargetY = undefined
-    this.roomScrollVel = Math.max(-2200, Math.min(2200, velocityX / this.roomZoom))
-    this.roomScrollVelY = Math.max(-1600, Math.min(1600, velocityY / this.roomZoom))
-    this.roomScrollAt = Date.now()
+  // 松手保留环视角度，房间不叠加惯性。
+  flingRoom(_velocityX: number, _velocityY = 0) {
+    this.stopRoomScroll()
   }
 
-  focusSlot(slot: RoomSlot, h: number) {
-    this.ensureRoomScroll(h)
-    const { layout } = this.stage(h)
-    const anchor = layout.slots[slot]
-    const b = this.roomScrollBounds(h)
-    // 背包在底部展开时将新摆放家具对准上方开阔舞台中央，方便边逛背包边实时看效果！
-    const idealScreenY = this.backpackOpen ? Math.round((86 + this.backpackTop(h)) * 0.52) : h * 0.52
-    this.roomScrollVel = 0
-    this.roomScrollVelY = 0
-    this.roomScrollTarget = Math.max(b.minX, Math.min(b.maxX, anchor.x - 195 / this.roomZoom))
-    this.roomScrollTargetY = Math.max(b.minY, Math.min(b.maxY, anchor.y - idealScreenY / this.roomZoom))
-    this.roomScrollAt = Date.now()
+  highlightSlot(slot: RoomSlot, now: number) {
+    // 事件和绘制共用游戏时钟。固定视口下只点亮新摆放的家具，不移动镜头。
+    this.placementSpark = { slot, since: now }
   }
 
-  /** 只读查询某槽位在当前楼层的固定世界坐标与落脚几何，供布局验证与单测使用。 */
+  /** 查询当前镜头下的槽位与脚点；floor、bottom 和 trap 边界仍用于等距寻路。 */
   slotGeometry(slot: RoomSlot, h: number) {
     const st = this.stage(h)
-    const decor = this.currentFloorDecor()
-    const name = decor[slot]
-    const anchor = st.layout.slots[slot]
-    const standing = slot !== 'wallpaper' && slot !== 'rug' && !isWallDecor(slot, name)
-    const footY = standing ? decorFootY(slot, name ?? '', anchor.y, st.floor, st.bottom) : anchor.y
-    const depth = floorDepthRatio(footY, st.floor, st.bottom)
-    const trap = floorTrapezoidX(this.activeFloor, depth, st.roomW, 0)
+    const f = st.layout.furniture.find(piece => piece.item.slot === slot)
+    if (!f) return undefined
+    const depth = floorDepthRatio(f.groundY, st.floor, st.bottom)
+    const bnd = isoBoundsAtDepth(st.layout.spec.diamond, depth, st.layout.diorama.w, st.layout.diorama.h, 0.04)
     return {
-      x: anchor.x,
-      y: anchor.y,
-      footY,
+      ...f,
       floor: st.floor,
       bottom: st.bottom,
       roomW: st.roomW,
-      trapMinX: trap.minX,
-      trapMaxX: trap.maxX,
-      standing
+      trapMinX: st.layout.diorama.x + bnd.minX,
+      trapMaxX: st.layout.diorama.x + bnd.maxX
     }
   }
 
@@ -2179,52 +1160,21 @@ export class CatHomeScene {
     }
     const panelMoving = backpackMoving || quickTrayMoving
     if (this.viewMode === 'floor') {
-      this.ensureRoomScroll(h)
-      const b = this.roomScrollBounds(h)
-      if (this.roomScrollTarget !== undefined || this.roomScrollTargetY !== undefined) {
-        const elapsed = Math.max(0.008, (now - this.roomScrollAt) / 1000)
-        const alpha = 1 - Math.exp(-15 * elapsed)
-        this.roomScrollAt = now
-        let moving = false
-        if (this.roomScrollTarget !== undefined) {
-          const diff = this.roomScrollTarget - this.roomScrollX
-          if (Math.abs(diff) < 1.2 || Math.abs(diff * (1 - alpha)) < 0.35) {
-            this.roomScrollX = this.roomScrollTarget
-            this.roomScrollTarget = undefined
-          } else {
-            this.roomScrollX += diff * alpha
-            moving = true
-          }
+      let orbitMoving = false
+      if (this.orbitResetAnim) {
+        const p = Math.min(1, Math.max(0, (now - this.orbitResetAnim.since) / 320))
+        const easeOut = 1 - Math.pow(1 - p, 3)
+        this.roomYaw = this.orbitResetAnim.fromYaw * (1 - easeOut)
+        this.roomTilt = this.orbitResetAnim.fromTilt * (1 - easeOut)
+        if (p >= 1) {
+          this.roomYaw = 0
+          this.roomTilt = 0
+          this.orbitResetAnim = undefined
+        } else {
+          orbitMoving = true
         }
-        if (this.roomScrollTargetY !== undefined) {
-          const diffY = this.roomScrollTargetY - this.roomScrollY
-          if (Math.abs(diffY) < 1.2 || Math.abs(diffY * (1 - alpha)) < 0.35) {
-            this.roomScrollY = this.roomScrollTargetY
-            this.roomScrollTargetY = undefined
-          } else {
-            this.roomScrollY += diffY * alpha
-            moving = true
-          }
-        }
-        this.ensureRoomScroll(h)
-        return moving || panelMoving
       }
-      if (Math.abs(this.roomScrollVel) < 12 && Math.abs(this.roomScrollVelY) < 12) {
-        this.roomScrollVel = 0
-        this.roomScrollVelY = 0
-        return panelMoving
-      }
-      const dt = Math.min(0.05, Math.max(0, (now - this.roomScrollAt) / 1000))
-      this.roomScrollAt = now
-      const prevX = this.roomScrollX, prevY = this.roomScrollY
-      this.roomScrollX = Math.max(b.minX, Math.min(b.maxX, this.roomScrollX + this.roomScrollVel * dt))
-      this.roomScrollY = Math.max(b.minY, Math.min(b.maxY, this.roomScrollY + this.roomScrollVelY * dt))
-      const decay = Math.pow(0.002, dt)
-      this.roomScrollVel *= decay
-      this.roomScrollVelY *= decay
-      if (this.roomScrollX === prevX) this.roomScrollVel = 0
-      if (this.roomScrollY === prevY) this.roomScrollVelY = 0
-      return panelMoving || Math.abs(this.roomScrollVel) >= 12 || Math.abs(this.roomScrollVelY) >= 12
+      return panelMoving || orbitMoving
     }
     if (this.viewMode !== 'overview' || Math.abs(this.scrollVel) < 12) {
       this.scrollVel = 0
@@ -2244,9 +1194,17 @@ export class CatHomeScene {
     const idx = Math.max(0, Math.min(this.floorCount - 1, floorIndex))
     this.activeFloor = idx
     this.viewMode = 'floor'
+    this.roomYaw = 0
+    this.roomTilt = 0
+    this.orbitResetAnim = undefined
+    this.placementSpark = undefined
+    this.roomCache = undefined
+    this.orbitHintUntil = now + 3400
+    this.frameAt = now
+    this.focusAmount = 0
+    this.focusOffset = { x: 0, y: 0 }
+    this.camera = { z: 1, x: 0, y: 0 }
     this.scrollVel = 0
-    this.roomScrollVel = 0
-    this.roomScrollTarget = undefined
     this.roomNeedsCenter = true
     this.clearCatFocus()
     this.feedback = undefined
@@ -2260,6 +1218,7 @@ export class CatHomeScene {
   }
 
   exitToOverview(now: number) {
+    this.roomCache = undefined
     this.viewMode = 'overview'
     this.panelMode = 'none'
     this.clearCatFocus()
@@ -2319,7 +1278,7 @@ export class CatHomeScene {
 
   private ensureTowerWalk(id: string, index: number, now: number) {
     let tw = this.towerWalks.get(id)
-    if (!tw) { tw = new CatTowerRoam(index, index, now); this.towerWalks.set(id, tw) }
+    if (!tw) { tw = new CatTowerRoam(index, index, now, id); this.towerWalks.set(id, tw) }
     return tw
   }
 
@@ -2330,28 +1289,40 @@ export class CatHomeScene {
   private stage(h: number) {
     const roomW = this.roomWidth(h)
     const fIdx = Math.max(0, Math.min(3, this.activeFloor))
-    const hasRoomBg = !!getTreehouseAsset(FLOOR_ROOM_ASSETS[fIdx])
-    // 精准对齐新版 1F~4F 水彩原画真实墙脚踢脚线（3F 原画踢脚线略低于 71.5%，按实测 76.2% 校准；无原画兜底保持 71.5% 基线）
-    const floor = Math.round(h * (hasRoomBg ? FLOOR_BASEBOARD_RATIO[fIdx] : 0.715))
-    const bottom = Math.round(h * 0.96)
+    // 分包加载前后始终用同一个投影，避免家具、猫和点击区域突然跳位。
+    const view = new PlayroomView(h, this.roomYaw, this.roomTilt, fIdx)
+    const diorama = dioramaRect(roomW, h)
+    const spec = ISO_FLOOR_SPECS[fIdx]
+    const floor = Math.round(diorama.y + spec.diamond.top.y * diorama.h)
+    const bottom = Math.round(diorama.y + spec.diamond.bottom.y * diorama.h)
     const floorSpan = Math.max(80, bottom - floor)
     const rug = floor + Math.round(floorSpan * 0.50)
-    const floorTop = floor + Math.round(floorSpan * 0.10)
-    const floorBottom = Math.max(floorTop + 44, bottom - Math.round(floorSpan * 0.14))
-    const { minX, maxX } = floorTrapezoidX(this.activeFloor, 0.5, roomW, 38)
-    const layout = buildRoomLayout(h, floor, bottom, roomW, this.currentFloorDecor(), this.activeFloor)
-    return { roomW, bottom, floor, rug, floorTop, floorBottom, minX, maxX, layout }
+    const floorTop = floor + Math.round(floorSpan * 0.14)
+    const floorBottom = Math.max(floorTop + 44, bottom - Math.round(floorSpan * 0.10))
+    const mid = isoBoundsAtDepth(spec.diamond, .5, diorama.w, diorama.h, .14)
+    const minX = diorama.x + mid.minX, maxX = diorama.x + mid.maxX
+    const layout = buildRoomLayout(h, floor, bottom, roomW, this.currentFloorDecor(), fIdx, view)
+    layout.furniture = layout.furniture.map(f => view.place(f)).sort((a, b) => a.sortY - b.sortY)
+    return { roomW, bottom, floor, rug, floorTop, floorBottom, minX, maxX, layout, view }
   }
 
   private roamStageFor(st: ReturnType<CatHomeScene['stage']>, occupiedSpots?: ReadonlySet<string>): RoamStage {
+    const { layout } = st
     return {
       floorTop: st.floorTop,
       floorBottom: st.floorBottom,
-      spots: st.layout.spots,
+      spots: layout.spots,
+      floorMap: layout.floorMap,
       occupiedSpots,
       minX: st.minX,
       maxX: st.maxX,
-      xBoundsAtDepth: (depth: number) => floorTrapezoidX(this.activeFloor, depth, st.roomW, 38)
+      xBoundsAtDepth: (depth: number) => {
+        // 先还原真实地板深度再求左右边界，避免入口处被挤回中线。
+        const y = mix(st.floorTop, st.floorBottom, depth)
+        const d = (y - st.floor) / (st.bottom - st.floor)
+        const b = isoBoundsAtDepth(layout.spec.diamond, d, layout.diorama.w, layout.diorama.h, .07)
+        return { minX: layout.diorama.x + b.minX, maxX: layout.diorama.x + b.maxX }
+      }
     }
   }
 
@@ -2362,85 +1333,21 @@ export class CatHomeScene {
     this.ensureRoomScroll(h)
     this.stopRoomScroll()
     const st = this.stage(h)
-    const z = this.roomZoom
-
     const walk = this.ensureWalk(catId, idx, now)
-    const roamStage = this.roamStageFor(st)
-    let fromX: number
-    let fromFeetY: number
-    let fromScale: number
-    if (this.catSpotlight?.active && this.catSpotlight.catId === catId) {
-      const sp = this.catSpotlight
-      const t = ease((now - sp.since) / 320)
-      fromX = mix(sp.fromX, sp.targetX, t)
-      fromFeetY = mix(sp.fromFeetY, sp.targetFeetY, t)
-      fromScale = mix(sp.fromScale, sp.targetScale, t)
-    } else {
-      const curPose = walk.pose(now, cat, true, roamStage)
-      fromX = curPose.x
-      fromFeetY = curPose.y
-      fromScale = curPose.scale
+    const stage = this.roamStageFor(st)
+    const { spec, diorama } = st.layout
+    const pose = walk.pose(now, cat, true, stage)
+    const current = st.view.cat(pose, spec.diamond, diorama)
+    // 轻触猫咪保留当前脚点。点头像召回正在漫步或转到屏外的猫，跳跃和钻洞途中也要先回地面。
+    if (!walk.canFocusInPlace || (!preserveFeedback && (!pose.spotId || current.x < 40 || current.x > 350))) {
+      // 使用房间中心的寻路坐标，避免将旋转后的屏幕横坐标误写进地板网格。
+      const center = isoToWorld(spec.diamond, .5, .5, diorama.w, diorama.h)
+      const depth = (diorama.y + center.y - st.floorTop) / (st.floorBottom - st.floorTop)
+      walk.placeAt(diorama.x + center.x, depth, stage, now, STATUS_MOTION_MS)
     }
-
-    // 将聚焦主角猫平滑展示在屏幕中央：脚爪扎实落在原画真实木地板梯形内且完整高于底部 126px 快捷托盘
-    const fIdx = Math.max(0, Math.min(3, this.activeFloor))
-    const hasRoomBg = !!getTreehouseAsset(FLOOR_ROOM_ASSETS[fIdx])
-    const wallRatio = hasRoomBg ? FLOOR_BASEBOARD_RATIO[fIdx] : 0.715
-    const exactWallY = h * wallRatio
-    const minFeetY = Math.ceil(exactWallY) + 1
-    const trayTop = this.quickTrayRect(h).y
-    const maxSafeFeetY = Math.max(minFeetY, Math.min(st.floorBottom, trayTop - 4))
-    const targetFeetY = Math.max(
-      minFeetY,
-      Math.min(maxSafeFeetY, Math.round(exactWallY + Math.min(6, Math.max(2, (maxSafeFeetY - exactWallY) * 0.15))))
-    )
-    const physicalDepth = Math.max(0, Math.min(1, (targetFeetY / h - wallRatio) / (0.96 - wallRatio)))
-    const floorSpan = Math.max(40, st.floorBottom - st.floorTop)
-    const targetDepth = Math.max(0, Math.min(1, (targetFeetY - st.floorTop) / floorSpan))
-
-    // 主角聚焦特写比例：令猫身视觉中心贴近屏幕中线 (195, h / 2)，同时保留头顶气泡与快捷钮避让顶栏
-    const minCenterScale = (targetFeetY - h * 0.5) / 132 + 0.08
-    const desiredScreenScale = Math.min(1.62, Math.max(1.18, minCenterScale))
-    const targetScale = z < 1 ? desiredScreenScale : desiredScreenScale / z
-
-    const { minX, maxX } = floorTrapezoidX(this.activeFloor, physicalDepth, st.roomW, 56)
-    const viewCenterX = this.roomScrollX + 195 / z
-    const targetX = Math.max(minX, Math.min(maxX, viewCenterX))
-
-    // 若当前视口离木地板边缘过近或处于放大态，平滑调整镜头使猫咪稳稳锁定在画面中央
-    const b = this.roomScrollBounds(h)
-    const idealScrollX = Math.max(b.minX, Math.min(b.maxX, targetX - 195 / z))
-    if (Math.abs(idealScrollX - this.roomScrollX) > 0.2) {
-      this.roomScrollTarget = idealScrollX
-      this.roomScrollAt = now
-    }
-    if (Math.abs(this.roomScrollY) > 0.2 || z > 1.02) {
-      const idealScreenFeetY = Math.min(trayTop - 4, Math.max(260, targetFeetY))
-      const idealScrollY = Math.max(b.minY, Math.min(b.maxY, targetFeetY - idealScreenFeetY / z))
-      if (Math.abs(idealScrollY - this.roomScrollY) > 0.2) {
-        this.roomScrollTargetY = idealScrollY
-        this.roomScrollAt = now
-      }
-    }
-
-    walk.placeAt(targetX, targetDepth, roamStage, now, STATUS_MOTION_MS)
-
-    if (this.catSpotlight?.catId !== catId) {
-      this.closeQuickTray()
-    }
-
-    this.catSpotlight = {
-      catId,
-      since: now,
-      fromX,
-      fromFeetY,
-      fromScale,
-      targetX,
-      targetFeetY,
-      targetScale,
-      targetDepth,
-      active: true
-    }
+    if (this.catSpotlight?.catId !== catId) this.closeQuickTray()
+    this.holdFraming = false
+    this.catSpotlight = { catId, since: now, fromScale: current.scale, targetScale: .78, active: true }
 
     const toggleCount = this.happyFullToggle.get(catId) ?? 0
     const reaction = resolveCatStatusReaction(cat, toggleCount)
@@ -2472,9 +1379,8 @@ export class CatHomeScene {
     const showPlay = activeActor.cat.mood < 100
     if (!showFeed && !showPlay) return []
 
-    const z = this.roomZoom
-    const screenX = (activeActor.x - this.roomScrollX) * z
-    const screenY = (activeActor.y - this.roomScrollY) * z
+    const z = this.camera.z
+    const { x: screenX, y: screenY } = this.worldToScreen(activeActor.x, activeActor.y, h)
     const sScale = activeActor.scale * z
     const fxAge = this.feedback ? now - this.feedback.since : Infinity
     const fxMaxAge = Math.max(2500, motionDuration(this.feedback?.motion) + 200)
@@ -2514,11 +1420,6 @@ export class CatHomeScene {
     return spot
   }
 
-  private basketSway(now: number) {
-    const occupied = this.save.cats.some(cat => this.walks.get(cat.id)?.currentSpotId === 'basket')
-    return Math.sin(now / (occupied ? 920 : 1500)) * (occupied ? 5.2 : 1.4)
-  }
-
   // 当前楼层可见的猫咪：包含正停留在这一层的串门猫 + 当前选中猫（确保总有猫互动）
   private catsOnActiveFloor(now: number) {
     const active = currentCat(this.save)
@@ -2542,17 +1443,23 @@ export class CatHomeScene {
       const sid = this.walks.get(cat.id)?.currentSpotId
       if (sid) occupied.add(sid)
     }
-    const basketSway = this.basketSway(now)
     return visibleCats.map(cat => {
       const i = this.save.cats.indexOf(cat)
+      const arriving = !this.walks.has(cat.id)
       const walk = this.ensureWalk(cat.id, i, now)
       const f = this.focus(cat.id, now)
       const spotlight = this.catSpotlight?.active && this.catSpotlight.catId === cat.id ? this.catSpotlight : undefined
       const othersOccupied = new Set(occupied)
       if (walk.currentSpotId) othersOccupied.delete(walk.currentSpotId)
-      const roam = walk.pose(now, cat, !!this.guideStep || f > .001 || !!spotlight, this.roamStageFor(st, othersOccupied))
-      const inBasket = roam.spotId === 'basket' && (roam.mode === 'nap' || roam.mode === 'perch')
-      const swayX = inBasket ? basketSway : 0
+      const stage = this.roamStageFor(st, othersOccupied)
+      // 进玩耍层优先展示已购买的隧道；其他猫继续自主探索，避免抢同一条通道。
+      const tunnel = arriving && cat.id === main ? stage.spots.find(s => s.exit) : undefined
+      if (tunnel && !othersOccupied.has(tunnel.id)) walk.goToSpot(tunnel, stage, now)
+      const pose = walk.pose(now, cat, !!this.guideStep || f > .001 || !!spotlight, stage)
+      // 只投影显示副本，转镜不会改写路线、互动进度或玩家的摆放记录。
+      const roam = st.view.cat(pose, st.layout.spec.diamond, st.layout.diorama)
+      if (walk.currentSpotId) occupied.add(walk.currentSpotId)
+      const inBasket = roam.spotId === '编织猫吊床' && (roam.mode === 'nap' || roam.mode === 'perch')
       // 穿搭试衣时背包在底部展开，选中猫自然滑向上方开阔舞台正中央特写展示，绝不被背包遮挡！
       const z = this.roomZoom
       const topAvail = this.backpackOpen ? Math.max(200, this.backpackTop(h) - 86) : bottom - 180
@@ -2560,13 +1467,13 @@ export class CatHomeScene {
       const fitScreenY = this.backpackOpen ? Math.round(86 + topAvail * 0.56) : Math.min(bottom - 130, 355)
       let scale = mix(roam.scale, fitScale, f)
       const roamCenterY = roam.y - 62 * roam.scale
-      let x = mix(roam.x + swayX, this.roomScrollX + 195 / z, f)
+      let x = mix(roam.x, this.roomScrollX + 195 / z, f)
       let y = mix(roamCenterY, this.roomScrollY + fitScreenY / z, f)
       let feetY = y + 62 * scale
       if (spotlight && f <= .001) {
         const spT = ease((now - spotlight.since) / 320)
-        x = mix(spotlight.fromX, spotlight.targetX, spT)
-        feetY = mix(spotlight.fromFeetY, spotlight.targetFeetY, spT)
+        x = roam.x
+        feetY = roam.y
         scale = mix(spotlight.fromScale, spotlight.targetScale, spT)
         y = feetY - 62 * scale
       }
@@ -2575,9 +1482,19 @@ export class CatHomeScene {
       const motion = cat.id === main && age < dur ? this.feedback?.motion : undefined
       const clock = now + i * 431
       const sitting = !!motion || f > .01 || !!this.guideStep || !!spotlight
+      const support = roam.spotId ? st.layout.furniture.find(piece => piece.item.name === roam.spotId) : undefined
+      const inTunnel = roam.spotId === '趣味穿行猫隧道' && roam.mode === 'peek' && !sitting
+      // 洞口按真实前后顺序遮挡。缩进管内后同时隐藏猫和触区，避免侧看时露出头尾。
+      const hidden = inTunnel && Math.abs((roam.spotProgress ?? 0) - .5) < .12
+      const edge = inTunnel && support?.iso && !hidden
+        ? st.view.tunnelEdge(support.iso.u, support.iso.v, roam.spotProgress ?? 0) : undefined
+      // 站在高台上的猫须在承托它的家具前方。
+      const onPlatform = support && !inTunnel && ((roam.rise ?? 0) > 0 || roam.mode === 'nap' || roam.mode === 'peek')
+      const groundOrder = onPlatform ? Math.max(feetY, support.sortY + 1) : feetY
+      const sortY = f > .01 || spotlight ? Math.max(bottom, h) + 1 : groundOrder
       const body = { ...roam, face: sitting ? 1 : roam.face, mode: sitting ? undefined : roam.mode, lift: sitting ? 0 : roam.lift }
-      return { cat, roam, body, motion, clock, x, y, feetY, scale, focus: f, spotlighted: !!spotlight, inBasket: inBasket && !sitting, alpha: 1 - Math.max(0, focus - f) }
-    }).sort((a, b) => a.focus - b.focus || a.feetY - b.feetY)
+      return { cat, roam, body, inTunnel, edge, sortY, motion, clock, x, y, feetY, scale, focus: f, spotlighted: !!spotlight, inBasket: inBasket && !sitting, alpha: hidden ? 0 : 1 - Math.max(0, focus - f) }
+    }).sort((a, b) => a.sortY - b.sortY)
   }
 
   private guideButton(h: number): Rect {
@@ -2608,10 +1525,6 @@ export class CatHomeScene {
         if (inside(p, catHungerBtn)) return 'status-hunger'
         if (inside(p, catMoodBtn)) return 'status-mood'
       }
-      const zy = this.zoomBarY(h)
-      if (inside(p, zoomOutBtn(zy))) return 'room-zoom-out'
-      if (inside(p, zoomResetBtn(zy))) return 'room-zoom-reset'
-      if (inside(p, zoomInBtn(zy))) return 'room-zoom-in'
     }
 
     // 「装扮 / 互动」底部面板展开时优先拦截面板内点击（含顶部浮出的珊瑚粉关闭圆球）；点上方空白平滑收起
@@ -2643,11 +1556,11 @@ export class CatHomeScene {
         }
         return
       }
-      // 面板展开时，点上方舞台的小猫仍可抚摸；短点空白收起面板（拖动则平移上方房间）
+      // 面板展开时，点上方舞台的小猫仍可抚摸；短点空白收起面板（拖动则转动上方房间）
       if (this.viewMode === 'floor') {
         const wp = this.screenToWorld(p, h)
         for (const a of this.actors(h, now).reverse()) {
-          if (a.alpha <= .5) continue
+          if (a.alpha <= .5 || a.edge?.covers(wp)) continue
           const body = catBodyPose(a.clock, a.motion, now - (this.feedback?.since ?? now), a.body)
           const dx = ((wp.x - a.x) / a.scale - body.dx) / body.sx
           const dy = ((wp.y - a.y) / a.scale - 62 + body.lift) / body.sy + 62
@@ -2657,10 +1570,11 @@ export class CatHomeScene {
       return 'panel-close'
     }
 
-    // 右侧悬浮功能键（仅保留领养中心 + 晒猫，全景页不再放置背包！）
+    // 右侧悬浮功能键（仅保留领养中心 + 晒猫，以及转动视角后轻巧浮现的「回正」罗盘钮）
     const hasAdoption = this.save.cats.length < breeds.length
     if (hasAdoption && inside(p, adoptionBtnRect)) return 'adoption'
     if (inside(p, recordBtnRect(hasAdoption))) return 'record'
+    if (this.isOrbitOffset && !this.backpackOpen && !this.quickTrayOpen && inside(p, orbitResetBtnRect(hasAdoption))) return 'reset-orbit'
 
     // 模式 A：全景树屋 —— 点击「布置」直接进房开本层装扮；点击楼层任意处进房玩耍
     if (this.viewMode === 'overview') {
@@ -2705,7 +1619,8 @@ export class CatHomeScene {
       if (i >= 0) return 'select-' + this.save.cats[i].id
     }
 
-    const actors = this.actors(h, now)
+    const st = this.stage(h)
+    const actors = this.actors(h, now, st)
     const activeCat = currentCat(this.save) ?? this.save.cats[0]
     const activeActor = actors.find(a => a.cat === activeCat) ?? actors[0]
     for (const qbtn of this.quickActionButtons(h, now, activeActor)) {
@@ -2714,19 +1629,19 @@ export class CatHomeScene {
     }
 
     const wp = this.screenToWorld(p, h)
-    for (const a of [...actors].reverse()) {
-      if (a.alpha <= .5) continue
+    const { layout } = st
+    // 逐层从近到远命中，避免摸到柱子或隧道后面的猫。
+    const hit = !this.fitting && [...layout.furniture].reverse().find(f => st.view.hitsFurniture(f, wp))
+    for (const a of actors.reverse()) {
+      if (hit && hit.sortY > a.sortY) break
+      if (a.alpha <= .5 || a.edge?.covers(wp)) continue
       const body = catBodyPose(a.clock, a.motion, now - (this.feedback?.since ?? now), a.body, this.feedback?.item)
       const dx = ((wp.x - a.x) / a.scale - body.dx) / body.sx
       const dy = ((wp.y - a.y) / a.scale - 62 + body.lift) / body.sy + 62
       if (hitTestCat(dx, dy, body.quad)) return 'pet-' + a.cat.id
     }
-    if (!this.fitting) {
-      const { layout } = this.stage(h)
-      for (const target of layout.tapTargets) {
-        if (target.hit ? target.hit(wp) : inside(wp, target.rect)) return 'spot-' + target.spot.id
-      }
-    }
+    if (hit) return 'spot-' + hit.item.name
+    if (!this.fitting && layout.spec.windowSpot && st.view.hitsWindow(wp)) return 'spot-window'
     if (this.quickTrayOpen) return 'quick-tray-close'
     if (this.catSpotlight?.active) return 'spotlight-clear'
   }
@@ -2789,6 +1704,23 @@ export class CatHomeScene {
           oval(c, cx - 2, cy, 3, 3, recording ? '#D15362' : '#FFE7EE')
           if (recording) oval(c, cx + 12, cy - 12, 3.5 + Math.sin(now / 220), 3.5 + Math.sin(now / 220), '#FFE3EA')
         })
+      if (this.isOrbitOffset && !this.quickTrayOpen) {
+        // 旋转或俯仰偏离正视角后轻巧浮现的「回正」指南针钮，指针随当前 roomYaw 实时转向！
+        wallBadge(c, orbitResetBtnRect(hasAdoption), '回正', '#FFFDFB', '#ECE6FC', '#B79AD9', (cx, cy) => {
+          oval(c, cx, cy, 11.5, 11.5, '#FFFDFB')
+          c.beginPath(); c.arc(cx, cy, 11.5, 0, Math.PI * 2); c.strokeStyle = '#9D7FC6'; c.lineWidth = 1.6; c.stroke()
+          c.save()
+          c.translate(cx, cy)
+          c.rotate(-this.roomYaw)
+          // 珊瑚粉北向指尖 + 暖金尾针
+          c.beginPath(); c.moveTo(0, -8.2); c.lineTo(3.4, 0.5); c.lineTo(-3.4, 0.5); c.closePath()
+          c.fillStyle = '#EB7590'; c.fill()
+          c.beginPath(); c.moveTo(0, 8.2); c.lineTo(3.0, -0.5); c.lineTo(-3.0, -0.5); c.closePath()
+          c.fillStyle = '#D5B8EE'; c.fill()
+          oval(c, 0, 0, 2.2, 2.2, '#6E3C4A')
+          c.restore()
+        })
+      }
     }
 
     // 底部轻巧快捷喂食/陪玩托盘（不遮挡居中猫咪）
@@ -2829,7 +1761,7 @@ export class CatHomeScene {
       innerGloss(c, centerPill, 17, 2)
       oval(c, centerPill.x + 20, centerPill.y + 17, 10.5, 10.5, '#FFF5F8')
       icon(c, 'paw', centerPill.x + 20, centerPill.y + 17.2, 13.5, '#EC7494')
-      label(c, '猫咪小屋 · ' + this.save.cats.length + '只猫', centerPill.x + 36, centerPill.y + 17.5, 13.5, '#6E3C4A', true, 'left', 132)
+      label(c, '猫屋 · ' + this.save.cats.length + '只猫', centerPill.x + 36, centerPill.y + 17.5, 13.5, '#6E3C4A', true, 'left', 132)
     } else {
       const theme = floorTheme(this.activeFloor)
       raised(c, centerPill, 17, '#FFFDFB', '#F3E7FA', '#C7A0D8', 2)
@@ -2870,9 +1802,43 @@ export class CatHomeScene {
     const m = this.overviewMetrics(h)
     const houseImg = getTreehouseAsset('house-bg')
 
-    // 2) 贴纸绘本风四层木质猫咪小屋整图铺设
+    // 2) 贴纸绘本风四层木质猫咪小屋整图铺设（并在超出原画上下/左右边缘的安全区镜像续接天空与草地，彻底消除刘海屏与底部手势条断层）
     if (houseImg) {
       c.drawImage(houseImg, m.imgX, m.imgY, m.imgW, m.imgH)
+      const natW = houseImg.naturalWidth || houseImg.width
+      const natH = houseImg.naturalHeight || houseImg.height
+      if (natW > 0 && natH > 0) {
+        const coverLeft = Math.min(bounds.x, m.imgX)
+        const coverRight = Math.max(bounds.x + bounds.w, m.imgX + m.imgW)
+        const coverW = coverRight - coverLeft
+        const topGap = m.imgY - bounds.y
+        if (topGap > 0) {
+          // 顶部取原画最上端 4% 纯粉云天空做纵向镜像续接，拼接线 ΔRGB=0 无任何断层
+          const stripH = Math.max(12, Math.round(natH * 0.04))
+          c.save()
+          c.translate(0, m.imgY + 1)
+          c.scale(1, -1)
+          c.drawImage(houseImg, 0, 0, natW, stripH, coverLeft, 0, coverW, topGap + 2)
+          c.restore()
+        }
+        const imgBottom = m.imgY + m.imgH
+        const bottomGap = bounds.y + bounds.h - imgBottom
+        if (bottomGap > 0) {
+          // 底部取原画最底端 3.2% 纯绿水彩草地做纵向镜像续接 + 柔和柔雾过渡，消除拉伸纹与底部断层
+          const stripH = Math.max(12, Math.round(natH * 0.032))
+          c.save()
+          c.translate(0, imgBottom - 1)
+          c.scale(1, -1)
+          c.drawImage(houseImg, 0, natH - stripH, natW, stripH, coverLeft, -(bottomGap + 2), coverW, bottomGap + 2)
+          c.restore()
+          const meadowSoft = c.createLinearGradient(0, imgBottom, 0, bounds.y + bounds.h)
+          meadowSoft.addColorStop(0, 'rgba(216,228,172,0)')
+          meadowSoft.addColorStop(0.55, 'rgba(214,228,170,.22)')
+          meadowSoft.addColorStop(1, 'rgba(212,226,168,.42)')
+          c.fillStyle = meadowSoft
+          c.fillRect(coverLeft, imgBottom, coverW, bottomGap + 2)
+        }
+      }
     } else {
       // 兜底可爱四层小屋轮廓（单测或首帧加载前）
       const bx = m.toX(0.16), bw = m.toX(0.86) - bx
@@ -2884,38 +1850,86 @@ export class CatHomeScene {
       }
     }
 
-    // 3) 固定 4 层主题楼层门牌 + 每层独立装扮微缩呈现 + 「布置」按钮
+    // 3) 先计算各层已摆放家具与猫咪互动落点，让全景漫步猫咪能主动找各层家具执行专属动作且与家具保持清晰旁站间距
+    const catScale = Math.max(0.32, Math.min(0.42, m.imgW / 1040))
+    const overviewReach = 46 * catScale
+    const floorFurnitures: PlacedFurniture[][] = []
+    const floorSpots: TowerFurnitureSpot[][] = []
     for (let f = 0; f < m.floors; f++) {
       const z = FLOOR_ZONES[f]
       const rect = m.floorRect(f)
-      const theme = floorTheme(f)
-      drawHouseFloorDecor(
-        c,
-        rect,
-        f,
-        theme.title,
-        floorRoom(this.save, f),
-        now,
-        pressed === 'floor-enter-' + f,
-        pressed === 'floor-decorate-' + f,
-        m.toY(z.backNy),
-        m.toY(z.walkNy),
-        z.stairSide
-      )
+      const ceilingY = m.toY(f === 3 ? 0.207 : z.ceilNy)
+      const backY = m.toY(z.backNy)
+      const roomH = rect.y + rect.h - ceilingY
+      const placed = placeFurniture(floorRoom(this.save, f), f, rect.w, roomH, backY - ceilingY, roomH, 'overview')
+      floorFurnitures.push(placed)
+      floorSpots.push(placed.map(pf => {
+        const standLeft = ['猫碗与罐头组', '悬挂毛球玩具', '剑麻猫抓柱', '盆栽猫草', '蘑菇小夜灯', '树桩茶几与坐垫'].includes(pf.item.name)
+        const standRight = ['猫粮储物货架', '双碗自动饮水台', '滚动毛线球与玩具鼠', '观星黄铜望远镜', '阶梯多层花架', '悬挂藤蔓与盆栽'].includes(pf.item.name)
+        const isTray = pf.item.name === '下午茶点心盘'
+        const isFrontSpot = pf.item.name === '清洁铲与小扫帚' || pf.item.name === '储物木箱'
+        const localX = isTray
+          ? pf.x - pf.w * 0.95 - overviewReach
+          : standLeft
+            ? pf.x - pf.w * 0.5 - overviewReach
+            : standRight
+              ? pf.x + pf.w * 0.5 + overviewReach
+              : pf.item.name === '趣味穿行猫隧道'
+                ? pf.x - pf.w * 0.5 - overviewReach * 0.35
+                : pf.x
+        const nx = (rect.x + localX - m.imgX) / m.imgW
+        let localFootY = pf.footY
+        if (pf.item.name === '多层实木猫爬架') localFootY = pf.y - pf.h * 0.28
+        else if (pf.item.name === '编织猫吊床') localFootY = pf.y + pf.h * 0.28
+        else if (pf.item.name === '壁挂猫跳台') localFootY = pf.y + pf.h * 0.05
+        else if (pf.item.name === '观景软榻卧椅') localFootY = pf.y + pf.h * 0.14
+        else if (isFrontSpot) localFootY = Math.min(roomH - 2, pf.footY + 14 * catScale)
+        else if (pf.support === 'wall' || pf.support === 'beam') localFootY = roomH * 0.90
+        const ny = (ceilingY + localFootY - m.imgY) / m.imgH
+        return {
+          name: pf.item.name,
+          nx,
+          ny,
+          pose: pf.item.pose,
+          line: pf.item.line,
+          faceDir: (standRight || pf.item.name === '趣味穿行猫隧道') ? -1 : 1
+        }
+      }))
     }
 
-    // 4) 全景 4 层间自由漫步、沿画中双段木梯上下爬楼的 4 帧迈步猫咪们
-    const catScale = Math.max(0.32, Math.min(0.42, m.imgW / 1060))
+    // 4) 全景 4 层间自由漫步、左侧外梯攀爬、右侧滑轮吊篮升降 & 自主找家具做专属动作的猫咪们
     const poses = this.save.cats.map((cat, i) => {
       const tw = this.ensureTowerWalk(cat.id, i, now)
-      const pose = tw.pose(now, m.floors, !!this.guideStep)
+      const pose = tw.pose(now, m.floors, !!this.guideStep, this.towerElevator, floorSpots)
       const x = m.toX(pose.nx)
       const feetY = m.toY(pose.ny)
       const y = feetY - 62 * catScale
       return { cat, i, pose, x, y, feetY, scale: catScale }
-    }).sort((a, b) => a.feetY - b.feetY)
+    })
 
-    for (const a of poses) {
+    // 与单层共用脚点排序。全景家具以层内坐标保存，先换算到整栋树屋的屏幕坐标。
+    const entries: Array<{ sortY: number; draw: () => void }> = []
+    const supports = new Map<string, number>()
+    for (let f = 0; f < m.floors; f++) {
+      const rect = m.floorRect(f)
+      const ceiling = m.toY(f === 3 ? 0.207 : FLOOR_ZONES[f].ceilNy)
+      for (const item of floorFurnitures[f]) {
+        const sortY = ceiling + item.sortY
+        supports.set(item.item.name, sortY)
+        entries.push({ sortY, draw: () => {
+          c.save()
+          c.translate(rect.x, ceiling)
+          drawFurniture(c, item, rect.y + rect.h - ceiling)
+          c.restore()
+        } })
+      }
+    }
+
+    const elev = this.towerElevator.step(now, m.floors, !!this.guideStep)
+    const basketRider = poses.find(p => p.pose.inBasket)
+
+    // 正在上台或在家具上休息时，猫仍要画在承托面之上。
+    const drawTowerCat = (a: typeof poses[number]) => {
       const profile = breeds.find(b => b.id === a.cat.breed)!
       const clock = now + a.i * 397
       drawCat(c, profile, a.cat.equipped, a.x, a.y, a.scale, clock, undefined, 0, '', {
@@ -2926,9 +1940,14 @@ export class CatHomeScene {
         squash: a.pose.squash,
         lift: a.pose.lift,
         mode: a.pose.mode,
-        play: a.pose.play
+        play: a.pose.play,
+        spotId: a.pose.spotId,
+        spotProgress: a.pose.spotProgress
       })
-      if (a.pose.mode === 'selfPlay') {
+      const furnSpec = a.pose.spotId ? getFurnitureInteraction(a.pose.spotId) : undefined
+      if (furnSpec) {
+        drawFurnitureInteractionFx(c, furnSpec.fxKind, a.x, a.y, a.scale, a.pose.face, clock, 1)
+      } else if (a.pose.mode === 'selfPlay') {
         if (a.pose.playProp === 'butterfly') {
           drawButterfly(c, a.x + a.pose.face * (44 + 12 * a.pose.play) * a.scale, a.y + (2 - 18 * a.pose.play) * a.scale, clock)
         } else {
@@ -2936,14 +1955,29 @@ export class CatHomeScene {
           const by = a.y + 46 * a.scale
           c.save(); c.translate(bx, by); c.rotate(a.pose.face * a.pose.play * 2.4); itemArt(c, '毛线球', 0, 0, .40); c.restore()
         }
-      }
-      if (a.pose.mode === 'nap') {
+      } else if (a.pose.mode === 'nap') {
         const zPhase = (clock % 2200) / 2200
         c.save(); c.globalAlpha = (1 - zPhase) * .85
         label(c, 'z', a.x + 22 * a.scale, a.y - 28 * a.scale - zPhase * 12, 9.5, '#96735B', true, 'center')
         label(c, 'Z', a.x + 30 * a.scale, a.y - 38 * a.scale - zPhase * 15, 11, '#96735B', true, 'center')
         c.restore()
       }
+    }
+    for (const a of poses) {
+      if (a.pose.inBasket) continue
+      const support = a.pose.spotId ? supports.get(a.pose.spotId) : undefined
+      const sortY = support === undefined ? a.feetY : Math.max(a.feetY, support + .1)
+      entries.push({ sortY, draw: () => drawTowerCat(a) })
+    }
+    entries.sort((a, b) => a.sortY - b.sortY)
+    for (const entry of entries) entry.draw()
+
+    // 门牌、布置入口和台词始终位于场景上方，避免前排家具盖住可交互的文字。
+    for (let f = 0; f < m.floors; f++) {
+      drawHouseFloorLabel(c, m.floorRect(f), floorTheme(f).title, pressed === 'floor-enter-' + f, pressed === 'floor-decorate-' + f)
+    }
+    for (const a of poses) {
+      if (a.pose.inBasket) continue
       if (a.pose.line && !this.guideStep && !this.backpackOpen) {
         drawSpeechBubble(c, {
           cx: a.x,
@@ -2953,11 +1987,145 @@ export class CatHomeScene {
           now,
           ageMs: 300,
           tailTargetX: a.x,
-          minX: m.toX(0.24),
-          maxX: m.toX(0.76),
+          minX: m.toX(0.14),
+          maxX: m.toX(0.84),
           compact: true
         })
       }
+    }
+
+    // 5) 右侧屋檐转动木滑轮 + 动态伸缩麻绳 + 水彩猫耳编织吊篮（含篮中乘梯小猫前后层遮挡）
+    const pulleyX = m.toX(PULLEY_CENTER.nx)
+    const pulleyY = m.toY(PULLEY_CENTER.ny)
+    const pulleyR = m.imgW * 0.031
+    const ropeX = m.toX(ELEVATOR_NX)
+    const basketW = m.imgW * 0.146
+    const basketH = basketW * (168 / 144)
+    const seatOffsetY = basketH * 0.74
+    const basketSeatY = m.toY(elev.ny)
+    const knotY = basketSeatY - seatOffsetY
+    const swayDx = Math.sin(elev.swayRad) * Math.min(18, Math.max(4, (knotY - pulleyY) * 0.06))
+    const knotX = ropeX + swayDx
+
+    // 5a) 屋檐旋转木滑轮（随绳索升降实时转动辐条）
+    c.save()
+    c.translate(pulleyX, pulleyY)
+    c.rotate(elev.ropeAngle)
+    c.beginPath()
+    c.arc(0, 0, pulleyR, 0, Math.PI * 2)
+    c.fillStyle = '#E8C18B'
+    c.fill()
+    c.lineWidth = 2.0
+    c.strokeStyle = '#734B31'
+    c.stroke()
+    c.beginPath()
+    c.arc(0, 0, pulleyR * 0.68, 0, Math.PI * 2)
+    c.fillStyle = '#FFF4E2'
+    c.fill()
+    c.lineWidth = 1.4
+    c.strokeStyle = '#8C6242'
+    c.stroke()
+    for (let s = 0; s < 6; s++) {
+      const ang = (s * Math.PI) / 3
+      c.beginPath()
+      c.moveTo(0, 0)
+      c.lineTo(Math.cos(ang) * pulleyR * 0.68, Math.sin(ang) * pulleyR * 0.68)
+      c.strokeStyle = '#9B6C47'
+      c.lineWidth = 1.4
+      c.stroke()
+    }
+    c.beginPath()
+    c.arc(0, 0, pulleyR * 0.22, 0, Math.PI * 2)
+    c.fillStyle = '#B98256'
+    c.fill()
+    c.strokeStyle = '#6D4830'
+    c.lineWidth = 1.2
+    c.stroke()
+    c.restore()
+
+    // 5b) 垂落编织麻绳（含随滑轮同步滚动的斜纹绳结感）
+    const ropeTopX = pulleyX + pulleyR * 0.84
+    const ropeTopY = pulleyY + 1
+    c.save()
+    c.lineCap = 'round'
+    c.beginPath()
+    c.moveTo(ropeTopX, ropeTopY)
+    c.lineTo(knotX, knotY + 4)
+    c.strokeStyle = '#6E4A32'
+    c.lineWidth = 3.8
+    c.stroke()
+    c.beginPath()
+    c.moveTo(ropeTopX, ropeTopY)
+    c.lineTo(knotX, knotY + 4)
+    c.strokeStyle = '#D5A974'
+    c.lineWidth = 2.0
+    c.stroke()
+    const ropeLen = Math.hypot(knotX - ropeTopX, knotY + 4 - ropeTopY)
+    const twistStep = 6.5
+    const twistPhase = (((elev.ropeAngle * 4.5) % twistStep) + twistStep) % twistStep
+    c.strokeStyle = 'rgba(110,74,50,.55)'
+    c.lineWidth = 1.0
+    for (let dist = twistPhase; dist < ropeLen - 3; dist += twistStep) {
+      const frac = dist / Math.max(1, ropeLen)
+      const rx = mix(ropeTopX, knotX, frac)
+      const ry = mix(ropeTopY, knotY + 4, frac)
+      c.beginPath()
+      c.moveTo(rx - 1.4, ry - 1.0)
+      c.lineTo(rx + 1.4, ry + 1.0)
+      c.stroke()
+    }
+    c.restore()
+
+    // 5c) 猫耳编织吊篮后景 + 篮中猫咪 + 前景编织沿
+    const basketBackImg = getTreehouseAsset('basket-back')
+    const basketFrontImg = getTreehouseAsset('basket-front')
+    c.save()
+    c.translate(knotX, knotY)
+    c.rotate(elev.swayRad)
+    if (basketBackImg) {
+      c.drawImage(basketBackImg, -basketW / 2, 0, basketW, basketH)
+    } else {
+      // 兜底可爱编织吊篮
+      c.beginPath()
+      c.moveTo(0, 0); c.lineTo(-basketW * 0.28, basketH * 0.42)
+      c.moveTo(0, 0); c.lineTo(basketW * 0.28, basketH * 0.42)
+      c.strokeStyle = '#8C6242'; c.lineWidth = 1.6; c.stroke()
+      oval(c, 0, basketH * 0.68, basketW * 0.42, basketH * 0.30, '#6E4A32')
+      oval(c, 0, basketH * 0.68, basketW * 0.38, basketH * 0.26, '#D7A46B')
+    }
+    if (basketRider) {
+      const profile = breeds.find(b => b.id === basketRider.cat.breed)!
+      const clock = now + basketRider.i * 397
+      const riderScale = catScale * 0.88
+      drawCat(c, profile, basketRider.cat.equipped, -basketW * 0.03, basketH * 0.72 - 62 * riderScale, riderScale, clock, undefined, 0, '', {
+        face: basketRider.pose.face,
+        stride: 0,
+        stridePhase: basketRider.pose.stridePhase,
+        hopPhase: 0,
+        squash: 0,
+        lift: 0,
+        mode: 'idle',
+        play: 0
+      })
+    }
+    if (basketFrontImg) {
+      c.drawImage(basketFrontImg, -basketW / 2, 0, basketW, basketH)
+    }
+    c.restore()
+
+    if (basketRider && basketRider.pose.line && !this.guideStep && !this.backpackOpen) {
+      drawSpeechBubble(c, {
+        cx: knotX - 6,
+        bottomY: knotY - 4,
+        text: basketRider.pose.line,
+        mood: 'neutral',
+        now,
+        ageMs: 300,
+        tailTargetX: knotX,
+        minX: 16,
+        maxX: 376,
+        compact: true
+      })
     }
 
     this.drawTopBar(c, now, pressed, currentCat(this.save) ?? this.save.cats[0])
@@ -2968,112 +2136,107 @@ export class CatHomeScene {
     }
   }
 
+  private drawRoomSurfaces(c: Ctx, view: PlayroomView, bounds: Rect, h: number) {
+    // 另一组即使已经加载也不能代用，否则进房时会短暂显示错误楼层。
+    const atlas = getTreehouseAsset(view.floor < 2 ? 'room-surfaces' : 'room-upper-surfaces')
+    // 只缓存当前角度的空房。猫、道具、聚焦以及点击仍走实时投影。
+    if (this.createCanvas && atlas) {
+      const w = Math.ceil(bounds.w * 2), height = Math.ceil(bounds.h * 2)
+      const key = [view.floor, h, this.roomYaw, this.roomTilt, bounds.x, bounds.y, w, height].join('/')
+      try {
+        if (this.roomCache?.key !== key || this.roomCache.atlas !== atlas) {
+          const prev = this.roomCache?.canvas
+          const canvas = prev?.width === w && prev.height === height ? prev : this.createCanvas(w, height)
+          const ctx = canvas?.getContext('2d')
+          if (canvas && ctx && typeof ctx.transform === 'function') {
+            ctx.setTransform(2, 0, 0, 2, -bounds.x * 2, -bounds.y * 2)
+            view.draw(ctx, bounds, atlas)
+            this.roomCache = { key, canvas, atlas }
+          } else {
+            // 创建失败时走本场景直绘，避免在每帧分配不可用的画布。
+            this.createCanvas = undefined
+            this.roomCache = undefined
+          }
+        }
+        if (this.roomCache?.key === key && this.roomCache.atlas === atlas) {
+          c.drawImage(this.roomCache.canvas as unknown as CanvasImageSource, bounds.x, bounds.y, w / 2, height / 2)
+          return
+        }
+      } catch {
+        // 部分宿主能创建离屏画布却无法回绘，当前场景直接绘制，避免每帧重试。
+        this.createCanvas = undefined
+        this.roomCache = undefined
+      }
+    }
+    view.draw(c, bounds, atlas)
+  }
+
   private drawFloorDetail(c: Ctx, h: number, bounds: Rect, now: number, pressed: string | undefined, cat: Save['cats'][number]) {
     this.ensureRoomScroll(h)
     const st = this.stage(h)
-    const { roomW, floor, bottom, layout } = st
-    const decor = this.currentFloorDecor()
+    const { roomW, bottom, layout } = st
     const actors = this.actors(h, now, st)
-    const basketSway = this.basketSway(now)
-    const z = this.roomZoom
-    const scrollX = this.roomScrollX
-    const scrollY = this.roomScrollY
+    // 点猫时跟随脚点，手动转镜时保持玩家已看到的构图。
+    const dt = Math.max(0, now - this.frameAt)
+    this.frameAt = now
+    const k = this.holdFraming ? 0 : 1 - Math.exp(-dt / 100)
+    const target = actors.find(a => a.spotlighted)
+    this.focusAmount = mix(this.focusAmount, target ? 1 : 0, k)
+    // 指数衰减到亚像素后精确复位，避免松手后仍有微小缩放。
+    if (!target && this.focusAmount < .0001) this.focusAmount = 0
+    const zoom = .34 * this.focusAmount
+    const z = this.roomZoom + zoom
+    // 镜头只在原画可覆盖范围内跟随，离开时偏移和缩放同步归零。
+    const dx = target ? target.x - 195 : 0
+    const dy = target ? target.feetY - h * (.48 + .09 / z) : 0
+    // 手动构图期间连同偏移一起锁定。退出时偏移与倍率按同一速率退回。
+    if (!this.holdFraming) {
+      this.focusOffset.x = target ? dx * this.focusAmount : this.focusOffset.x * (1 - k)
+      this.focusOffset.y = target ? dy * this.focusAmount : this.focusOffset.y * (1 - k)
+    }
+    const scrollX = this.roomScrollX + Math.max(0, Math.min(390 * zoom / z, 195 * zoom / z + this.focusOffset.x))
+    const scrollY = this.roomScrollY + Math.max(0, Math.min(h * zoom / z, h * .48 * zoom / z + this.focusOffset.y))
+    this.camera = { z, x: scrollX, y: scrollY }
     const visX0 = scrollX - 120
     const visX1 = scrollX + 390 / z + 120
 
-    // 柔和梦幻粉奶香芋水彩纸纹渐变底衬（替代上下左右镜像拉伸，缩放时呈现精致绘本留白）
-    drawRoomCanvasBackdrop(c, bounds, h)
-
-    // 房间在屏幕坐标系下的真实 1:1 原始比例画幅 (0..roomW, 0..h)
-    const roomLeft = -scrollX * z
-    const roomTop = -scrollY * z
-    const roomScreenW = roomW * z
-    const roomScreenH = h * z
-    const showRoomFrame = z < 0.995
-    const frameRadius = Math.min(18, roomScreenW * 0.5, roomScreenH * 0.5)
-
-    // 缩放到露出房间边界时：绘制柔和绘本双层圆角画框外层投影与奶油白内衬边，并用 roundedPath 裁剪房间内容
-    if (showRoomFrame) {
-      const mat = 5
-      box(c, roomLeft - 8, roomTop + 4, roomScreenW + 16, roomScreenH + 14, frameRadius + 8, 'rgba(186,124,148,.10)')
-      box(c, roomLeft - 5, roomTop + 3, roomScreenW + 10, roomScreenH + 10, frameRadius + 5, 'rgba(176,112,138,.14)')
-      box(c, roomLeft - 2.5, roomTop + 1.5, roomScreenW + 5, roomScreenH + 5, frameRadius + 3, 'rgba(162,98,124,.12)')
-      box(c, roomLeft - mat, roomTop - mat, roomScreenW + mat * 2, roomScreenH + mat * 2, frameRadius + mat, '#FFFDFB', '#DFB0C0', 1.6)
-      box(c, roomLeft - mat + 2, roomTop - mat + 2, roomScreenW + (mat - 2) * 2, roomScreenH + (mat - 2) * 2, frameRadius + mat - 2, '', 'rgba(255,255,255,.86)', 1)
-      c.save()
-      c.beginPath()
-      roundedPath(c, roomLeft, roomTop, roomScreenW, roomScreenH, frameRadius)
-      c.clip()
-    }
-
-    // 1) 超宽全景楼层背景 + 墙饰 + 地毯（严格 1:1 原始比例按 roomZoom + scrollX/Y 镜头变换）
-    const worldVis: Rect = {
-      x: scrollX + bounds.x / z,
-      y: scrollY + bounds.y / z,
-      w: bounds.w / z,
-      h: bounds.h / z
-    }
-    let bgCoverBounds: Rect | undefined
-    if (!showRoomFrame) {
-      const sb = this.roomScrollBounds(h, z)
-      const reachX0 = Math.min(0, sb.minX + bounds.x / z, worldVis.x)
-      const reachX1 = Math.max(roomW, sb.maxX + (bounds.x + bounds.w) / z, worldVis.x + worldVis.w)
-      const reachY0 = Math.min(0, sb.minY + bounds.y / z, worldVis.y)
-      const reachY1 = Math.max(h, sb.maxY + (bounds.y + bounds.h) / z, worldVis.y + worldVis.h)
-      if (reachX0 < 0 || reachX1 > roomW || reachY0 < 0 || reachY1 > h) {
-        bgCoverBounds = { x: reachX0, y: reachY0, w: reachX1 - reachX0, h: reachY1 - reachY0 }
-      }
-    }
+    // 投影后的阴影先铺在地板上，避免近处物体的影子画到后排家具身上。
     c.save()
     c.scale(z, z)
     c.translate(-scrollX, -scrollY)
-    drawRoomBackdrop(c, worldVis, h, floor, bottom, now, decor, layout, this.activeFloor, scrollX, scrollY, z, bgCoverBounds)
-    if (now - this.roomFlash < 800) {
-      const p = (now - this.roomFlash) / 800
-      c.save(); c.globalAlpha = 1 - p
-      for (let i = 0; i < 32; i++) {
-        const sx = 24 + i * ((roomW - 48) / 31)
-        if (sx < visX0 || sx > visX1) continue
-        sparkle(c, sx, floor + Math.sin(i * 9) * 64 - p * 35, 3 + i % 4, '#FFDC82')
-      }
-      c.restore()
-    }
+    this.drawRoomSurfaces(c, st.view, bounds, h)
+    st.view.drawAtmosphere(c, bounds, now)
+    for (const f of layout.furniture) st.view.drawShadow(c, f)
     c.restore()
 
-    // 2) 真 2.5D 深度排序舞台（视口裁剪 + 落地家具与小猫按脚底 Y 交错前后遮挡！）
+    // 2) 按当前镜头下的脚点深度交错绘制家具与猫。
     const fx = this.feedback, age = fx ? now - fx.since : Infinity
     const activeActor = actors.find(a => a.cat === cat) ?? actors[0]
-    const standingSlots: RoomSlot[] = ['cabinet', 'furniture', 'plant', 'lamp', 'table', 'bed', 'play']
-    if (decor.decor === '花架绿植') standingSlots.push('decor')
-
-    const furnitureFootMap = new Map<string, number>()
     const stageEntries: Array<{ sortY: number; draw: () => void }> = []
-
-    for (const slot of standingSlots) {
-      const name = decor[slot]
-      if (!name) continue
-      const anchor = layout.slots[slot]
-      const footY = decorFootY(slot, name, anchor.y, floor, bottom)
-      if (slot === 'furniture') {
-        furnitureFootMap.set('tree', footY)
-        furnitureFootMap.set('basket', footY)
-        furnitureFootMap.set('telescope', footY)
-        furnitureFootMap.set('cart', footY)
-      } else {
-        furnitureFootMap.set(slot, footY)
-      }
-      // 离屏家具直接跳过绘制，滑屏与双指缩放大幅提速！
-      if (anchor.x < visX0 || anchor.x > visX1) continue
-      stageEntries.push({
-        sortY: footY,
-        draw: () => {
+    for (const f of layout.furniture) {
+      if (f.x + f.w / 2 < visX0 || f.x - f.w / 2 > visX1) continue
+      const sparkAge = this.placementSpark?.slot === f.item.slot ? now - this.placementSpark.since : Infinity
+      stageEntries.push({ sortY: f.sortY, draw: () => {
+        c.save()
+        c.scale(z, z)
+        c.translate(-scrollX, -scrollY)
+        if (f.item.slot === 'lamp') drawSoftEllipseGradient(c, f.x, f.y, f.w, f.h * .8,
+          'rgba(255,219,134,.62)', 'rgba(255,231,168,.14)', 'rgba(255,231,168,0)')
+        st.view.drawFurniture(c, f)
+        // 轻量星光独立绘制，摆放瞬间也不缩放家具、挂绳或命中区域。
+        if (sparkAge >= 0 && sparkAge < 340) {
+          const p = sparkAge / 340
           c.save()
-          c.scale(z, z)
-          c.translate(-scrollX, -scrollY)
-          drawStandingDecor(c, slot, name, anchor.x, anchor.y, floor, bottom, basketSway, now)
+          c.globalAlpha = 1 - p
+          for (let k = 0; k < 6; k++) {
+            const ang = (k / 6) * Math.PI * 2 + p * 0.8
+            const dist = (14 + p * 26)
+            sparkle(c, f.x + Math.cos(ang) * dist, f.y + Math.sin(ang) * dist * 0.72, 2.8 + (1 - p) * 2.4, k % 2 ? '#FFE694' : '#FFB5C8')
+          }
           c.restore()
         }
-      })
+        c.restore()
+      } })
     }
 
     for (const a of actors) {
@@ -3085,10 +2248,8 @@ export class CatHomeScene {
       const sy = (a.y - scrollY) * z
       const sScale = a.scale * z
       const sFeetY = (a.feetY - scrollY) * z
-      const perchedFoot = r.spotId ? furnitureFootMap.get(r.spotId) : undefined
-      const catSortY = a.focus > 0.01 ? bottom + 50 : a.spotlighted ? Math.max(a.feetY, bottom - 2) : Math.max(a.feetY, perchedFoot !== undefined ? perchedFoot + 1 : a.feetY)
       stageEntries.push({
-        sortY: catSortY,
+        sortY: a.sortY,
         draw: () => {
           c.save(); c.globalAlpha = a.alpha
           if (a.focus > 0) {
@@ -3097,7 +2258,6 @@ export class CatHomeScene {
             glow.addColorStop(1, 'rgba(255,222,135,0)')
             c.fillStyle = glow; c.fillRect(sx - 140, sy - 140, 280, 280)
           } else if (a.spotlighted) {
-            // 居中聚焦柔和暖光光晕（脚底暖金地面柔光 + 身后暖桃光环，纯径向渐变零 shadowBlur）
             const spPulse = 0.94 + 0.06 * Math.sin(now / 720)
             drawSoftEllipseGradient(
               c,
@@ -3117,7 +2277,17 @@ export class CatHomeScene {
             c.fillStyle = halo
             c.fillRect(sx - haloR, sy + 4 * sScale - haloR, haloR * 2, haloR * 2)
           }
-          const useStageShadow = a.focus < 0.05 && a.body.mode !== 'perch' && !a.inBasket
+          if (a.edge) {
+            // 路径保留变换后的屏幕坐标，恢复坐标系再裁剪，避免连猫也跟着洞口倾斜。
+            c.save()
+            c.translate((a.edge.x - scrollX) * z, (a.edge.y - scrollY) * z)
+            c.rotate(a.edge.angle)
+            c.beginPath()
+            c.rect(0, -160, 320, 320)
+            c.restore()
+            c.clip()
+          }
+          const useStageShadow = !a.inTunnel && a.focus < 0.05 && a.body.mode !== 'perch' && !a.inBasket
           if (useStageShadow) {
             const liftAmt = Math.max(0, a.body.lift * 0.45)
             const widePose = a.body.mode === 'nap' || a.body.mode === 'roll' || m === 'hungry' || m === 'roll'
@@ -3126,86 +2296,41 @@ export class CatHomeScene {
             drawGroundedShadow(c, sx, sFeetY + 1.2 * sScale, catShadowRx, catShadowRy, liftAmt)
           }
           drawCat(c, breeds.find(b => b.id === a.cat.breed)!, a.cat.equipped, sx, sy, sScale, a.clock,
-            m, age, fx?.item, a.body, !useStageShadow)
-          if (a.inBasket && decor.furniture === '暖阳吊篮') {
-            drawBasketFrontLip(c, (layout.basketX + basketSway - scrollX) * z, (layout.basketY - scrollY) * z, layout.basketScale * z)
+            m, age, fx?.item, a.body, !a.inTunnel && !useStageShadow)
+          if (!a.inTunnel && r.spotId && (a.body.mode === 'nap' || a.body.mode === 'peek')) {
+            const nest = layout.furniture.find(f => f.item.name === r.spotId)
+            if (nest && nest.support !== 'rug') {
+              const nx = (nest.x - scrollX) * z
+              const ny = (nest.y - scrollY) * z, nw = nest.w * z, nh = nest.h * z
+              c.save()
+              c.beginPath(); c.rect(nx - nw / 2, ny + nh * 0.29, nw, nh * 0.21); c.clip()
+              // 只重绘窝沿，沿用房间精灵，防止坐下瞬间切回旧版家具。
+              const source = roomArtSize(nest.item.name)
+              roomArt(c, nest.item.name, nx, ny, nw / source.w, nh / source.h)
+              c.restore()
+            }
           }
-          if (a.body.mode === 'selfPlay') {
+          const furnSpec = r.spotId && a.body.mode && a.body.mode !== 'walk' && a.body.mode !== 'jump' && a.body.mode !== 'hop'
+            ? getFurnitureInteraction(r.spotId)
+            : undefined
+          if (furnSpec && (!a.inTunnel || (r.spotProgress ?? 0) > 0.83)) {
+            drawFurnitureInteractionFx(c, furnSpec.fxKind, sx, sy, sScale, r.face, a.clock, a.alpha)
+          } else if (a.body.mode === 'selfPlay') {
             if (r.playProp === 'butterfly') {
               drawButterfly(c, sx + r.face * (46 + 14 * r.play) * sScale, sy + (4 - 20 * r.play) * sScale, a.clock)
             } else {
               const bx = sx + r.face * (46 + 16 * r.play) * sScale, by = sy + 48 * sScale
               c.save(); c.translate(bx, by); c.rotate(r.face * r.play * 2.6); itemArt(c, '毛线球', 0, 0, .62 * z); c.restore()
             }
-          } else if (a.body.mode === 'drink') {
-            // 喝水动作专属视觉：水波纹扩散 + 跳跃小水滴 + 清凉星光
-            const wp = (a.clock % 640) / 640
-            const mx = sx + r.face * 44 * sScale
-            const my = sy + 36 * sScale
-            c.save()
-            c.globalAlpha = a.alpha * (1 - wp) * 0.85
-            c.beginPath(); c.ellipse(mx, my + 8 * sScale, (6 + wp * 16) * sScale, (2.5 + wp * 5.5) * sScale, 0, 0, Math.PI * 2)
-            c.strokeStyle = '#7EC8F2'; c.lineWidth = 1.6 * z; c.stroke()
-            c.globalAlpha = a.alpha * Math.sin(wp * Math.PI)
-            oval(c, mx - 6 * sScale, my - wp * 14 * sScale, 2.8 * z, 3.8 * z, '#A8E0FF')
-            oval(c, mx + 7 * sScale, my - 4 * sScale - wp * 10 * sScale, 2.2 * z, 3.0 * z, '#D4F3FF')
-            sparkle(c, mx + 2 * sScale, my - 12 * sScale, 3.5 * z, '#FFFFFF')
-            c.restore()
-          } else if (a.body.mode === 'eat') {
-            // 干饭/嗅粮动作专属视觉：欢快小鱼干碎屑与开心微光
-            const ep = (a.clock % 520) / 520
-            const mx = sx + r.face * 42 * sScale
-            const my = sy + 32 * sScale
-            c.save()
-            c.globalAlpha = a.alpha * Math.sin(ep * Math.PI)
-            oval(c, mx - 5 * sScale, my - ep * 12 * sScale, 2.6 * z, 2.2 * z, '#F2BE78')
-            oval(c, mx + 6 * sScale, my - 4 * sScale - ep * 10 * sScale, 2.2 * z, 2.0 * z, '#FFE2A6')
-            sparkle(c, mx, my - 14 * sScale, 3.8 * z, '#FCE074')
-            c.restore()
-          } else if (a.body.mode === 'run') {
-            // 跑轮欢快奔跑动作专属视觉：身后轻盈速度弧线与元气星光
-            const rp = (a.clock % 420) / 420
-            const bx = sx - r.face * 36 * sScale
-            const by = sy + 36 * sScale
-            c.save()
-            c.globalAlpha = a.alpha * (1 - rp) * 0.8
-            c.strokeStyle = '#E8B872'; c.lineWidth = 1.8 * z
-            c.beginPath(); c.arc(bx, by, (10 + rp * 12) * sScale, Math.PI * 0.65, Math.PI * 1.25); c.stroke()
-            sparkle(c, bx - 6 * sScale, by - 14 * sScale, 3.8 * z, '#FFE084')
-            c.restore()
-          } else if (a.body.mode === 'stargaze') {
-            // 观星眺望动作专属视觉：头顶漂浮闪亮小星星
-            const sp = (a.clock % 1400) / 1400
-            c.save()
-            c.globalAlpha = a.alpha * Math.sin(sp * Math.PI)
-            sparkle(c, sx + r.face * 24 * sScale, sy - 42 * sScale - sp * 14 * sScale, 4.5 * z, macaron.starGold)
-            sparkle(c, sx + r.face * 38 * sScale, sy - 30 * sScale - sp * 10 * sScale, 3.2 * z, '#B8E0FF')
-            c.restore()
-          } else if (a.body.mode === 'peek') {
-            // 隧道探头拍绒球视觉
-            const pp = (a.clock % 720) / 720
-            c.save()
-            c.globalAlpha = a.alpha * Math.sin(pp * Math.PI)
-            sparkle(c, sx + r.face * 32 * sScale, sy + 4 * sScale, 4.2 * z, '#F8B6C8')
-            c.restore()
-          } else if (a.body.mode === 'relax') {
-            // 香薰/留声机治愈小憩：漂浮温柔音符与香薰微雾
-            const mp = (a.clock % 1900) / 1900
-            c.save()
-            c.globalAlpha = a.alpha * Math.sin(mp * Math.PI) * 0.88
-            label(c, '♪', sx + 28 * sScale + Math.sin(mp * Math.PI * 2) * 5, sy - 34 * sScale - mp * 20 * sScale, 12.5, '#A984BA', true, 'center')
-            oval(c, sx + 16 * sScale, sy - 20 * sScale - mp * 14 * sScale, 4 * z, 4 * z, 'rgba(249,197,176,.55)')
-            c.restore()
-          }
-          if (a.body.mode === 'hop' || a.body.mode === 'jump') {
-            sparkle(c, sx - r.face * 36 * sScale, sy - 20 * sScale - r.lift * sScale, 3 + Math.min(4, r.lift / 14), '#E4AA52')
-          }
-          if (a.body.mode === 'nap') {
+          } else if (a.body.mode === 'nap') {
             const zPhase = (a.clock % 2200) / 2200
             c.save(); c.globalAlpha = a.alpha * (1 - zPhase) * .85
             label(c, 'z', sx + 32 * sScale, sy - 34 * sScale - zPhase * 16, 11, '#96735B', true, 'center')
             label(c, 'Z', sx + 41 * sScale, sy - 46 * sScale - zPhase * 20, 13, '#96735B', true, 'center')
             c.restore()
+          }
+          if (a.body.mode === 'hop' || a.body.mode === 'jump') {
+            sparkle(c, sx - r.face * 36 * sScale, sy - 20 * sScale - r.lift * sScale, 3 + Math.min(4, r.lift / 14), '#E4AA52')
           }
           if (r.line && !m && !this.guideStep && !this.backpackOpen && !a.spotlighted && !(active && age < 2500)) {
             drawSpeechBubble(c, {
@@ -3229,12 +2354,6 @@ export class CatHomeScene {
     stageEntries.sort((a, b) => a.sortY - b.sortY)
     for (const entry of stageEntries) entry.draw()
 
-    // 结束画框裁剪并补绘温柔玫瑰木内细边，确保家具/地毯/光效均优雅收在画框内
-    if (showRoomFrame) {
-      c.restore()
-      box(c, roomLeft, roomTop, roomScreenW, roomScreenH, frameRadius, '', 'rgba(223,176,192,.78)', 1.2)
-    }
-
     // 底部柔和粉奶前景压边 + 横向滚动条指示 + 左下角镜头缩放控制条
     const fgGrad = c.createLinearGradient(0, h - 22, 0, h)
     fgGrad.addColorStop(0, 'rgba(164,116,136,0)')
@@ -3242,6 +2361,17 @@ export class CatHomeScene {
     c.fillStyle = fgGrad
     c.fillRect(bounds.x, h - 22, bounds.w, 22)
 
+    // 新进房时以绘本奶白玫瑰边浮层提示一次手势，开始拖动或打开面板即让出画面。
+    if (now < this.orbitHintUntil && !this.backpackOpen && !this.quickTrayOpen && !this.catSpotlight?.active) {
+      c.save()
+      c.globalAlpha = Math.min(1, (this.orbitHintUntil - now) / 500)
+      box(c, 92, h - 59, 206, 32, 16, 'rgba(130,84,96,.18)')
+      box(c, 92, h - 61, 206, 32, 16, 'rgba(255,252,248,.94)', '#DFB0C0', 1.4)
+      drawFloorChevron(c, 108, h - 45, -1, '#C97F9A')
+      drawFloorChevron(c, 282, h - 45, 1, '#C97F9A')
+      label(c, '左右环视  ·  上下调视角', 195, h - 45, 12.5, '#6E3C4A', true, 'center')
+      c.restore()
+    }
     const sb = this.roomScrollBounds(h)
     const spanX = sb.maxX - sb.minX
     if (spanX > 4 && !this.backpackOpen && !this.quickTrayOpen) {
@@ -3251,23 +2381,6 @@ export class CatHomeScene {
       const thumbX = trackX + ((scrollX - sb.minX) / spanX) * (trackW - thumbW)
       box(c, thumbX, trackY, thumbW, 5.5, 2.75, 'rgba(255,250,253,.96)', '#DF9FB3', 1)
     }
-
-    // 紧凑镜头缩放控制条（− / 100% / +），背包展开时自动上浮至背包左上方，统一粉奶绘本胶囊质感
-    const zy = this.zoomBarY(h)
-    const zOut = zoomOutBtn(zy), zMid = zoomResetBtn(zy), zIn = zoomInBtn(zy)
-    const zBar: Rect = { x: zOut.x, y: zOut.y, w: zOut.w + zMid.w + zIn.w, h: zOut.h }
-    raised(c, zBar, 15, '#FFFDFB', '#FCEBF1', '#DF9FB3', 2)
-    innerGloss(c, zBar, 15, 2)
-    c.strokeStyle = 'rgba(223,159,179,.46)'; c.lineWidth = 1
-    c.beginPath()
-    c.moveTo(zMid.x, zMid.y + 6); c.lineTo(zMid.x, zMid.y + zMid.h - 6)
-    c.moveTo(zIn.x, zIn.y + 6); c.lineTo(zIn.x, zIn.y + zIn.h - 6)
-    c.stroke()
-    const canOut = z > ROOM_ZOOM_MIN + 0.01
-    const canIn = z < ROOM_ZOOM_MAX - 0.01
-    label(c, '－', zOut.x + zOut.w / 2, zOut.y + 15.5, 14, canOut ? '#6E3C4A' : '#CCB2BE', true, 'center')
-    label(c, Math.round(z * 100) + '%', zMid.x + zMid.w / 2, zMid.y + 15.5, 11.5, '#6E3C4A', true, 'center')
-    label(c, '＋', zIn.x + zIn.w / 2, zIn.y + 15.5, 14, canIn ? '#6E3C4A' : '#CCB2BE', true, 'center')
 
     // 3) 顶栏（纯图标返回 + 楼层切换 + 小鱼干 + 静音）
     //    次行仅在非装扮面板且非摆放态时展示一枚极简可视化猫咪状态胶囊（头像改名 + 饱食/心情迷你进度条，零文字堆砌！）
@@ -3374,8 +2487,7 @@ export class CatHomeScene {
     const qBtns = this.quickActionButtons(h, now, activeActor)
 
     if (activeActor && !this.guideStep) {
-      const screenX = (activeActor.x - scrollX) * z
-      const screenY = (activeActor.y - scrollY) * z
+      const { x: screenX, y: screenY } = this.worldToScreen(activeActor.x, activeActor.y, h)
       const sScale = activeActor.scale * z
       let bubbleTopY = Math.max(124, screenY - 96 * sScale)
 
@@ -3765,11 +2877,11 @@ export class CatHomeScene {
     // 5) 顶部筛选 / 分类栏 + 快捷提示
     const leftAd = 3 - this.save.daily.shopAdCount
     if (isDecor) {
-      const placedCount = Object.keys(this.currentFloorDecor()).length
+      const placedCount = Object.values(this.currentFloorDecor()).filter(name => theme.recommended.includes(name)).length
       const filterTotalW = 58 * DECOR_FILTERS.length + 6 * (DECOR_FILTERS.length - 1)
       const badgeW = panel.w - 24 - filterTotalW - 8
       box(c, panel.x + 12, panel.y + 52, badgeW, 26, 13, 'rgba(255,255,255,.82)', '#D2BBE0', 1.2)
-      label(c, '本层已摆 ' + placedCount + '/11', panel.x + 12 + badgeW / 2, panel.y + 65.5, 11, '#5D467B', true, 'center', badgeW - 10)
+      label(c, '本层已摆 ' + placedCount + '/' + theme.recommended.length, panel.x + 12 + badgeW / 2, panel.y + 65.5, 11, '#5D467B', true, 'center', badgeW - 10)
       DECOR_FILTERS.forEach((f, i) => {
         const r = this.decorFilterRect(i, panel)
         const active = this.decorFilter === f.id
@@ -3882,7 +2994,7 @@ export class CatHomeScene {
     box(c, r.x + 2, r.y + 1.5, r.w - 4, r.h - 3, 13, '', 'rgba(255,255,255,.78)', 0.9)
 
     // 道具图标
-    if (item.kind === 'room') roomArt(c, item.name, r.x + r.w / 2, r.y + r.h * 0.44, 0.45)
+    if (item.kind === 'room') roomArt(c, item.name, r.x + r.w / 2, r.y + r.h * 0.44, 0.26)
     else itemArt(c, item.name, r.x + r.w / 2, r.y + r.h * 0.43, 0.90)
     label(c, item.name, r.x + r.w / 2, r.y + r.h - 13, 11, macaron.ink, true, 'center', r.w - 8)
 
@@ -3936,6 +3048,6 @@ export class CatHomeScene {
     label(c, step + '/3', 110, top + 119, 13, '#9E7484', true)
     raised(c, next, 15, macaron.lemonLight, macaron.peach, '#DF9386', 2.4)
     innerGloss(c, next, 15, 2.2)
-    label(c, step === 3 ? '开始逛猫窝！' : '下一步', next.x + next.w / 2, next.y + 21, 15.5, '#6E3C4A', true, 'center')
+    label(c, step === 3 ? '开始逛猫屋！' : '下一步', next.x + next.w / 2, next.y + 21, 15.5, '#6E3C4A', true, 'center')
   }
 }

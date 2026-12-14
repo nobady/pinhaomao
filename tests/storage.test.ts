@@ -46,7 +46,7 @@ it('磁铁掉落概率随难度星级递增，首通按概率发放且重复通�
   // rng = 0.99 不掉磁铁，仅发放固定金币
   const missSave = newSave()
   const onMiss = vi.fn()
-  expect(reward(missSave, levels[183], levels.length, { rng: () => 0.99, onMagnet: onMiss })).toBe(levels[183].rewardCoins)
+  expect(reward(missSave, levels[levels.length - 1], levels.length, { rng: () => 0.99, onMagnet: onMiss })).toBe(levels[levels.length - 1].rewardCoins)
   expect(missSave.coins).toBe(220)
   expect(missSave.magnetsLeft).toBe(1)
   expect(onMiss).not.toHaveBeenCalled()
@@ -79,7 +79,7 @@ it('24小时限时全关解锁支持三猫进度持久化、跳关不污染永�
   s = r3.save
   expect(r3.unlockedNow).toBe(true)
   expect(isAllLevelsUnlocked(s, t0 + 2000)).toBe(true)
-  expect(isLevelAccessible(s, 184, t0 + 2000)).toBe(true)
+  expect(isLevelAccessible(s, levels.length, t0 + 2000)).toBe(true)
   expect(formatUnlockAllCountdown(s, t0 + 2000)).toBe('24:00:00')
 
   // 限时全解期间跳玩并通关第 50 关，奖励与图鉴正常入账但永久 unlockedLevel 仍保持 1
@@ -138,12 +138,48 @@ it('旧档按各自通关记录迁移教学，显式标记和猫窝首次指引�
     .toEqual({puzzleDone:false,hintIntroDone:true,homeGuideDone:true})
 })
 
-it('无 room 的旧档保留进度，房间只恢复已拥有且槽位匹配的物品',()=>{
-  const old={coins:57,completedLevels:[1],inventory:{樱花墙纸:1,暖阳吊篮:1,花架绿植:0}}
-  expect(readSave(JSON.stringify(old),30)).toMatchObject({...old,room:{}})
-  const room={wallpaper:'樱花墙纸',rug:'暖阳吊篮',furniture:'暖阳吊篮',decor:'花架绿植',hat:'草帽'}
-  const s=readSave(JSON.stringify({...old,room}),30)
-  expect(s.room).toEqual({wallpaper:'樱花墙纸',furniture:'暖阳吊篮'})
+it('历史目录全部 49 款均按发布时的单价退款',()=>{
+  // 以旧版购买单据的金额分组，逐件读取，避免漏项或两项价格写反后总额碰巧相等。
+  const receipts: Array<[number,string[]]> = [
+    [30,['陶土小盆栽']],
+    [35,['向日葵毯','猫咪小水碗','小门花环']],
+    [38,['猫咪食谱挂画']],
+    [40,['樱花墙纸','花架绿植','毛线球花篮','墙面小搁板','陶瓷食盆','多肉星空花盆']],
+    [42,['羽毛捕梦网']],
+    [45,['彩旗吊灯','吐司猫窝','猫爪圆地毯','草莓猫爪毯','垂吊绿萝架','软糯抱枕堆','玄关暖光立灯','彩球氛围落地灯']],
+    [48,['月亮暖光小夜灯','星月手绘挂毯']],
+    [50,['彩虹编织毯','草莓软垫窝','猫爪小挂钟','暖黄星星灯','自动饮水机','毛绒钻钻隧道','香薰床头小几','星月云朵地毯']],
+    [52,['星球玻璃夜灯']],
+    [55,['星空墙纸','云朵猫窝','猫抓板沙发','立式逗猫棒架','墙面猫咪跳板','观星小茶几']],
+    [60,['猫爪喂食柜']],
+    [65,['木质猫爬架','原木小书架','猫粮收纳推车','助眠留声机柜']],
+    [68,['星象地球仪柜']],
+    [70,['编织吊床']],
+    [75,['暖阳吊篮','甜品小吧台','观星望远镜','原木猫咪跑轮']],
+    [80,['原木猫爬架']],
+  ]
+  expect(receipts.flatMap(([,names])=>names)).toHaveLength(49)
+  for (const [price,names] of receipts) for (const name of names) {
+    const s=readSave(JSON.stringify({inventory:{[name]:1}}),30)
+    expect(s.coins,name).toBe(price)
+    expect(s.inventory).toEqual({})
+    expect(readSave(JSON.stringify(s),30)).toEqual(s)
+  }
+})
+
+it('库存按件全额退款，镜像和跨层摆放只补足一次，重读时不再退款',()=>{
+  const pos={nx:.5,ny:.6}
+  const old={coins:57,inventory:{樱花墙纸:2,暖阳吊篮:3,花架绿植:0,冻干:2,猫粮储物货架:1},
+    room:{wallpaper:'樱花墙纸',furniture:'暖阳吊篮',decor:'花架绿植'},
+    floorRooms:[{cabinet:'猫粮储物货架',furniture:'暖阳吊篮',wallpaper:'樱花墙纸'},
+      {furniture:'暖阳吊篮',wallArt:'墙面猫咪跳板'},{decor:'花架绿植'},{wallArt:'墙面猫咪跳板',play:'未知物件'}],
+    floorRoomPos:[{wallpaper:pos,furniture:pos,cabinet:pos},{wallArt:pos},{decor:pos},{play:pos}]}
+  const s=readSave(JSON.stringify(old),30)
+  expect(s.coins).toBe(57+2*40+3*75+40+55)
+  expect(s.inventory).toEqual({冻干:2,猫粮储物货架:1})
+  expect(s.floorRooms).toEqual([{cabinet:'猫粮储物货架'},{},{},{}])
+  expect(s.room).toEqual(s.floorRooms[0])
+  expect(s.floorRoomPos).toEqual([{cabinet:pos},{},{},{}])
   expect(readSave(JSON.stringify(s),30)).toEqual(s)
 })
 
@@ -156,4 +192,18 @@ it('迁移爱心与签到，低血量和累计日期跨日重读仍保留',()=>{
   expect(readSave(JSON.stringify(s),30,'2026-04-02')).toMatchObject({...old,stamina:s.stamina,checkIn:s.checkIn})
   // 无法恢复的计时数据只回退体力字段，保留其他有效奖励与进度。
   expect(readSave(JSON.stringify({...s,stamina:{hearts:2,nextRecoverAt:null}}),30)).toMatchObject({...old,stamina:{hearts:5,nextRecoverAt:null},checkIn:s.checkIn})
+})
+
+it('插关后旧图鉴与首通奖励随画作迁移，限时跳关不抬高永久解锁线', () => {
+  const old = { unlockedLevel: 17, completedLevels: [16, 184], coins: 80 }
+  const save = readSave(JSON.stringify(old), levels.length)
+  expect(save).toMatchObject({ unlockedLevel: 18, completedLevels: [17, 200], coins: 80 })
+  // 原第 16 关已领过奖励，插入的「沙发共读」仍可单独领取一次。
+  expect(reward(save, levels[16], levels.length)).toBe(0)
+  expect(reward(save, levels[15], levels.length)).toBe(levels[15].rewardCoins)
+  expect(readSave(JSON.stringify(save), levels.length)).toEqual(save)
+  // 边界脏值（0 / 越界关号）安全忽略，不产生 NaN 或 undefined。
+  const dirty = readSave(JSON.stringify({ unlockedLevel: 999, completedLevels: [0, -1, 185, 999, 16] }), levels.length)
+  expect(dirty.unlockedLevel).toBe(200)
+  expect(dirty.completedLevels).toEqual([17])
 })

@@ -1,0 +1,892 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <title>《拼好猫》远端热更关卡管理后台</title>
+  <style>
+    :root {
+      --bg: #fff6f7;
+      --card: #ffffff;
+      --rose: #e87a98;
+      --rose-dark: #c95d7b;
+      --butter: #ffe79e;
+      --ink: #5d3740;
+      --muted: #98737f;
+      --border: #f0d0da;
+      --mint: #4aa973;
+      --danger: #d95367;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: linear-gradient(180deg, #ffeef2 0%, #fff8f2 45%, #f9f3ff 100%);
+      color: var(--ink);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 18px 16px 60px; }
+    .topbar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+      background: var(--card); border: 2px solid var(--border); border-radius: 22px;
+      padding: 14px 18px; box-shadow: 0 6px 20px rgba(210, 120, 150, 0.12);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-icon {
+      width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center;
+      background: linear-gradient(180deg, #fff6cf, #fbd98b); border: 2px solid #d4986a; font-size: 20px;
+    }
+    .brand h1 { margin: 0; font-size: 18px; }
+    .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .pill {
+      background: #fff3f6; border: 1.5px solid var(--border); border-radius: 999px;
+      padding: 5px 12px; font-size: 12.5px; font-weight: 600; color: var(--ink);
+    }
+    .pill.green { background: #ecf9f1; border-color: #b7e4c7; color: #2b7a4b; }
+    .btn {
+      appearance: none; border: 2px solid var(--rose-dark); background: linear-gradient(180deg, #ff99b4, #e67293);
+      color: #fff; font-weight: 700; font-size: 14px; border-radius: 14px; padding: 9px 16px;
+      cursor: pointer; transition: transform .1s, opacity .15s;
+    }
+    .btn:active { transform: scale(.97); }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.secondary { background: #fff9fa; color: var(--ink); border-color: var(--border); }
+    .btn.yellow { background: linear-gradient(180deg, #fff7ce, #fad47f); color: #61362a; border-color: #c78b5e; }
+    .btn.danger { background: #fff1f3; color: var(--danger); border-color: #f2b4be; }
+    .btn.sm { padding: 6px 11px; font-size: 12.5px; border-radius: 11px; }
+
+    /* Login */
+    .login-box {
+      max-width: 390px; margin: 12vh auto 0; background: var(--card); border: 2px solid var(--border);
+      border-radius: 26px; padding: 28px 24px; text-align: center;
+      box-shadow: 0 12px 32px rgba(210, 120, 150, 0.16);
+    }
+    .login-box h2 { margin: 8px 0 6px; font-size: 20px; }
+    .login-box p { margin: 0 0 18px; font-size: 13px; color: var(--muted); }
+    input[type="password"], input[type="text"], select {
+      width: 100%; padding: 10px 12px; border-radius: 12px; border: 1.8px solid var(--border);
+      background: #fffdfd; color: var(--ink); font-size: 14px; outline: none;
+    }
+    input:focus, select:focus { border-color: var(--rose); }
+    .err { color: var(--danger); font-size: 13px; margin-top: 10px; min-height: 18px; }
+
+    /* Tabs */
+    .tabs { display: flex; gap: 10px; margin: 16px 0; }
+    .tab {
+      flex: 1; max-width: 220px; text-align: center; padding: 11px 14px; border-radius: 16px;
+      border: 2px solid var(--border); background: #fffdf9; font-weight: 700; cursor: pointer;
+    }
+    .tab.active {
+      background: linear-gradient(180deg, #fffce8, #fae098); border-color: #bd7c63; color: #5f3428;
+    }
+
+    /* Dropzone */
+    .dropzone {
+      border: 2.5px dashed #e29ab0; border-radius: 22px; background: rgba(255,255,255,.88);
+      padding: 28px 18px; text-align: center; cursor: pointer; transition: background .15s, border-color .15s;
+    }
+    .dropzone.drag { background: #fff0f5; border-color: var(--rose-dark); }
+    .dropzone .big { font-size: 36px; margin-bottom: 6px; }
+    .dropzone strong { display: block; font-size: 16px; margin-bottom: 4px; }
+    .dropzone span { font-size: 12.5px; color: var(--muted); }
+
+    /* Queue cards */
+    .queue-bar {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      margin: 16px 0 10px;
+    }
+    .queue-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 14px; }
+    .q-card {
+      background: var(--card); border: 2px solid var(--border); border-radius: 20px; padding: 14px;
+      display: grid; grid-template-columns: 104px 1fr; gap: 12px; position: relative;
+      box-shadow: 0 4px 14px rgba(200, 120, 145, 0.08);
+    }
+    .q-card.done { border-color: #9dd9b5; background: #f6fdf9; }
+    .q-card.fail { border-color: #f09aa6; background: #fff7f8; }
+    .q-thumb {
+      width: 104px; aspect-ratio: 9/16; border-radius: 12px; overflow: hidden;
+      background: #f8e8ee; border: 1.5px solid var(--border); position: relative;
+    }
+    .q-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .q-badge {
+      position: absolute; top: 5px; left: 5px; background: rgba(65, 36, 46, .78); color: #fff;
+      font-size: 10.5px; padding: 2px 6px; border-radius: 8px;
+    }
+    .q-fields { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+    .name-row { display: flex; gap: 6px; align-items: center; }
+    .name-row input { flex: 1; min-width: 0; }
+    .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pill.ai-on { background: #eef6ff; border-color: #a9d0f5; color: #245f9c; }
+    .pill.ai-off { background: #fff8eb; border-color: #f0d29c; color: #9c6620; }
+    .meta-hint { font-size: 11.5px; color: var(--muted); }
+    .meta-hint.warn { color: #c77624; font-weight: 600; }
+    .meta-hint.ok { color: var(--mint); font-weight: 600; }
+    .q-remove {
+      position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+      border: none; background: #fce6ec; color: var(--ink); font-weight: 700; cursor: pointer;
+    }
+
+    /* Existing levels */
+    .filter-bar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px;
+    }
+    .filter-bar input { max-width: 260px; }
+    .lvl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
+    .lvl-card {
+      background: var(--card); border: 1.8px solid var(--border); border-radius: 16px; overflow: hidden;
+      display: flex; flex-direction: column; box-shadow: 0 3px 10px rgba(200, 120, 145, 0.08);
+    }
+    .lvl-card.hot { border-color: #f3b562; }
+    .lvl-img { width: 100%; aspect-ratio: 9/16; object-fit: cover; background: #f8e9ee; cursor: pointer; }
+    .lvl-body { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 4px; }
+    .lvl-title { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lvl-sub { font-size: 11.5px; color: var(--muted); display: flex; justify-content: space-between; }
+
+    /* Modal */
+    .modal-mask {
+      position: fixed; inset: 0; background: rgba(58, 30, 42, .45); display: none;
+      align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .modal-mask.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 440px; background: var(--card); border: 2px solid var(--border);
+      border-radius: 22px; padding: 20px; box-shadow: 0 14px 36px rgba(45, 20, 32, .25);
+    }
+    .modal h3 { margin: 0 0 12px; font-size: 17px; }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .hidden { display: none !important; }
+    .toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #4e2b36; color: #fff; padding: 10px 18px; border-radius: 999px;
+      font-size: 13.5px; font-weight: 600; z-index: 80; display: none;
+      box-shadow: 0 8px 24px rgba(50, 20, 30, .28);
+    }
+    .toast.show { display: block; }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="login-box hidden">
+    <div style="font-size:44px">🐱</div>
+    <h2>《拼好猫》热更关卡后台</h2>
+    <p>输入管理密码即可随时上传图片并自动热更新关卡，抖音线上老包无需重新提审。</p>
+    <form id="loginForm">
+      <input id="pwdInput" type="password" placeholder="请输入管理密码" autocomplete="current-password" required />
+      <div class="err" id="loginErr"></div>
+      <button class="btn" style="width:100%;margin-top:8px" type="submit">登录后台</button>
+    </form>
+  </div>
+
+  <div id="appView" class="wrap hidden">
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-icon">🐾</div>
+        <div>
+          <h1>《拼好猫》远端热更关卡后台</h1>
+          <p>上传任意原图 → 自动 1080×1920 标准 4:2:0 裁切 + 生成 3× 轻量卡图 → 实时生效</p>
+        </div>
+      </div>
+      <div class="stats">
+        <span class="pill" id="statTotal">共 - 关</span>
+        <span class="pill green" id="statVersion">清单 v-</span>
+        <button class="btn secondary sm" id="aiSettingsBtn">✨ AI 看图命名</button>
+        <button class="btn secondary sm" id="refreshBtn">刷新</button>
+        <button class="btn secondary sm" id="logoutBtn">退出</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <div class="tab active" data-tab="upload">📤 上传新关卡（热更）</div>
+      <div class="tab" data-tab="manage">📚 已上线关卡管理</div>
+    </div>
+
+    <section id="uploadPanel">
+      <div class="dropzone" id="dropzone">
+        <div class="big">🖼️</div>
+        <strong>点击选择或拖拽图片到这里（支持批量多选）</strong>
+        <span>自动居中裁切为 1080×1920（9:16 严防拉伸）与标准 4:2:0 JPEG，自动生成 405×720 卡图并更新 CDN 清单</span>
+        <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
+      </div>
+
+      <div class="queue-bar hidden" id="queueBar">
+        <div>
+          <strong id="queueTitle">待发布 0 关</strong>
+          <span class="meta-hint" id="queueChapterHint" style="margin-left:8px"></span>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input id="newChapterInput" type="text" placeholder="新章节名（跨满10关时使用）" style="width:185px" class="hidden" />
+          <button class="btn secondary sm" id="reCaptionAllBtn">✨ 全部重新看图起名</button>
+          <button class="btn secondary sm" id="clearQueueBtn">清空队列</button>
+          <button class="btn yellow" id="publishBtn">🚀 一键发布并热更上线</button>
+        </div>
+      </div>
+      <div class="queue-grid" id="queueGrid"></div>
+    </section>
+
+    <section id="managePanel" class="hidden">
+      <div class="filter-bar">
+        <input id="searchInput" type="text" placeholder="搜索关号或关卡名称…" />
+        <button class="btn secondary sm" id="filterHotBtn">仅看热更新增（&gt;200关）</button>
+        <button class="btn yellow sm hidden" id="renameHotBtn">✨ 一键 AI 重命名热更关</button>
+        <button class="btn danger sm hidden" id="deleteLastBtn">撤回最后 1 关热更</button>
+      </div>
+      <div class="lvl-grid" id="lvlGrid"></div>
+    </section>
+  </div>
+
+  <div class="modal-mask" id="editModalMask">
+    <div class="modal">
+      <h3 id="editModalTitle">编辑关卡</h3>
+      <input type="hidden" id="editLevelId" />
+      <div class="field">
+        <label>关卡名称（1–24字）</label>
+        <div class="name-row">
+          <input id="editName" type="text" maxlength="24" />
+          <button class="btn secondary sm" id="editAiNameBtn" type="button">✨ 看图起名</button>
+        </div>
+      </div>
+      <div class="row2">
+        <div class="field">
+          <label>难度星级</label>
+          <select id="editStars">
+            <option value="1">1★（3×3–5×5）</option>
+            <option value="2">2★</option>
+            <option value="3">3★</option>
+            <option value="4">4★</option>
+            <option value="5">5★（8×8–9×9）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>网格规格</label>
+          <select id="editSide"></select>
+        </div>
+      </div>
+      <div class="field">
+        <label>所属章节名称</label>
+        <input id="editChapter" type="text" maxlength="16" />
+      </div>
+      <div class="field" id="editReplaceWrap">
+        <label>替换原画（可选，自动重算 CDN 哈希穿透缓存）</label>
+        <input id="editReplaceFile" type="file" accept="image/jpeg,image/png,image/webp" />
+      </div>
+      <div class="meta-hint" id="editComputedHint"></div>
+      <div class="modal-actions">
+        <button class="btn secondary sm" id="editCancelBtn">取消</button>
+        <button class="btn sm" id="editSaveBtn">保存并热更</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-mask" id="aiModalMask">
+    <div class="modal">
+      <h3>✨ AI 看图自动命名设置</h3>
+      <div class="meta-hint" id="aiStatusHint" style="margin-bottom:12px"></div>
+      <div class="field">
+        <label>模型服务商预设</label>
+        <select id="aiPreset">
+          <option value="gemini">Google Gemini 3.5 Flash Lite（推荐 · 1秒精准识图）</option>
+          <option value="zhipu">智谱 GLM-4V-Flash（免费识图）</option>
+          <option value="dashscope">阿里通义千问 Qwen-VL</option>
+          <option value="siliconflow">硅基流动 Qwen2.5-VL</option>
+          <option value="ark">火山方舟 / 豆包 Vision</option>
+          <option value="openai">OpenAI / 兼容中转站</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>接口协议</label>
+        <select id="aiProvider">
+          <option value="openai">OpenAI 兼容（/chat/completions）</option>
+          <option value="gemini">Google Gemini 原生接口</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>接口 Base URL</label>
+        <input id="aiBaseUrl" type="text" placeholder="https://open.bigmodel.cn/api/paas/v4" />
+      </div>
+      <div class="field">
+        <label>模型名称（Model / Endpoint ID）</label>
+        <input id="aiModel" type="text" placeholder="glm-4v-flash" />
+      </div>
+      <div class="field">
+        <label>API Key（仅安全保存在服务器 600 权限文件中；留空表示保持原 Key 不变）</label>
+        <input id="aiApiKey" type="password" placeholder="粘贴 API Key，配置后选图即自动看图命名" autocomplete="off" />
+      </div>
+      <div class="modal-actions">
+        <button class="btn danger sm hidden" id="aiClearKeyBtn" type="button">清除 Key</button>
+        <button class="btn secondary sm" id="aiCancelBtn" type="button">取消</button>
+        <button class="btn sm" id="aiSaveBtn" type="button">保存配置</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const BASE = '__BASE_PATH__' === '__BASE_' + 'PATH__' ? '' : '__BASE_PATH__';
+    const api = (p, opts) => fetch(BASE + p, opts).then(async r => {
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+      return data;
+    });
+
+    const $ = id => document.getElementById(id);
+    let manifest = null;
+    let aiConfig = null;
+    let queue = [];
+    let onlyHot = false;
+    let activeTab = 'upload';
+
+    function toast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2800);
+    }
+
+    function allowedSides(stars) {
+      if (stars === 1) return [3, 4, 5];
+      if (stars === 5) return [8, 9];
+      return [4, 5, 6, 7, 8, 9];
+    }
+
+    function calcTime(side, stars) {
+      if (stars <= 3) return '03:30';
+      if (side >= 9) return '05:00';
+      return '04:00';
+    }
+
+    function calcCoins(stars, side) {
+      if (stars === 1) return 30 + (side >= 7 ? 10 : side >= 5 ? 5 : 0);
+      if (stars === 2) return 50 + (side >= 9 ? 20 : side === 8 ? 15 : side === 7 ? 10 : side === 6 ? 5 : 0);
+      if (stars === 3) return 80 + (side >= 9 ? 25 : side === 8 ? 18 : side === 7 ? 12 : side === 6 ? 6 : 0);
+      if (stars === 4) return 120 + (side >= 9 ? 30 : side === 8 ? 22 : side === 7 ? 14 : side === 6 ? 7 : 0);
+      return 180 + (side >= 9 ? 40 : side === 8 ? 28 : side === 7 ? 16 : 8);
+    }
+
+    function fillSideSelect(sel, stars, currentSide) {
+      const sides = allowedSides(stars);
+      const chosen = sides.includes(currentSide) ? currentSide : (stars === 5 ? 8 : stars === 1 ? 4 : 7);
+      sel.innerHTML = sides.map(s => `<option value="${s}" ${s === chosen ? 'selected' : ''}>${s}×${s}</option>`).join('');
+      return chosen;
+    }
+
+    function readFileAsDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('读取文件失败'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function getImageSize(dataUrl) {
+      return new Promise(resolve => {
+        const img = new Image();
+        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+        img.onerror = () => resolve({ w: 0, h: 0 });
+        img.src = dataUrl;
+      });
+    }
+
+    async function checkAuth() {
+      try {
+        const res = await api('/api/auth');
+        if (res.authed) {
+          $('loginView').classList.add('hidden');
+          $('appView').classList.remove('hidden');
+          await Promise.all([loadManifest(), loadAiConfig()]);
+        } else {
+          $('appView').classList.add('hidden');
+          $('loginView').classList.remove('hidden');
+        }
+      } catch (e) {
+        $('loginView').classList.remove('hidden');
+      }
+    }
+
+    $('loginForm').onsubmit = async e => {
+      e.preventDefault();
+      $('loginErr').textContent = '';
+      try {
+        await api('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: $('pwdInput').value })
+        });
+        $('pwdInput').value = '';
+        await checkAuth();
+      } catch (err) {
+        $('loginErr').textContent = err.message;
+      }
+    };
+
+    $('logoutBtn').onclick = async () => {
+      await api('/api/logout', { method: 'POST' }).catch(() => {});
+      await checkAuth();
+    };
+
+    $('refreshBtn').onclick = () => loadManifest().then(() => toast('已刷新最新关卡清单'));
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.onclick = () => {
+        activeTab = tab.dataset.tab;
+        document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
+        $('uploadPanel').classList.toggle('hidden', activeTab !== 'upload');
+        $('managePanel').classList.toggle('hidden', activeTab !== 'manage');
+        if (activeTab === 'manage') renderManage();
+      };
+    });
+
+    async function loadAiConfig() {
+      try {
+        aiConfig = await api('/api/ai/config');
+        const btn = $('aiSettingsBtn');
+        if (aiConfig.configured) {
+          btn.textContent = `✨ AI 识图：已启用 (${aiConfig.model || aiConfig.provider})`;
+          btn.classList.add('yellow');
+          btn.classList.remove('secondary');
+        } else {
+          btn.textContent = '✨ AI 识图：本地兜底（点此配 Key）';
+          btn.classList.add('secondary');
+          btn.classList.remove('yellow');
+        }
+      } catch { /* ignore */ }
+    }
+
+    function applyAiPresetToForm(presetKey) {
+      const p = aiConfig?.presets?.[presetKey];
+      if (!p) return;
+      $('aiProvider').value = p.provider;
+      $('aiBaseUrl').value = p.baseUrl;
+      $('aiModel').value = p.model;
+    }
+
+    $('aiPreset').onchange = e => applyAiPresetToForm(e.target.value);
+    $('aiSettingsBtn').onclick = async () => {
+      if (!aiConfig) await loadAiConfig();
+      const preset = aiConfig?.preset || 'zhipu';
+      $('aiPreset').value = aiConfig?.presets?.[preset] ? preset : 'openai';
+      $('aiProvider').value = aiConfig?.provider || 'openai';
+      $('aiBaseUrl').value = aiConfig?.baseUrl || '';
+      $('aiModel').value = aiConfig?.model || '';
+      $('aiApiKey').value = '';
+      $('aiClearKeyBtn').classList.toggle('hidden', !aiConfig?.configured);
+      $('aiStatusHint').textContent = aiConfig?.configured
+        ? `当前已配置真实 AI 视觉识图（Key: ${aiConfig.maskedKey}），选图即自动识别画面内容并起名。`
+        : '尚未配置外部 AI Key：当前使用「本地画面色调+复杂度智能起名」兜底；填入任意免费视觉模型 Key（如智谱 GLM-4V-Flash / Gemini Flash）即可精准识别画面内容起名。';
+      $('aiModalMask').classList.add('open');
+    };
+    $('aiCancelBtn').onclick = () => $('aiModalMask').classList.remove('open');
+    $('aiSaveBtn').onclick = async () => {
+      const btn = $('aiSaveBtn');
+      btn.disabled = true;
+      try {
+        await api('/api/ai/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            preset: $('aiPreset').value,
+            provider: $('aiProvider').value,
+            baseUrl: $('aiBaseUrl').value,
+            model: $('aiModel').value,
+            apiKey: $('aiApiKey').value
+          })
+        });
+        $('aiModalMask').classList.remove('open');
+        await loadAiConfig();
+        toast('✅ AI 看图命名配置已保存！');
+      } catch (err) {
+        toast('❌ ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    $('aiClearKeyBtn').onclick = async () => {
+      if (!confirm('确定清除已保存的 AI API Key 并切回本地兜底起名？')) return;
+      await api('/api/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ clearKey: true })
+      });
+      $('aiModalMask').classList.remove('open');
+      await loadAiConfig();
+      toast('已清除 AI Key，切换为本地氛围推荐');
+    };
+
+    async function loadManifest() {
+      manifest = await api('/api/manifest');
+      $('statTotal').textContent = `共 ${manifest.total} 关（下个画号 #${manifest.nextPicture}）`;
+      $('statVersion').textContent = `清单 v${manifest.version}`;
+      const canDel = manifest.total > manifest.builtinMinLevels;
+      $('deleteLastBtn').classList.toggle('hidden', !canDel);
+      if (canDel) {
+        const last = manifest.levels[manifest.levels.length - 1];
+        $('deleteLastBtn').textContent = `撤回最后 1 关（第 ${last.id} 关 · ${last.name}）`;
+      }
+      const hotLevels = manifest.levels.filter(l => l.isHotAdded);
+      $('renameHotBtn').classList.toggle('hidden', hotLevels.length === 0);
+      if (hotLevels.length > 0) {
+        $('renameHotBtn').textContent = `✨ 一键 AI 重命名 ${hotLevels.length} 个热更关`;
+      }
+      renderQueue();
+      if (activeTab === 'manage') renderManage();
+    }
+
+    // Dropzone & multi-file upload
+    const dz = $('dropzone');
+    const fi = $('fileInput');
+    dz.onclick = () => fi.click();
+    dz.ondragover = e => { e.preventDefault(); dz.classList.add('drag'); };
+    dz.ondragleave = () => dz.classList.remove('drag');
+    dz.ondrop = e => {
+      e.preventDefault();
+      dz.classList.remove('drag');
+      addFiles(e.dataTransfer.files);
+    };
+    fi.onchange = () => { addFiles(fi.files); fi.value = ''; };
+
+    async function captionQueueItem(item, avoidCurrent = false) {
+      if (item.status === 'done' || item.status === 'uploading') return;
+      item.naming = true;
+      item.aiHint = '✨ 正在看图智能起名…';
+      renderQueue();
+      try {
+        const extraAvoidNames = queue.filter(q => q !== item && q.name).map(q => q.name);
+        const res = await api('/api/ai/caption', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageDataUrl: item.dataUrl,
+            avoidName: avoidCurrent ? item.name : '',
+            extraAvoidNames
+          })
+        });
+        item.name = res.name;
+        item.stars = res.stars;
+        item.side = res.side;
+        item.aiMode = res.mode;
+        item.aiHint = res.mode === 'ai'
+          ? `✨ AI 识图：${res.reason || '已根据画面内容命名'}`
+          : `🎨 ${res.reason}${res.aiError ? `（AI 暂不可用：${res.aiError}）` : ''}`;
+      } catch (err) {
+        item.aiHint = '⚠️ 自动命名失败：' + err.message;
+      } finally {
+        item.naming = false;
+        renderQueue();
+      }
+    }
+
+    async function addFiles(fileList) {
+      const files = [...fileList].filter(f => /^image\/(jpeg|png|webp)$/i.test(f.type));
+      if (!files.length) return toast('请选择 JPG / PNG / WebP 图片');
+      const added = [];
+      for (const file of files) {
+        const dataUrl = await readFileAsDataUrl(file);
+        const dim = await getImageSize(dataUrl);
+        const rawBase = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 24);
+        const item = {
+          uid: Math.random().toString(36).slice(2),
+          name: rawBase || '识别中…',
+          stars: 3,
+          side: 7,
+          dataUrl,
+          w: dim.w,
+          h: dim.h,
+          status: 'pending',
+          naming: true,
+          aiHint: '✨ 正在排队看图起名…',
+          msg: ''
+        };
+        queue.push(item);
+        added.push(item);
+      }
+      renderQueue();
+      // 顺序并发（每次 2 张）自动识别画面内容并填入关卡名、星级与网格
+      for (const item of added) {
+        if (!queue.includes(item)) continue;
+        await captionQueueItem(item, false);
+      }
+    }
+
+    function renderQueue() {
+      const pending = queue.filter(q => q.status !== 'done');
+      $('queueBar').classList.toggle('hidden', queue.length === 0);
+      $('queueTitle').textContent = `队列共 ${queue.length} 张（待发布 ${pending.length} 张）`;
+      const baseTotal = manifest ? manifest.total : 200;
+      const nextChapterNeeded = Math.ceil((baseTotal + pending.length) / 10) > (manifest ? manifest.chapters.length : 20);
+      $('newChapterInput').classList.toggle('hidden', !nextChapterNeeded);
+      if (nextChapterNeeded) {
+        const nextIdx = (manifest ? manifest.chapters.length : 20) + 1;
+        $('queueChapterHint').textContent = `将自动开启第 ${nextIdx} 章`;
+      } else {
+        $('queueChapterHint').textContent = manifest ? `追加至第 ${manifest.total + 1} 关起` : '';
+      }
+      $('publishBtn').disabled = pending.length === 0;
+
+      const grid = $('queueGrid');
+      grid.innerHTML = '';
+      queue.forEach((item, idx) => {
+        const card = document.createElement('div');
+        card.className = 'q-card ' + (item.status === 'done' ? 'done' : item.status === 'fail' ? 'fail' : '');
+        const lowRes = item.w > 0 && (item.w < 1080 || item.h < 1920);
+        const sides = allowedSides(item.stars);
+        if (!sides.includes(item.side)) item.side = sides[sides.length - 1];
+        card.innerHTML = `
+          <button class="q-remove" title="移出队列">×</button>
+          <div class="q-thumb">
+            <img src="${item.dataUrl}" alt="" />
+            <span class="q-badge">${item.w}×${item.h}</span>
+          </div>
+          <div class="q-fields">
+            <div class="name-row">
+              <input type="text" class="q-name" maxlength="24" placeholder="自动看图命名中…" value="${item.name.replace(/"/g, '&quot;')}" ${item.status === 'done' ? 'disabled' : ''} />
+              <button type="button" class="btn secondary sm q-renamer" title="换个名字" ${item.status === 'done' || item.naming ? 'disabled' : ''}>${item.naming ? '…' : '✨'}</button>
+            </div>
+            <div class="row2">
+              <select class="q-stars" ${item.status === 'done' ? 'disabled' : ''}>
+                ${[1,2,3,4,5].map(st => `<option value="${st}" ${st === item.stars ? 'selected' : ''}>${st}★</option>`).join('')}
+              </select>
+              <select class="q-side" ${item.status === 'done' ? 'disabled' : ''}>
+                ${sides.map(s => `<option value="${s}" ${s === item.side ? 'selected' : ''}>${s}×${s}</option>`).join('')}
+              </select>
+            </div>
+            <div class="meta-hint">限时 ${calcTime(item.side, item.stars)} · 奖励 ${calcCoins(item.stars, item.side)} 鱼干</div>
+            ${item.aiHint ? `<div class="meta-hint ${item.aiMode === 'ai' ? 'ok' : ''}">${item.aiHint}</div>` : ''}
+            ${lowRes ? `<div class="meta-hint warn">⚠️ 原图低于 1080×1920，将自动居中放大裁切</div>` : ''}
+            ${item.msg ? `<div class="meta-hint ${item.status === 'done' ? 'ok' : 'warn'}">${item.msg}</div>` : ''}
+          </div>
+        `;
+        card.querySelector('.q-remove').onclick = () => { queue.splice(idx, 1); renderQueue(); };
+        card.querySelector('.q-name').oninput = e => { item.name = e.target.value; };
+        card.querySelector('.q-renamer').onclick = () => captionQueueItem(item, true);
+        card.querySelector('.q-stars').onchange = e => {
+          item.stars = Number(e.target.value);
+          const ok = allowedSides(item.stars);
+          if (!ok.includes(item.side)) item.side = item.stars === 5 ? 8 : item.stars === 1 ? 4 : 7;
+          renderQueue();
+        };
+        card.querySelector('.q-side').onchange = e => { item.side = Number(e.target.value); renderQueue(); };
+        grid.appendChild(card);
+      });
+    }
+
+    $('clearQueueBtn').onclick = () => { queue = []; renderQueue(); };
+    $('reCaptionAllBtn').onclick = async () => {
+      const pending = queue.filter(q => q.status !== 'done');
+      if (!pending.length) return;
+      for (const item of pending) {
+        if (!queue.includes(item)) continue;
+        await captionQueueItem(item, true);
+      }
+      toast('已完成队列全部图片看图起名！');
+    };
+
+    $('publishBtn').onclick = async () => {
+      const pending = queue.filter(q => q.status !== 'done');
+      if (!pending.length) return;
+      $('publishBtn').disabled = true;
+      let okCount = 0;
+      const customChapter = $('newChapterInput').value.trim();
+      for (const item of pending) {
+        item.status = 'uploading';
+        item.msg = '⏳ 正在 1080×1920 4:2:0 转码并写入 CDN…';
+        renderQueue();
+        try {
+          const res = await api('/api/levels/add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: item.name,
+              side: item.side,
+              stars: item.stars,
+              chapterName: customChapter || undefined,
+              imageDataUrl: item.dataUrl
+            })
+          });
+          item.status = 'done';
+          item.msg = `✅ 已上线第 ${res.levelId} 关（#${res.picture} · 原画 ${(res.puzzleBytes/1024).toFixed(0)}KB · 卡图 ${(res.cardBytes/1024).toFixed(0)}KB · 4:2:0）`;
+          okCount++;
+        } catch (err) {
+          item.status = 'fail';
+          item.msg = '❌ ' + err.message;
+        }
+        renderQueue();
+      }
+      await loadManifest();
+      toast(`发布完成：成功上线 ${okCount} 关，线上已实时生效！`);
+    };
+
+    // Manage existing levels
+    $('searchInput').oninput = () => renderManage();
+    $('filterHotBtn').onclick = () => {
+      onlyHot = !onlyHot;
+      $('filterHotBtn').classList.toggle('yellow', onlyHot);
+      renderManage();
+    };
+    $('renameHotBtn').onclick = async () => {
+      if (!manifest) return;
+      const targets = manifest.levels.filter(l => l.isHotAdded);
+      if (!targets.length) return toast('没有热更新增关卡');
+      if (!confirm(`确定使用 AI 视觉模型为 ${targets.length} 个热更新增关卡重新看图起名并立即热更新上线？`)) return;
+      const btn = $('renameHotBtn');
+      btn.disabled = true;
+      let done = 0;
+      let aiCount = 0;
+      try {
+        for (const lv of targets) {
+          btn.textContent = `✨ 正在识图命名第 ${lv.id} 关 (${done + 1}/${targets.length})…`;
+          const cap = await api('/api/ai/caption', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ levelId: lv.id, avoidName: lv.name })
+          });
+          if (cap.mode === 'ai') aiCount++;
+          else if (cap.aiError) toast(`⚠️ 第 ${lv.id} 关 AI 报错已降级：${cap.aiError}`);
+          await api('/api/levels/update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              levelId: lv.id,
+              name: cap.name,
+              stars: lv.stars,
+              side: lv.side
+            })
+          });
+          done++;
+        }
+        await loadManifest();
+        toast(`✅ 已完成 ${done} 关重命名（其中真实 AI 识图 ${aiCount} 关），线上已实时生效！`);
+      } catch (err) {
+        toast('❌ 命名中断：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    $('deleteLastBtn').onclick = async () => {
+      if (!manifest || manifest.total <= manifest.builtinMinLevels) return;
+      const last = manifest.levels[manifest.levels.length - 1];
+      if (!confirm(`确定撤回最后一关「第 ${last.id} 关 · ${last.name}」（画号 #${last.picture}）？\n此操作会移除该关远端图并更新清单。`)) return;
+      try {
+        const res = await api('/api/levels/delete-last', { method: 'POST' });
+        toast(`已撤回第 ${res.removedLevelId} 关（${res.removedName}）`);
+        await loadManifest();
+      } catch (err) {
+        toast('撤回失败：' + err.message);
+      }
+    };
+
+    function renderManage() {
+      if (!manifest) return;
+      const q = $('searchInput').value.trim().toLowerCase();
+      let list = [...manifest.levels].reverse();
+      if (onlyHot) list = list.filter(l => l.isHotAdded);
+      if (q) list = list.filter(l => String(l.id).includes(q) || l.name.toLowerCase().includes(q) || l.chapterName.toLowerCase().includes(q));
+      const grid = $('lvlGrid');
+      if (!list.length) {
+        grid.innerHTML = '<div style="grid-column:1/-1;text-align:center;padding:36px;color:#98737f">暂无匹配关卡</div>';
+        return;
+      }
+      grid.innerHTML = list.slice(0, 120).map(l => `
+        <div class="lvl-card ${l.isHotAdded ? 'hot' : ''}">
+          <img class="lvl-img" loading="lazy" src="${l.cardUrl}" alt="${l.name}" onclick="window.open('${l.puzzleUrl}','_blank')" />
+          <div class="lvl-body">
+            <div class="lvl-title">第 ${l.id} 关 · ${l.name}</div>
+            <div class="lvl-sub"><span>${l.side}×${l.side} · ${'★'.repeat(l.stars)}</span><span>#${l.picture}</span></div>
+            <div class="lvl-sub"><span>${l.chapterName}</span><span>${l.rewardCoins}鱼干</span></div>
+            <button class="btn secondary sm" style="margin-top:4px;width:100%" data-edit="${l.id}">编辑 / 换图</button>
+          </div>
+        </div>
+      `).join('');
+      grid.querySelectorAll('[data-edit]').forEach(btn => {
+        btn.onclick = () => openEditModal(Number(btn.dataset.edit));
+      });
+    }
+
+    function openEditModal(levelId) {
+      const lv = manifest.levels.find(x => x.id === levelId);
+      if (!lv) return;
+      $('editLevelId').value = lv.id;
+      $('editModalTitle').textContent = `编辑第 ${lv.id} 关（画号 #${lv.picture}）`;
+      $('editName').value = lv.name;
+      $('editStars').value = String(lv.stars);
+      fillSideSelect($('editSide'), lv.stars, lv.side);
+      $('editChapter').value = lv.chapterName;
+      $('editReplaceFile').value = '';
+      $('editReplaceWrap').classList.toggle('hidden', lv.picture <= 10);
+      updateEditHint();
+      $('editModalMask').classList.add('open');
+    }
+
+    function updateEditHint() {
+      const st = Number($('editStars').value);
+      const sd = Number($('editSide').value);
+      $('editComputedHint').textContent = `自动限时 ${calcTime(sd, st)} · 首通奖励 ${calcCoins(st, sd)} 小鱼干`;
+    }
+    $('editStars').onchange = () => {
+      fillSideSelect($('editSide'), Number($('editStars').value), Number($('editSide').value));
+      updateEditHint();
+    };
+    $('editSide').onchange = updateEditHint;
+    $('editCancelBtn').onclick = () => $('editModalMask').classList.remove('open');
+    $('editAiNameBtn').onclick = async () => {
+      const btn = $('editAiNameBtn');
+      btn.disabled = true;
+      btn.textContent = '识别中…';
+      try {
+        const file = $('editReplaceFile').files[0];
+        const imageDataUrl = file ? await readFileAsDataUrl(file) : undefined;
+        const res = await api('/api/ai/caption', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            levelId: imageDataUrl ? undefined : Number($('editLevelId').value),
+            imageDataUrl,
+            avoidName: $('editName').value.trim()
+          })
+        });
+        $('editName').value = res.name;
+        toast(res.mode === 'ai' ? `✨ AI 起名：${res.name}` : `🎨 推荐名：${res.name}`);
+      } catch (err) {
+        toast('❌ ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '✨ 看图起名';
+      }
+    };
+
+    $('editSaveBtn').onclick = async () => {
+      const btn = $('editSaveBtn');
+      btn.disabled = true;
+      try {
+        const file = $('editReplaceFile').files[0];
+        const imageDataUrl = file ? await readFileAsDataUrl(file) : undefined;
+        await api('/api/levels/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            levelId: Number($('editLevelId').value),
+            name: $('editName').value,
+            stars: Number($('editStars').value),
+            side: Number($('editSide').value),
+            chapterName: $('editChapter').value,
+            imageDataUrl
+          })
+        });
+        $('editModalMask').classList.remove('open');
+        await loadManifest();
+        toast('✅ 已保存并热更上线！');
+      } catch (err) {
+        toast('❌ ' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    checkAuth();
+  </script>
+</body>
+</html>

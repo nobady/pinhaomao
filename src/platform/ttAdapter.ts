@@ -10,15 +10,16 @@ interface SceneOptions { scene: 'sidebar'; fail(): void }
 interface VideoAd {
   load(): Promise<void>
   show(): Promise<void>
+  onLoad?(fn: () => void): void
   onClose(fn: (result?: { isEnded?: boolean }) => void): void
-  onError(fn: () => void): void
+  onError(fn: (err?: { errCode?: number; errMsg?: string } | unknown) => void): void
 }
 interface Recorder {
   start(options: { duration: number }): void
   stop(): void
   onStart(fn: () => void): void
   onStop(fn: (result: { videoPath?: string }) => void): void
-  onError(fn: () => void): void
+  onError(fn: (err?: unknown) => void): void
 }
 export interface InnerAudioContext {
   src: string
@@ -61,14 +62,48 @@ export interface MiniGame {
   getStorageSync?(key: string): unknown
   setStorageSync?(key: string, value: string): void
   vibrateShort?(options: {type: VibrateStyle}): void
+  showToast?(options: { title: string; icon?: 'none' | 'success' | 'loading' | 'fail'; duration?: number }): void
   createInnerAudioContext?(): InnerAudioContext
   loadSubpackage?(options: { name: string; success?(): void; fail?(err?: unknown): void }): void
+  downloadFile?(options: {
+    url: string
+    success?(res: { tempFilePath?: string; statusCode?: number }): void
+    fail?(err?: unknown): void
+  }): void
+  getFileSystemManager?(): {
+    readFile?(options: {
+      filePath: string
+      encoding?: 'utf8'
+      success?(res: { data?: string | ArrayBuffer }): void
+      fail?(err?: unknown): void
+    }): void
+  }
+  request?(options: {
+    url: string
+    method?: 'GET' | 'POST'
+    dataType?: 'json' | 'text'
+    timeout?: number
+    success?(res: { statusCode?: number; data?: unknown }): void
+    fail?(err?: unknown): void
+  }): void
 }
 
 // 为短促的卡纸声留出动态余量。
 const BGM_VOLUME = 0.18
 const SFX_VOLUME = 0.68
+const IMAGE_LOAD_TIMEOUT_MS = 12_000
 const sidebarEntry = (info?: Launch) => info?.launch_from === 'homepage' && info.location === 'sidebar_card'
+const isRemoteUrl = (url: string) => /^https?:\/\//i.test(url)
+
+function hasValidImageSize(image: HTMLImageElement): boolean {
+  const img = image as Partial<HTMLImageElement>
+  const hasDimProp = typeof img.naturalWidth === 'number' || typeof img.width === 'number'
+    || typeof img.naturalHeight === 'number' || typeof img.height === 'number'
+  if (!hasDimProp) return true
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  return w > 0 && h > 0
+}
 
 // 回调式能力在老宿主上可能缺失或同步抛错，失败均不提供奖励资格。
 function hostResult(invoke: (ok: () => void, fail: () => void) => void): Promise<boolean> {
@@ -92,6 +127,8 @@ export function createTTAdapter(
 ): PlatformAdapter {
   let ad: VideoAd | undefined
   let finishAd: ((ended: boolean) => void) | undefined
+  let adAllowRetry = false
+  let lastAdError: unknown
   let recorder: Recorder | undefined
   let started: ((ok: boolean) => void) | undefined
   let stopped: ((path?: string) => void) | undefined
@@ -177,6 +214,67 @@ export function createTTAdapter(
   bindShow()
   bindHide()
 
+  function formatAdErrorHint(err: unknown): string {
+    const obj = (err && typeof err === 'object' ? err : {}) as { errCode?: number; code?: number; errMsg?: string; message?: string }
+    const code = typeof obj.errCode === 'number' ? obj.errCode : typeof obj.code === 'number' ? obj.code : undefined
+    const reasonMap: Record<number, string> = {
+      1000: '后端接口调用失败',
+      1001: '广告参数错误',
+      1002: '广告位ID无效或类型不匹配',
+      1003: '广告内部错误',
+      1004: '当前暂无合适广告，请稍后再试',
+      1005: '广告位正在审核中',
+      1006: '广告位审核未通过',
+      1007: '广告位类型不支持激励视频',
+      1008: '广告位已关闭'
+    }
+    if (code !== undefined) {
+      return `广告暂不可用(${code})：${reasonMap[code] || obj.errMsg || '请稍后再试'}`
+    }
+    const msg = typeof obj.errMsg === 'string' && obj.errMsg.trim() ? obj.errMsg.trim() : ''
+    return msg ? `广告暂不可用：${msg.slice(0, 28)}` : '广告暂不可用，请稍后再试'
+  }
+
+  function notifyAdError(err: unknown) {
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+      console.warn('[pinhaomao] rewardedVideo error:', err)
+    }
+    try {
+      api.showToast?.({ title: formatAdErrorHint(err), icon: 'none', duration: 2800 })
+    } catch { /* 忽略宿主 toast 异常。 */ }
+  }
+
+  function ensureRewardedAd(): VideoAd | undefined {
+    if (!adUnitId || !api.createRewardedVideoAd) return undefined
+    if (ad) return ad
+    try {
+      const instance = api.createRewardedVideoAd({ adUnitId })
+      // 单例事件只绑定一次；广告中断、旧版空回执均不能当作完整观看。
+      instance.onLoad?.(() => { lastAdError = undefined })
+      instance.onClose(result => finishAd?.(result?.isEnded === true))
+      instance.onError(err => {
+        lastAdError = err
+        // 首次 show() 未就绪触发 onError 时不要提前中断，交给 .catch() 执行 load() -> show() 重试。
+        if (finishAd && !adAllowRetry) {
+          notifyAdError(err)
+          finishAd(false)
+        } else if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn('[pinhaomao] rewardedVideo onError:', err)
+        }
+      })
+      ad = instance
+      return instance
+    } catch (err) {
+      notifyAdError(err)
+      return undefined
+    }
+  }
+
+  // 按抖音官方建议：宿主就绪时提前创建单例激励视频实例，触发底层静默预加载，缩短首次点击等待并保留用户点击手势。
+  if (adUnitId && api.createRewardedVideoAd) {
+    ensureRewardedAd()
+  }
+
   function endRecord(path?: string) {
     // 主动停止交给等待者；超时停止保留路径，并通知场景更新计时按钮。
     recording = false
@@ -187,21 +285,34 @@ export function createTTAdapter(
     started = stopped = autoStop = undefined
   }
   const loadedSubpackages = new Map<string, Promise<void>>()
+  const runtimeAssetHashes: Record<string, string> = { ...cdnAssetHashes }
 
   function resolveImageTarget(src: string): { pack?: string; resolved: string } {
     const base = cdnBaseUrl.trim().replace(/\/+$/, '')
     if (src.startsWith('cats/outfits/')) {
-      return { resolved: buildCdnUrl(base, src, cdnAssetHashes) }
+      return { resolved: buildCdnUrl(base, src, runtimeAssetHashes) }
+    }
+    // 四层全景在 Web 和抖音共用资源键，仅抖音构建时随猫屋分包加载。
+    if (src === 'cats/cat-house-4f-bg.jpg') {
+      return { pack: 'cathome', resolved: 'subpackages/cathome/cat-house-4f-bg.jpg' }
     }
     if (src.startsWith('cats/sub/')) {
-      return { pack: 'cathome', resolved: 'subpackages/cathome/' + src.slice('cats/sub/'.length) }
+      // 与构建时的分包规则对应，共用宿主的加载合并与失败重试。
+      const pack = src.endsWith('-outfit-strawberry.png') ? 'catoutfits' : 'cathome'
+      return { pack, resolved: 'subpackages/' + pack + '/' + src.slice('cats/sub/'.length) }
+    }
+    const cardMatch = /^cards\/level-(\d+)\.jpg$/.exec(src)
+    if (cardMatch) {
+      const pic = Number(cardMatch[1])
+      if (!Number.isInteger(pic) || pic <= 10) return { resolved: 'puzzles/level-' + cardMatch[1] + '.jpg' }
+      return { resolved: buildCdnUrl(base, src, runtimeAssetHashes) }
     }
     const m = /^puzzles\/level-(\d+)\.jpg$/.exec(src)
     if (!m) return { resolved: src }
     const id = Number(m[1])
-    // 第 1–10 关保留在主包秒开可玩；第 11–184 关全部直连远端 HTTP/2 CDN 加载 1080×1920 超清原画。
+    // 第 1–10 关保留在主包秒开可玩；从第 11 关起直连远端 HTTP/2 CDN 加载 1080×1920 超清原画。
     if (!Number.isInteger(id) || id <= 10) return { resolved: src }
-    return { resolved: buildCdnUrl(base, src, cdnAssetHashes) }
+    return { resolved: buildCdnUrl(base, src, runtimeAssetHashes) }
   }
 
   function ensureSubpackage(pack: string): Promise<void> {
@@ -263,32 +374,180 @@ export function createTTAdapter(
         } catch { cancel() }
       })
     },
+    mergeAssetHashes(hashes) {
+      Object.assign(runtimeAssetHashes, hashes)
+    },
+    async fetchJson(path) {
+      const base = cdnBaseUrl.trim().replace(/\/+$/, '')
+      if (!base) throw new Error('远端 CDN 未配置')
+      const cleanPath = path.replace(/^\/+/, '')
+      const url = `${base}/${cleanPath}?t=${Date.now()}`
+      const parsePayload = (data: unknown): unknown => {
+        if (typeof data === 'string') return JSON.parse(data)
+        return data
+      }
+      const viaRequest = (): Promise<unknown> => {
+        if (!api.request) return Promise.reject(new Error('宿主不支持 tt.request'))
+        return new Promise((resolve, reject) => {
+          try {
+            api.request!({
+              url,
+              method: 'GET',
+              dataType: 'json',
+              timeout: 8000,
+              success: res => {
+                if (typeof res.statusCode === 'number' && (res.statusCode < 200 || res.statusCode >= 300)) {
+                  reject(new Error('HTTP ' + res.statusCode))
+                  return
+                }
+                try { resolve(parsePayload(res.data)) } catch (err) { reject(err) }
+              },
+              fail: err => reject(err ?? new Error('远端 JSON 请求失败'))
+            })
+          } catch (err) {
+            reject(err)
+          }
+        })
+      }
+      const viaDownload = (): Promise<unknown> => {
+        if (!api.downloadFile || !api.getFileSystemManager) return Promise.reject(new Error('宿主不支持 downloadFile 兜底'))
+        const fs = api.getFileSystemManager()
+        if (!fs?.readFile) return Promise.reject(new Error('宿主不支持 readFile'))
+        return new Promise((resolve, reject) => {
+          try {
+            api.downloadFile!({
+              url,
+              success: res => {
+                const filePath = typeof res?.tempFilePath === 'string' ? res.tempFilePath.trim() : ''
+                if (res?.statusCode !== 200 || !filePath) {
+                  reject(new Error(`清单下载异常(${res?.statusCode ?? 'unknown'})`))
+                  return
+                }
+                fs.readFile!({
+                  filePath,
+                  encoding: 'utf8',
+                  success: r => {
+                    try { resolve(parsePayload(r?.data)) } catch (err) { reject(err) }
+                  },
+                  fail: err => reject(err ?? new Error('清单读取失败'))
+                })
+              },
+              fail: err => reject(err ?? new Error('清单下载失败'))
+            })
+          } catch (err) {
+            reject(err)
+          }
+        })
+      }
+      try {
+        return await viaRequest()
+      } catch (reqErr) {
+        try {
+          return await viaDownload()
+        } catch {
+          throw reqErr
+        }
+      }
+    },
     async loadImage(src) {
       const { pack, resolved } = resolveImageTarget(src)
       if (!resolved) throw new Error('远端 CDN 未配置 ' + src)
       if (pack) await ensureSubpackage(pack)
-      return new Promise((resolve, reject) => {
-        // 先注册回调再赋包内路径，兼容缓存命中时同步完成或异步 onload 两种宿主。
-        const image = api.createImage()
-        let settled = false
-        const done = () => {
-          if (settled) return
-          settled = true
-          resolve(image)
-        }
-        const fail = () => {
-          if (settled) return
-          settled = true
-          reject(new Error('无法加载插画 ' + src))
-        }
-        image.onload = done
-        image.onerror = fail
-        image.src = resolved
-        const loaded = image as HTMLImageElement & { complete?: boolean }
-        if (loaded.complete && (loaded.width || loaded.naturalWidth || 0) > 0 && (loaded.height || loaded.naturalHeight || 0) > 0) {
-          done()
-        }
-      })
+      const remote = isRemoteUrl(resolved)
+
+      const loadImageElement = (targetSrc: string, setCrossOrigin: boolean): Promise<HTMLImageElement> =>
+        new Promise((resolve, reject) => {
+          // 先注册回调再赋路径，兼容缓存命中时同步完成或异步 onload 两种宿主；并加超时与 0 尺寸防护避免永久挂起或坏图入缓存。
+          const image = api.createImage()
+          let settled = false
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const cleanup = () => {
+            if (timer !== undefined) {
+              clearTimeout(timer)
+              timer = undefined
+            }
+            try { image.onload = null } catch { /* 部分宿主只读回调属性忽略。 */ }
+            try { image.onerror = null } catch { /* 部分宿主只读回调属性忽略。 */ }
+          }
+          const fail = (reason = '无法加载插画') => {
+            if (settled) return
+            settled = true
+            cleanup()
+            reject(new Error(`${reason} ${src}`))
+          }
+          const done = () => {
+            if (settled) return
+            if (!hasValidImageSize(image)) {
+              fail('插画尺寸无效')
+              return
+            }
+            settled = true
+            cleanup()
+            resolve(image)
+          }
+          if (typeof setTimeout === 'function') {
+            timer = setTimeout(() => fail('插画加载超时'), IMAGE_LOAD_TIMEOUT_MS)
+          }
+          image.onload = done
+          image.onerror = () => fail('无法加载插画')
+          if (setCrossOrigin) {
+            // 仅对远程 HTTP/HTTPS 图片设置 anonymous，绝不对包内相对路径或临时文件路径设置。
+            try { image.crossOrigin = 'anonymous' } catch { /* 宿主不支持 crossOrigin 时忽略。 */ }
+          }
+          try {
+            image.src = targetSrc
+          } catch {
+            fail('无法加载插画')
+            return
+          }
+          const loaded = image as HTMLImageElement & { complete?: boolean }
+          if (loaded.complete && (loaded.naturalWidth || loaded.width || 0) > 0 && (loaded.naturalHeight || loaded.height || 0) > 0) {
+            done()
+          }
+        })
+
+      const downloadToTempFile = (url: string): Promise<string> => {
+        if (!api.downloadFile) return Promise.reject(new Error('宿主不支持 downloadFile'))
+        return new Promise((resolve, reject) => {
+          let settled = false
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const finish = (ok: boolean, value: string | Error) => {
+            if (settled) return
+            settled = true
+            if (timer !== undefined) {
+              clearTimeout(timer)
+              timer = undefined
+            }
+            if (ok) resolve(value as string)
+            else reject(value as Error)
+          }
+          if (typeof setTimeout === 'function') {
+            timer = setTimeout(() => finish(false, new Error('插画下载超时 ' + src)), IMAGE_LOAD_TIMEOUT_MS)
+          }
+          try {
+            api.downloadFile!({
+              url,
+              success: res => {
+                const tempPath = typeof res?.tempFilePath === 'string' ? res.tempFilePath.trim() : ''
+                if (res?.statusCode === 200 && tempPath) finish(true, tempPath)
+                else finish(false, new Error(`插画下载异常(${res?.statusCode ?? 'unknown'}) ${src}`))
+              },
+              fail: err => finish(false, err instanceof Error ? err : new Error('插画下载失败 ' + src))
+            })
+          } catch (err) {
+            finish(false, err instanceof Error ? err : new Error('插画下载异常 ' + src))
+          }
+        })
+      }
+
+      try {
+        return await loadImageElement(resolved, remote)
+      } catch (err) {
+        if (!remote || !api.downloadFile) throw err
+        // 真机（含鸿蒙 ArkWeb / 部分 iOS/Android 宿主）直连 HTTPS createImage 失败或超时时，自动降级 downloadFile 落盘临时文件加载。
+        const tempFilePath = await downloadToTempFile(resolved)
+        return await loadImageElement(tempFilePath, false)
+      }
     },
     screen() {
       const info = api.getSystemInfoSync?.()
@@ -391,26 +650,52 @@ export function createTTAdapter(
     async rewardedVideo() {
       if (!adUnitId) return simulateVideo()
       if (!api.createRewardedVideoAd || finishAd) return false
+      const instance = ensureRewardedAd()
+      if (!instance) return false
       try {
-        if (!ad) {
-          const instance = api.createRewardedVideoAd({ adUnitId })
-          // 单例事件只绑定一次；广告中断、旧版空回执均不能当作完整观看。
-          instance.onClose(result => finishAd?.(result?.isEnded === true))
-          instance.onError(() => finishAd?.(false))
-          ad = instance
-        }
-        const instance = ad
         return await new Promise<boolean>(resolve => {
           const finish = (ok: boolean) => {
+            adAllowRetry = false
             if (finishAd === finish) finishAd = undefined
+            syncBgm()
             resolve(ok)
           }
           finishAd = finish
-          void Promise.resolve().then(() => instance.load()).then(() => {
-            if (finishAd === finish) return instance.show()
-          }).catch(() => finish(false))
+          adAllowRetry = true
+          lastAdError = undefined
+          pauseBgm()
+          // 严格遵循抖音官方 tt.createRewardedVideoAd 文档：点击回调内同步调用 show()，未就绪时自动 load() 后再 show()。
+          let showTask: Promise<void>
+          try {
+            showTask = Promise.resolve(instance.show())
+          } catch (syncErr) {
+            showTask = Promise.reject(syncErr)
+          }
+          void showTask
+            .then(() => {
+              adAllowRetry = false
+            })
+            .catch(() => {
+              adAllowRetry = false
+              if (finishAd !== finish) return
+              return Promise.resolve()
+                .then(() => instance.load())
+                .then(() => {
+                  if (finishAd === finish) return instance.show()
+                })
+            })
+            .catch(err => {
+              if (finishAd === finish) {
+                notifyAdError(err || lastAdError)
+                finish(false)
+              }
+            })
         })
-      } catch { return false }
+      } catch (err) {
+        adAllowRetry = false
+        notifyAdError(err)
+        return false
+      }
     },
     async sidebarStatus() {
       let fromSidebar = false

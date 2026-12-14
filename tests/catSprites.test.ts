@@ -74,12 +74,12 @@ describe('猫咪 6×12 动画精灵母版与运行时图集校验', () => {
     for (const a of WEARABLE_ATLAS_ASSETS) {
       const sz = readPngSize(resolve(ROOT, 'public', a.path))
       const expected = a.id === 'w3' ? 360 : 480
-      expect(sz).toEqual({ width: expected, height: expected })
+      expect(sz).toEqual({ width: expected, height: a.id === 'w3' ? 180 : 480 })
     }
     for (const f of FURNITURE_ATLAS_ASSETS) {
       const sz = readPngSize(resolve(ROOT, 'public', f.path))
-      const expected = f.id === 'theme6' ? 360 : 540
-      expect(sz).toEqual({ width: expected, height: expected })
+      // 四层家具均按 3×3 排入 540px 图集。
+      expect(sz).toEqual({ width: 540, height: 540 })
     }
     for (const skin of CAT_OUTFIT_SKINS) {
       const sz = readPngSize(resolve(ROOT, 'public', skin.path))

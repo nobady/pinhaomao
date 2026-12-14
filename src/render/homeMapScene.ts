@@ -5,10 +5,10 @@ import { formatHeartCountdown, MAX_HEARTS } from '../core/stamina'
 import { effectiveUnlockAllAds, formatUnlockAllCountdown, isAllLevelsUnlocked, isLevelAccessible, UNLOCK_ALL_REQUIRED_ADS } from '../core/unlockAll'
 import type { Level, Point, Save } from '../core/types'
 import { breeds } from '../data/cats'
-import { levelStars, levels, type LevelStars } from '../data/levels'
+import { levelCardImage, levelStars, levels, type LevelStars } from '../data/levels'
 import type { OffscreenCanvasLike } from '../platform/adapter'
 import { catFace } from './catArt'
-import { box, heart, icon, inside, label, oval, sparkle, type Ctx, type Rect } from './drawUtils'
+import { box, enableCrispSampling, heart, icon, inside, label, oval, sparkle, type Ctx, type Rect } from './drawUtils'
 import { enamel, raised } from './storybook'
 import { macaron } from './theme'
 
@@ -22,6 +22,7 @@ const coinsPill: Rect = { x: 172, y: 9, w: 78, h: 34 }
 
 // 一体化无缝手绘水彩树卷轴几何参数（每幅 390×572 卷轴含 4 根手绘枝桠，第 1 关在最底部，向上攀升至第 100 关）。
 export const HOME_BG_IMAGE = 'ui/home-bg.jpg'
+export const HOME_BOTTOM_ICONS_IMAGE = 'ui/home-bottom-icons.png'
 export const HOME_CAT_IMAGES = [
   'ui/tree-cat-1.png',
   'ui/tree-cat-2.png',
@@ -257,8 +258,8 @@ const tab = (cats: boolean): Rect => ({ x: cats ? 197 : 26, y: 22, w: 167, h: 34
 const albumFilterRect = (collectedOnly: boolean): Rect => (
   collectedOnly ? { x: 314, y: 64, w: 58, h: 28 } : { x: 258, y: 64, w: 54, h: 28 }
 )
-// 「当前关」猫耳定位胶囊：底沿 h - 98，距底栏猫耳顶沿与触区（h - 78）留足 20px 呼吸空隙，彻底杜绝重叠误触。
-const locatePillRect = (h: number): Rect => ({ x: 266, y: h - MAP_NAV_H - 58, w: 112, h: 38 })
+// 「当前」可爱软萌猫掌定位钮：高悬于右下角猫屋按钮上方，零重叠误触。
+const locatePillRect = (h: number): Rect => ({ x: 304, y: h - MAP_NAV_H - 92, w: 72, h: 74 })
 const homeMusicSwitch = (h: number): Rect => ({ x: 208, y: h / 2 - 58, w: 94, h: 40 })
 const homeSfxSwitch = (h: number): Rect => ({ x: 208, y: h / 2 + 18, w: 94, h: 40 })
 
@@ -544,6 +545,13 @@ function drawFallbackSky(c: Ctx, bounds: Rect, h: number, album = false) {
   }
 }
 
+function imageSize(img: HTMLImageElement | undefined): { w: number; h: number } | undefined {
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  return w > 0 && h > 0 ? { w, h } : undefined
+}
+
 // 天空 + 树干 + 枝桠 + 串灯 + 猫耳徽章一体化无缝水彩卷轴绘制（随 scrollY 1:1 无限平滑拼接）。
 function drawUnifiedTreeScroll(
   c: Ctx,
@@ -551,9 +559,10 @@ function drawUnifiedTreeScroll(
   bounds: Rect,
   tile0BottomY: number
 ) {
-  const iw = img.width || img.naturalWidth || 0
-  const ih = img.height || img.naturalHeight || 0
-  if (!(iw > 0 && ih > 0)) return
+  const size = imageSize(img)
+  if (!size) return
+  const iw = size.w
+  const ih = size.h
 
   const topEdge = bounds.y
   const botEdge = bounds.y + bounds.h
@@ -728,7 +737,8 @@ function drawAnimatedTreeCat(
   phase: number,
   pettedAt?: number
 ) {
-  if (!img || !(img.width > 0 && img.height > 0)) return
+  const size = imageSize(img)
+  if (!img || !size) return
   const spec = TREE_CAT_SPECS[spriteIndex] ?? TREE_CAT_SPECS[0]
   const dir = flipX ? -1 : 1
   const t = now / 1000
@@ -758,8 +768,8 @@ function drawAnimatedTreeCat(
   const frameIdx = (Math.floor(Math.max(0, now) / stepMs) + frameOffset) % TREE_CAT_SHEET_FRAMES
   const col = frameIdx % TREE_CAT_SHEET_COLS
   const row = Math.floor(frameIdx / TREE_CAT_SHEET_COLS)
-  const sw = img.width / TREE_CAT_SHEET_COLS
-  const sh = img.height / TREE_CAT_SHEET_ROWS
+  const sw = size.w / TREE_CAT_SHEET_COLS
+  const sh = size.h / TREE_CAT_SHEET_ROWS
 
   const pivotRatio = 0.90
   const px = x + w / 2
@@ -1261,92 +1271,145 @@ function drawAmbientDrift(c: Ctx, h: number, now: number, scrollY: number, overP
   }
 }
 
-// 底部导航「参考图同款立体双层香槟奶油猫头按钮」：
-// 左右（图鉴/猫窝）为圆鼓鼓软萌猫头剪影（宽颊 + 自然一体圆耳 + 厚实香槟奶油外圈 + 奶白粉晕内枕）；
-// 中间（主页）为同款厚实双层香槟奶油圆枕胶囊（顶部带柔和圆弧小拱丘，完整复刻参考图立体糖果质感）。
-function traceCatHeadSilhouette(c: Ctx, x: number, y: number, w: number, h: number) {
-  // 坐标系 u=0..1（左到右）, v=0..1（耳尖顶到下巴底），严格复刻参考图猫头胖圆脸颊与圆润双耳比例。
-  const px = (u: number) => x + w * u
-  const py = (v: number) => y + h * v
-  c.beginPath()
-  // 从左耳尖顺时针绕行：左耳顶 -> 眉心微凹 -> 右耳顶 -> 右胖颊 -> 柔弧下巴 -> 左胖颊 -> 回左耳顶
-  c.moveTo(px(0.22), py(0.03))
-  c.bezierCurveTo(px(0.30), py(0.01), px(0.36), py(0.11), px(0.50), py(0.12))
-  c.bezierCurveTo(px(0.64), py(0.11), px(0.70), py(0.01), px(0.78), py(0.03))
-  c.bezierCurveTo(px(0.86), py(0.05), px(0.88), py(0.20), px(0.92), py(0.30))
-  c.bezierCurveTo(px(1.01), py(0.44), px(1.02), py(0.72), px(0.91), py(0.86))
-  c.bezierCurveTo(px(0.82), py(0.98), px(0.66), py(1.00), px(0.50), py(1.00))
-  c.bezierCurveTo(px(0.34), py(1.00), px(0.18), py(0.98), px(0.09), py(0.86))
-  c.bezierCurveTo(px(-0.02), py(0.72), px(-0.01), py(0.44), px(0.08), py(0.30))
-  c.bezierCurveTo(px(0.12), py(0.20), px(0.14), py(0.05), px(0.22), py(0.03))
-  c.closePath()
+// 底部三按钮与猫掌图集（720×180，4×1 格：0=图鉴翻开画册、1=主页萌橘猫、2=猫屋粉顶小屋、3=软萌粉猫掌）
+const BOTTOM_ICON_CELL = 180
+const BOTTOM_ICON_BOUNDS: readonly [number, number, number, number][] = [
+  [10, 45, 170, 134],
+  [12, 14, 168, 166],
+  [11, 24, 169, 155],
+  [8, 6, 172, 174]
+]
+
+function drawBottomAtlasCell(
+  c: Ctx,
+  atlas: HTMLImageElement | undefined,
+  cellIdx: 0 | 1 | 2 | 3,
+  cx: number,
+  cy: number,
+  maxW: number,
+  maxH: number,
+  anchorBottom = false
+): boolean {
+  const sz = imageSize(atlas)
+  if (!atlas || !sz || sz.w < BOTTOM_ICON_CELL * 4 || sz.h < BOTTOM_ICON_CELL) return false
+  const [l, t, r, b] = BOTTOM_ICON_BOUNDS[cellIdx]
+  const sw = r - l, sh = b - t
+  const scale = Math.min(maxW / sw, maxH / sh)
+  const dw = sw * scale, dh = sh * scale
+  enableCrispSampling(c)
+  const drawY = anchorBottom ? cy - dh : cy - dh / 2
+  c.drawImage(atlas, cellIdx * BOTTOM_ICON_CELL + l, t, sw, sh, cx - dw / 2, drawY, dw, dh)
+  return true
 }
 
-function traceCenterPillSilhouette(c: Ctx, x: number, y: number, w: number, h: number) {
-  // 参考图中央「主页」按钮：宽厚圆角软枕，顶部居中带一枚柔和弧丘，与两侧猫耳呼应。
-  const px = (u: number) => x + w * u
-  const py = (v: number) => y + h * v
-  c.beginPath()
-  c.moveTo(px(0.18), py(0.13))
-  c.lineTo(px(0.34), py(0.13))
-  c.bezierCurveTo(px(0.41), py(0.13), px(0.44), py(0.02), px(0.50), py(0.02))
-  c.bezierCurveTo(px(0.56), py(0.02), px(0.59), py(0.13), px(0.66), py(0.13))
-  c.lineTo(px(0.82), py(0.13))
-  c.bezierCurveTo(px(0.96), py(0.13), px(1.00), py(0.27), px(1.00), py(0.56))
-  c.bezierCurveTo(px(1.00), py(0.86), px(0.94), py(1.00), px(0.80), py(1.00))
-  c.lineTo(px(0.20), py(1.00))
-  c.bezierCurveTo(px(0.06), py(1.00), px(0.00), py(0.86), px(0.00), py(0.56))
-  c.bezierCurveTo(px(0.00), py(0.27), px(0.04), py(0.13), px(0.18), py(0.13))
-  c.closePath()
-}
-
-function drawCatEarNavButton(c: Ctx, r: Rect, withEars: boolean, active: boolean) {
-  const trace = (bx: number, by: number, bw: number, bh: number) => {
-    if (withEars) traceCatHeadSilhouette(c, bx, by, bw, bh)
-    else traceCenterPillSilhouette(c, bx, by, bw, bh)
+// 首页底栏圆润枕形按钮（选中为暖奶油鹅黄，未选中为暖奶白，立体描边呼应手绘绘本风）
+function drawPillowNavButton(c: Ctx, r: Rect, active: boolean) {
+  const radius = active ? 23 : 22
+  // 1) 底部柔和阴影
+  box(c, r.x - 1, r.y + (active ? 4.2 : 3.2), r.w + 2, r.h + 1, radius + 1, active ? 'rgba(206,136,112,.22)' : 'rgba(196,142,134,.16)')
+  // 2) 外层柔粉/暖焦糖外廓壳
+  box(c, r.x, r.y, r.w, r.h, radius, active ? '#FFEFC4' : '#FFFBF7', active ? '#B56B62' : '#B77D75', active ? 1.95 : 1.7)
+  // 3) 内层鼓鼓渐变枕面（选中=暖奶油鹅黄，未选中=温润奶白）
+  const pad = 2.6
+  const ix = r.x + pad, iy = r.y + pad, iw = r.w - pad * 2, ih = r.h - pad * 2
+  const grad = c.createLinearGradient(0, iy, 0, iy + ih)
+  if (active) {
+    grad.addColorStop(0, '#FFFDF0')
+    grad.addColorStop(0.42, '#FFEBA9')
+    grad.addColorStop(1, '#F8D284')
+  } else {
+    grad.addColorStop(0, '#FFFFFF')
+    grad.addColorStop(0.62, '#FFFBF6')
+    grad.addColorStop(1, '#F8ECE3')
   }
-
-  // 1) 外层立体香槟奶油厚圈 + 双层半透柔影（零 shadowBlur 模糊开销）
-  trace(r.x - 1.5, r.y + (active ? 4.5 : 3.2), r.w + 3, r.h + 2)
-  c.fillStyle = active ? 'rgba(218,136,128,.16)' : 'rgba(198,144,132,.13)'
-  c.fill()
-  trace(r.x, r.y + (active ? 3.0 : 2.2), r.w, r.h + 1)
-  c.fillStyle = active ? 'rgba(218,136,128,.22)' : 'rgba(198,144,132,.17)'
-  c.fill()
-
-  trace(r.x, r.y, r.w, r.h)
-  const bezelGrad = c.createLinearGradient(0, r.y, 0, r.y + r.h)
-  bezelGrad.addColorStop(0, '#FFF8F0')
-  bezelGrad.addColorStop(.52, active ? '#FBE0C9' : '#F9E4CF')
-  bezelGrad.addColorStop(1, active ? '#F0C7A8' : '#F0CEB3')
-  c.fillStyle = bezelGrad
-  c.fill()
-
-  // 外廓清晰暖焦糖柔线描边
-  trace(r.x, r.y, r.w, r.h)
-  c.strokeStyle = active ? '#D49482' : '#D9AA98'
-  c.lineWidth = active ? 1.55 : 1.3
-  c.stroke()
-
-  // 2) 内嵌鼓鼓奶白粉晕软枕芯（均匀内缩 4.2px，完整跟随猫头/圆枕廓形）
-  const padX = 4.2, padY = 4.0
-  const ix = r.x + padX, iy = r.y + padY, iw = r.w - padX * 2, ih = r.h - padY * 2
-  trace(ix, iy, iw, ih)
-  const faceGrad = c.createLinearGradient(0, iy, 0, iy + ih)
-  faceGrad.addColorStop(0, '#FFFFFF')
-  faceGrad.addColorStop(.58, active ? '#FFF7F4' : '#FFFBF8')
-  faceGrad.addColorStop(1, active ? '#FBE3DF' : '#FCECE7')
-  c.fillStyle = faceGrad
-  c.fill()
-
-  // 顶部柔光高光与精致内嵌细描边
-  trace(ix, iy, iw, ih)
-  c.strokeStyle = active ? 'rgba(229,165,152,.78)' : 'rgba(229,186,172,.70)'
-  c.lineWidth = 1.05
-  c.stroke()
+  box(c, ix, iy, iw, ih, Math.max(8, radius - pad), grad)
+  // 底部微弱 3D 立体下沿高光阴影
+  const lipGrad = c.createLinearGradient(0, iy + ih - 12, 0, iy + ih)
+  lipGrad.addColorStop(0, 'rgba(255,255,255,0)')
+  lipGrad.addColorStop(1, active ? 'rgba(226,162,92,.26)' : 'rgba(218,186,172,.26)')
+  box(c, ix, iy + ih - 12, iw, 12, Math.max(6, radius - pad), lipGrad)
+  // 顶部奶油柔光丝边
+  box(c, ix + 1.5, iy + 1.2, iw - 3, ih - 3, Math.max(7, radius - pad - 1), '', active ? 'rgba(255,255,255,.72)' : 'rgba(255,255,255,.86)', 1.2)
 }
 
-// 底部导航简洁治愈图标（暖咖图鉴画框 / 珊瑚粉主页画册书签 / 软萌粉嫩猫爪）。
+// 选中按钮文字左侧的软萌小徽章（主页小粉屋 / 图鉴小书本 / 猫屋小猫爪）
+function drawSelectedMiniBadge(c: Ctx, kind: 'album' | 'map' | 'home', cx: number, cy: number) {
+  c.save()
+  c.translate(cx, cy)
+  c.lineJoin = 'round'
+  c.lineCap = 'round'
+  if (kind === 'map') {
+    // 软萌小粉屋图标（还原示例图中「主页」左侧小屋）
+    c.beginPath()
+    c.moveTo(-7.5, -0.5)
+    c.lineTo(0, -7.2)
+    c.lineTo(7.5, -0.5)
+    c.lineTo(5.6, -0.5)
+    c.lineTo(5.6, 6.6)
+    c.lineTo(-5.6, 6.6)
+    c.lineTo(-5.6, -0.5)
+    c.closePath()
+    c.fillStyle = '#FBC2CE'
+    c.fill()
+    c.strokeStyle = '#9C545D'
+    c.lineWidth = 1.45
+    c.stroke()
+    box(c, -2.1, 1.4, 4.2, 5.1, 1.5, '#FFF5F0', '#9C545D', 1.1)
+  } else if (kind === 'album') {
+    box(c, -7.2, -5.5, 14.4, 11, 2.6, '#FBC2CE', '#9C545D', 1.4)
+    c.beginPath()
+    c.moveTo(0, -5.2)
+    c.lineTo(0, 5.2)
+    c.strokeStyle = '#9C545D'
+    c.lineWidth = 1.2
+    c.stroke()
+  } else {
+    icon(c, 'paw', 0, 0.5, 12.5, '#F293A8')
+  }
+  c.restore()
+}
+
+// 矢量兜底猫掌（仅在贴图尚未加载或单测无图环境使用）
+function drawFallbackCutePaw(c: Ctx, r: Rect) {
+  const cx = r.x + r.w / 2
+  const cy = r.y + r.h / 2
+  c.save()
+  // 顶部四枚圆润肉垫趾瓣
+  const toes: readonly [number, number, number, number, number][] = [
+    [cx - 23, cy - 8, 9.5, 13, -0.28],
+    [cx - 9, cy - 20, 10, 14, -0.10],
+    [cx + 9, cy - 20, 10, 14, 0.10],
+    [cx + 23, cy - 8, 9.5, 13, 0.28]
+  ]
+  // 外圈奶白粉晕掌轮廓
+  oval(c, cx, cy + 8, 30, 24, '#FFF2EE')
+  c.beginPath(); c.ellipse(cx, cy + 8, 30, 24, 0, 0, Math.PI * 2)
+  c.strokeStyle = '#B86E77'; c.lineWidth = 1.9; c.stroke()
+  for (const [tx, ty, rx, ry, rot] of toes) {
+    c.save(); c.translate(tx, ty); c.rotate(rot)
+    c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2)
+    c.fillStyle = '#FFF2EE'; c.fill()
+    c.strokeStyle = '#B86E77'; c.lineWidth = 1.8; c.stroke()
+    c.beginPath(); c.ellipse(0, 0.5, rx * 0.62, ry * 0.64, 0, 0, Math.PI * 2)
+    c.fillStyle = '#F7AAB9'; c.fill()
+    c.strokeStyle = '#C97A88'; c.lineWidth = 1.1; c.stroke()
+    c.restore()
+  }
+  // 饱满粉红心形主肉垫
+  c.beginPath()
+  c.ellipse(cx, cy + 12, 20.5, 15.5, 0, 0, Math.PI * 2)
+  const pg = c.createLinearGradient(0, cy - 4, 0, cy + 28)
+  pg.addColorStop(0, '#FCC1CE')
+  pg.addColorStop(1, '#F393A7')
+  c.fillStyle = pg
+  c.fill()
+  c.strokeStyle = '#C47382'
+  c.lineWidth = 1.4
+  c.stroke()
+  c.restore()
+}
+
+// 底部导航简洁治愈图标（仅在萌猫插画图集尚未解码时兜底显示）。
 function drawNavCatIcon(c: Ctx, kind: 'album' | 'map' | 'home', cx: number, cy: number, active: boolean) {
   const stroke = active ? '#8E4855' : '#73535D'
   c.save()
@@ -1478,15 +1541,17 @@ function thumbnail(c: Ctx, img: HTMLImageElement | undefined, r: Rect, radius = 
   c.save()
   box(c, r.x, r.y, r.w, r.h, radius, '#F3E7EE')
   c.clip()
-  if (!img) {
+  const size = imageSize(img)
+  if (!img || !size) {
     icon(c, 'paw', r.x + r.w / 2, r.y + r.h / 2, 24, '#CDB8C6')
     c.restore()
     return
   }
-  const scale = Math.max(r.w / img.width, r.h / img.height)
+  const scale = Math.max(r.w / size.w, r.h / size.h)
   const sw = r.w / scale
   const sh = r.h / scale
-  c.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, r.x, r.y, r.w, r.h)
+  enableCrispSampling(c)
+  c.drawImage(img, (size.w - sw) / 2, (size.h - sh) / 2, sw, sh, r.x, r.y, r.w, r.h)
   c.restore()
 }
 
@@ -1501,7 +1566,7 @@ const CARD_CACHE_H = CARD_H + CARD_PAD * 2 + 4
 const MAX_CARD_CACHE = 12
 const HUD_CACHE_TOP = -8
 const HUD_CACHE_H = 186
-const NAV_CACHE_H = 90
+const NAV_CACHE_H = 134
 const BAKED_PAW_RADII = [13.8, 11.4, 15.0, 12.2] as const
 
 // 预收集每幅 390×572 卷轴上需要做呼吸微闪的精选灯泡坐标（约 12 颗，轻量叠加在烘焙卷轴之上）。
@@ -1597,7 +1662,7 @@ export class HomeMapScene {
   message = ''
   pendingLevel?: number
 
-  // 树枝猫爬架连续竖向滚动状态（scrollY = 0 对应第 1 关在最底部，增大 scrollY 向上攀升至第 184 关）。
+  // 树枝猫爬架连续竖向滚动状态（scrollY = 0 对应第 1 关在最底部，增大 scrollY 向上攀升至最后一关）。
   scrollY = 0
   viewportH = 844
   private velocity = 0
@@ -1608,17 +1673,28 @@ export class HomeMapScene {
   // 四层离屏位图缓存：整幅树干+枝桠+螺旋灯带卷轴、关卡卡 LRU、顶栏 HUD+快捷入口、底部导航栏。
   private treeTileCache?: { key: string; canvas: OffscreenCanvasLike }
   private cardCache = new Map<number, { key: string; canvas: OffscreenCanvasLike }>()
+  private cardCacheDpr = CACHE_DPR
   private topHudCache?: { key: string; canvas: OffscreenCanvasLike }
   private bottomNavCache?: { key: string; canvas: OffscreenCanvasLike }
 
-  // 每次进入首页随机生成的树干小猫错落排布表（单次会话内滑动稳定不跳动）。
-  private readonly treeCatPlan: readonly (TreeCatPlacement | null)[]
+  // 每次进入首页随机生成的树干小猫错落排布表（单次会话内滑动稳定不跳动；热更扩关时可平滑延展）。
+  private treeCatPlan: readonly (TreeCatPlacement | null)[]
   // 记录被玩家轻点抚摸的小猫触发时间，播放 760ms 开心蹦跳冒爱心动效。
   private readonly pettedCats = new Map<number, number>()
 
   constructor(readonly save: Save, private readonly createCanvas?: OffscreenFactory) {
     this.treeCatPlan = buildRandomTreeCatPlan(levels.length, Math.floor(Math.random() * 0x7fffffff))
     this.locate(save.unlockedLevel, this.viewportH)
+  }
+
+  // 远端热更关卡合入后平滑扩展树干小猫排布与滚动范围，不打断当前浏览位置。
+  refreshLevels() {
+    if (levels.length > this.treeCatPlan.length) {
+      const next = buildRandomTreeCatPlan(levels.length, Math.floor(Math.random() * 0x7fffffff))
+      this.treeCatPlan = [...this.treeCatPlan, ...next.slice(this.treeCatPlan.length)]
+    }
+    this.clampScroll(this.viewportH)
+    this.bottomNavCache = undefined
   }
 
   petTreeCat(levelIndex: number, now = Date.now()) {
@@ -1647,6 +1723,15 @@ export class HomeMapScene {
     if (this.albumOnlyCollected === onlyCollected) return
     this.albumOnlyCollected = onlyCollected
     this.albumPage = 1
+  }
+
+  /** 按屏幕真实像素缩放比（dpr * scale）自适应调整卡片离屏烘焙倍率，消除非 390px 宽真机的二次缩放发虚。 */
+  setRenderDpr(effectiveDpr: number) {
+    if (!Number.isFinite(effectiveDpr) || effectiveDpr <= 0) return
+    const next = Math.max(2, Math.min(4, Math.round(effectiveDpr * 4) / 4))
+    if (next === this.cardCacheDpr) return
+    this.cardCacheDpr = next
+    this.cardCache.clear()
   }
 
   private tile0BottomBase(h: number): number {
@@ -1811,7 +1896,7 @@ export class HomeMapScene {
     const h = this.viewportH
     const topY = MAP_VIEW_TOP - 80
     const botY = this.viewBottom(h) + 130
-    // O(1) 定位可视卷轴窗口，避免每帧线性扫描全部 184 关。
+    // O(1) 定位可视卷轴窗口，避免每帧线性扫描全部关卡。
     const tile0BottomY = this.tile0BottomBase(h) + this.scrollY
     const minTile = Math.max(0, Math.floor((tile0BottomY - botY - CARD_H) / TREE_TILE_H) - 1)
     const maxTile = Math.min(Math.ceil(levels.length / 4) - 1, Math.ceil((tile0BottomY - topY + CARD_H) / TREE_TILE_H))
@@ -1823,6 +1908,50 @@ export class HomeMapScene {
       if (y + CARD_H >= topY && y <= botY) list.push(levels[i])
     }
     return list
+  }
+
+  /** 按当前滚动方向返回视口前方 1–2 屏的待预热关卡（由近及远排序，排除已在 visibleLevels 内的关卡）。 */
+  lookaheadLevels(screensAhead = 2, dir: -1 | 0 | 1 = 1): Level[] {
+    if (this.section === 'album') {
+      if (this.cats) return []
+      const items = this.albumItems
+      const total = this.albumTotalPages
+      const page = Math.max(1, Math.min(total, this.albumPage))
+      const nextPages = dir < 0 ? [page - 1, page + 1] : [page + 1, page - 1]
+      const out: Level[] = []
+      for (const p of nextPages) {
+        if (p < 1 || p > total) continue
+        const start = (p - 1) * 6
+        out.push(...items.slice(start, start + 6))
+      }
+      return out
+    }
+    const h = this.viewportH
+    const viewH = Math.max(400, this.viewBottom(h) - MAP_VIEW_TOP)
+    const aheadPx = Math.max(1, screensAhead) * viewH
+    const trailPx = 0.45 * viewH
+    const visTop = MAP_VIEW_TOP - 80
+    const visBot = this.viewBottom(h) + 130
+    // 向上攀爬（dir >= 0，高关在上方 y 更小）优先预热上方 2 屏；向下回看（dir < 0）优先预热下方 2 屏。
+    const topY = visTop - (dir >= 0 ? aheadPx : trailPx)
+    const botY = visBot + (dir < 0 ? aheadPx : trailPx)
+    const tile0BottomY = this.tile0BottomBase(h) + this.scrollY
+    const minTile = Math.max(0, Math.floor((tile0BottomY - botY - CARD_H) / TREE_TILE_H) - 1)
+    const maxTile = Math.min(Math.ceil(levels.length / 4) - 1, Math.ceil((tile0BottomY - topY + CARD_H) / TREE_TILE_H))
+    const startIdx = minTile * 4
+    const endIdx = Math.min(levels.length - 1, (maxTile + 1) * 4 - 1)
+    const midY = (MAP_VIEW_TOP + this.viewBottom(h)) / 2
+    const list: Array<{ lv: Level; dist: number }> = []
+    for (let i = startIdx; i <= endIdx; i++) {
+      const y = this.levelCardY(i, h)
+      if (y + CARD_H >= visTop && y <= visBot) continue
+      if (y + CARD_H >= topY && y <= botY) {
+        const dist = Math.abs(y + CARD_H / 2 - midY)
+        list.push({ lv: levels[i], dist })
+      }
+    }
+    list.sort((a, b) => a.dist - b.dist)
+    return list.map(entry => entry.lv)
   }
 
   turn(delta: number) {
@@ -2148,10 +2277,14 @@ export class HomeMapScene {
     oc.setTransform(TREE_CACHE_DPR, 0, 0, TREE_CACHE_DPR, 0, 0)
 
     const tileRect: Rect = { x: 0, y: 0, w: 390, h: TREE_TILE_H }
-    if (hasHomeBg && homeBg) {
-      const iw = homeBg.width || homeBg.naturalWidth || 0
-      const ih = homeBg.height || homeBg.naturalHeight || 0
-      oc.drawImage(homeBg, 0, 0, iw, ih, 0, 0, 390, TREE_TILE_H)
+    const bgSize = hasHomeBg ? imageSize(homeBg) : undefined
+    if (hasHomeBg && homeBg && bgSize) {
+      try {
+        oc.drawImage(homeBg, 0, 0, bgSize.w, bgSize.h, 0, 0, 390, TREE_TILE_H)
+      } catch {
+        this.treeTileCache = undefined
+        return undefined
+      }
     } else {
       drawFallbackSky(oc, tileRect, TREE_TILE_H, false)
       drawFallbackTreeScroll(oc, tileRect, TREE_TILE_H)
@@ -2245,8 +2378,10 @@ export class HomeMapScene {
     locked: boolean
   ): OffscreenCanvasLike | undefined {
     if (!this.createCanvas) return undefined
-    const imgW = img ? (img.naturalWidth || img.width || 0) : 0
-    const key = `${done ? 1 : 0}:${current ? 1 : 0}:${locked ? 1 : 0}:${imgW}`
+    const size = imageSize(img)
+    const validImg = size ? img : undefined
+    const dpr = this.cardCacheDpr
+    const key = `${done ? 1 : 0}:${current ? 1 : 0}:${locked ? 1 : 0}:${dpr}:${size ? `${size.w}x${size.h}` : '0'}`
     const existing = this.cardCache.get(l.id)
     if (existing && existing.key === key) {
       // LRU 保鲜：移到 Map 尾部
@@ -2254,26 +2389,36 @@ export class HomeMapScene {
       this.cardCache.set(l.id, existing)
       return existing.canvas
     }
-    let off = existing?.canvas
+    const targetW = Math.round(CARD_CACHE_W * dpr)
+    const targetH = Math.round(CARD_CACHE_H * dpr)
+    let off = existing?.canvas && existing.canvas.width === targetW && existing.canvas.height === targetH ? existing.canvas : undefined
     if (!off) {
       if (this.cardCache.size >= MAX_CARD_CACHE) {
         const oldestKey = this.cardCache.keys().next().value
         if (oldestKey !== undefined) {
-          off = this.cardCache.get(oldestKey)?.canvas
+          const recycled = this.cardCache.get(oldestKey)?.canvas
+          if (recycled && recycled.width === targetW && recycled.height === targetH) off = recycled
           this.cardCache.delete(oldestKey)
         }
       }
-      off ??= this.createCanvas(CARD_CACHE_W * CACHE_DPR, CARD_CACHE_H * CACHE_DPR)
+      off ??= this.createCanvas(targetW, targetH)
     }
     const oc = off?.getContext('2d')
     if (!off || !oc) return undefined
 
-    oc.setTransform(1, 0, 0, 1, 0, 0)
-    oc.clearRect(0, 0, off.width, off.height)
-    oc.setTransform(CACHE_DPR, 0, 0, CACHE_DPR, 0, 0)
-    this.drawCardBody(oc, l, { x: CARD_PAD, y: CARD_PAD, w: CARD_W, h: CARD_H }, img, done, current, locked)
-    this.cardCache.set(l.id, { key, canvas: off })
-    return off
+    try {
+      oc.setTransform(1, 0, 0, 1, 0, 0)
+      oc.clearRect(0, 0, off.width, off.height)
+      oc.setTransform(dpr, 0, 0, dpr, 0, 0)
+      enableCrispSampling(oc)
+      this.drawCardBody(oc, l, { x: CARD_PAD, y: CARD_PAD, w: CARD_W, h: CARD_H }, validImg, done, current, locked)
+      this.cardCache.set(l.id, { key, canvas: off })
+      return off
+    } catch {
+      // 部分小游戏真机离屏画布绘制远程图失败时，自动放弃脏缓存并回退主画布直绘。
+      this.cardCache.delete(l.id)
+      return undefined
+    }
   }
 
   private drawTreeMap(c: Ctx, h: number, now: number, images: ReadonlyMap<string, HTMLImageElement>, bakedTree: boolean) {
@@ -2369,10 +2514,15 @@ export class HomeMapScene {
         box(c, r.x - 2.5, r.y - 2.5, r.w + 5, r.h + 5, 16, 'rgba(252,202,220,.56)')
       }
 
-      const img = images.get(l.image)
+      const img = images.get(l.image) ?? images.get(levelCardImage(l))
       const bakedCard = this.getBakedCard(l, img, done, current, locked)
       if (bakedCard) {
-        c.drawImage(bakedCard as unknown as CanvasImageSource, r.x - CARD_PAD, r.y - CARD_PAD, CARD_CACHE_W, CARD_CACHE_H)
+        try {
+          c.drawImage(bakedCard as unknown as CanvasImageSource, r.x - CARD_PAD, r.y - CARD_PAD, CARD_CACHE_W, CARD_CACHE_H)
+        } catch {
+          this.cardCache.delete(l.id)
+          this.drawCardBody(c, l, r, img, done, current, locked)
+        }
       } else {
         this.drawCardBody(c, l, r, img, done, current, locked)
       }
@@ -2400,57 +2550,28 @@ export class HomeMapScene {
 
     c.restore()
 
-    // 6) 滑离当前最高解锁关时显示软萌猫耳「当前关」悬浮定位钮（高悬于底栏猫耳上方 12px+，零重叠）
+    // 6) 滑离当前最高解锁关时显示软萌粉嫩猫掌「当前」悬浮定位钮（高悬于右下角猫屋按钮上方，零重叠）
     if (this.showLocatePill(h)) {
       const base = locatePillRect(h)
-      const bob = Math.sin(now / 520) * 1.6
+      const bob = Math.sin(now / 520) * 1.8
       const r: Rect = { x: base.x, y: base.y + bob, w: base.w, h: base.h }
       const target = this.targetScrollFor(this.save.unlockedLevel, h)
-      const arrow = target > this.scrollY ? '↑ ' : '↓ '
+      const arrow = target > this.scrollY ? '↑' : '↓'
+      const cx = r.x + r.w / 2
+      const cy = r.y + r.h / 2
 
       // 柔和悬浮投影
-      oval(c, r.x + r.w / 2, base.y + base.h + 3, r.w * 0.42, 4.5, 'rgba(156,96,118,.18)')
+      oval(c, cx, base.y + base.h - 2, r.w * 0.36, 4.8, 'rgba(168,104,116,.18)')
 
-      // 顶部两枚圆润水彩小猫耳（与底部猫头导航、弹窗同系软萌画风）
-      for (const [ex, dir] of [[r.x + 22, -1], [r.x + r.w - 22, 1]] as const) {
-        c.save()
-        c.beginPath()
-        c.moveTo(ex - 9.5, r.y + 4)
-        c.quadraticCurveTo(ex + dir * 2.5, r.y - 9.5, ex + 9.5, r.y + 4)
-        c.closePath()
-        c.fillStyle = '#FFF5F1'
-        c.fill()
-        c.strokeStyle = '#DF90A6'
-        c.lineWidth = 1.6
-        c.stroke()
-        c.beginPath()
-        c.moveTo(ex - 5, r.y + 4)
-        c.quadraticCurveTo(ex + dir * 1.2, r.y - 4.2, ex + 5, r.y + 4)
-        c.closePath()
-        c.fillStyle = '#FAC3D3'
-        c.fill()
-        c.restore()
+      const bottomIcons = images.get(HOME_BOTTOM_ICONS_IMAGE)
+      if (!drawBottomAtlasCell(c, bottomIcons, 3, cx, cy, r.w, r.h)) {
+        drawFallbackCutePaw(c, r)
       }
 
-      // 鼓鼓奶桃草莓双层立体胶囊
-      raised(c, r, 19, '#FFFDFB', '#FBD6E4', '#DF8FA6', 2.2)
-      innerHighlight(c, r, 19, 2.6)
-
-      // 左侧奶油圆徽章 + 粉嫩小猫爪肉垫
-      const badgeCx = r.x + 20
-      const badgeCy = r.y + r.h / 2
-      oval(c, badgeCx, badgeCy, 12.2, 12.2, '#FFF9F5')
-      box(c, badgeCx - 12.2, badgeCy - 12.2, 24.4, 24.4, 12.2, '', '#EAA3B8', 1.25)
-      icon(c, 'paw', badgeCx, badgeCy + 0.3, 13.2, '#EC7494')
-
-      // 右上角轻盈闪烁小金星
-      const spAlpha = 0.58 + 0.42 * Math.sin(now / 360)
-      c.save()
-      c.globalAlpha = spAlpha
-      sparkle(c, r.x + r.w - 9, r.y + 4, 3.8, '#FFD452')
-      c.restore()
-
-      label(c, arrow + '当前关', r.x + 68, r.y + r.h / 2 + 0.5, 13.2, '#6E3C4A', true, 'center', 72)
+      // 饱满粉红主肉垫中央清晰绘制动态方向箭头 + 「当前」两行文案
+      const padCy = r.y + r.h * 0.65
+      label(c, arrow, cx, padCy - 7.5, 13.5, '#6B343B', true, 'center', 34)
+      label(c, '当前', cx, padCy + 7.5, 13.5, '#6B343B', true, 'center', 40)
     }
   }
 
@@ -2546,10 +2667,10 @@ export class HomeMapScene {
         oval(c, r.x + 45, cy, faceR, faceR, cat ? '#F3FBF5' : '#FFF4F7')
         catFace(c, b, r.x + 45, cy + 2, Math.min(0.37, r.h / 230), now)
         label(c, b.title, r.x + 88, cy - 11, 17, macaron.ink, true)
-        label(c, cat ? cat.name + ' · 亲密 Lv.' + affectionProgress(cat.affection).level : '尚未领养 · 去猫窝遇见它', r.x + 88, cy + 12, 12.5, macaron.inkSoft, false, 'left', 162)
+        label(c, cat ? cat.name + ' · 亲密 Lv.' + affectionProgress(cat.affection).level : '尚未领养 · 去猫屋遇见它', r.x + 88, cy + 12, 12.5, macaron.inkSoft, false, 'left', 162)
         const cta: Rect = { x: r.x + r.w - 92, y: cy - 16, w: 80, h: 32 }
         raised(c, cta, 16, '#FFFDFB', cat ? '#D8F2DF' : '#FDE0E9', cat ? '#7DB88B' : '#E397AE', 1.8)
-        label(c, cat ? '去猫窝 ›' : '去领养 ›', cta.x + cta.w / 2, cy + 0.5, 13, cat ? '#3E7850' : '#B1546A', true, 'center', 72)
+        label(c, cat ? '去猫屋 ›' : '去领养 ›', cta.x + cta.w / 2, cy + 0.5, 13, cat ? '#3E7850' : '#B1546A', true, 'center', 72)
       })
       return
     }
@@ -2618,7 +2739,7 @@ export class HomeMapScene {
         innerHighlight(c, r, 14, 2.2)
 
         const photo: Rect = { x: r.x + 6, y: r.y + 6, w: r.w - 12, h: r.h - 35 }
-        thumbnail(c, images.get(l.image), photo, 9)
+        thumbnail(c, images.get(l.image) ?? images.get(levelCardImage(l)), photo, 9)
         if (locked) box(c, photo.x, photo.y, photo.w, photo.h, 9, 'rgba(248,243,253,.54)')
 
         if (done) {
@@ -2649,10 +2770,12 @@ export class HomeMapScene {
     this.drawAlbumPagerBtn(c, albumFastPagerRect(true, h), '5»', page < total)
   }
 
-  private drawBottomNav(c: Ctx, h: number, bounds: Rect) {
-    // 竖屏手机端通过离屏画布缓存整个底栏（3 个 9 阶贝塞尔猫头钮 + 圆形裁剪毛线球 + 猫爪 + 文本），每帧仅 1 次 drawImage！
+  private drawBottomNav(c: Ctx, h: number, bounds: Rect, images: ReadonlyMap<string, HTMLImageElement>) {
+    const icons = images.get(HOME_BOTTOM_ICONS_IMAGE)
+    const hasIcons = !!imageSize(icons)
+    // 竖屏手机端通过离屏画布缓存整个底栏（3 个萌猫枕形钮 + 毛线球 + 猫爪 + 文本），每帧仅 1 次 drawImage！
     if (this.createCanvas && bounds.w <= 394) {
-      const key = this.section
+      const key = `${this.section}:${hasIcons ? 1 : 0}`
       if (!this.bottomNavCache || this.bottomNavCache.key !== key) {
         const off = this.bottomNavCache?.canvas ?? this.createCanvas(390 * CACHE_DPR, NAV_CACHE_H * CACHE_DPR)
         const oc = off?.getContext('2d')
@@ -2660,7 +2783,7 @@ export class HomeMapScene {
           oc.setTransform(1, 0, 0, 1, 0, 0)
           oc.clearRect(0, 0, off.width, off.height)
           oc.setTransform(CACHE_DPR, 0, 0, CACHE_DPR, 0, 0)
-          this.drawBottomNavDirect(oc, NAV_CACHE_H, { x: 0, y: 0, w: 390, h: NAV_CACHE_H })
+          this.drawBottomNavDirect(oc, NAV_CACHE_H, { x: 0, y: 0, w: 390, h: NAV_CACHE_H }, icons)
           this.bottomNavCache = { key, canvas: off }
         }
       }
@@ -2674,68 +2797,83 @@ export class HomeMapScene {
         return
       }
     }
-    this.drawBottomNavDirect(c, h, bounds)
+    this.drawBottomNavDirect(c, h, bounds, icons)
   }
 
-  private drawBottomNavDirect(c: Ctx, h: number, bounds: Rect) {
-    const navTop = h - MAP_NAV_H
-    // 温和下移 14px 后的粉桃奶油底托：顶沿在 h - 60，两侧轻轻上扬，按钮底边落于 h - 12 保留舒适呼吸留白
-    const shelfY = h - 60
+  private drawBottomNavDirect(c: Ctx, h: number, bounds: Rect, bottomIcons?: HTMLImageElement) {
+    // 柔粉奶油波浪底托：顶沿在 h - 55，两侧自然微扬，底部三个枕形按钮稳稳落于 h - 10，萌猫插画探出顶沿
+    const shelfY = h - 55
     const leftX = Math.min(0, bounds.x)
     const rightX = Math.max(390, bounds.x + bounds.w)
 
     c.save()
     c.beginPath()
-    c.moveTo(leftX, shelfY - 6)
-    c.quadraticCurveTo(22, shelfY + 1, 56, shelfY)
-    c.lineTo(334, shelfY)
-    c.quadraticCurveTo(368, shelfY + 1, rightX, shelfY - 6)
+    c.moveTo(leftX, shelfY - 5)
+    c.quadraticCurveTo(28, shelfY + 1, 66, shelfY)
+    c.lineTo(324, shelfY)
+    c.quadraticCurveTo(362, shelfY + 1, rightX, shelfY - 5)
     c.lineTo(rightX, bounds.y + bounds.h)
     c.lineTo(leftX, bounds.y + bounds.h)
     c.closePath()
-    const dockGrad = c.createLinearGradient(0, shelfY - 6, 0, h)
-    dockGrad.addColorStop(0, 'rgba(255,239,240,.94)')
-    dockGrad.addColorStop(.55, 'rgba(255,227,230,.97)')
-    dockGrad.addColorStop(1, 'rgba(253,217,223,.99)')
+    const dockGrad = c.createLinearGradient(0, shelfY - 5, 0, h)
+    dockGrad.addColorStop(0, 'rgba(255,239,242,.95)')
+    dockGrad.addColorStop(.55, 'rgba(255,227,232,.98)')
+    dockGrad.addColorStop(1, 'rgba(253,217,225,.99)')
     c.fillStyle = dockGrad
     c.fill()
-    // 顶部柔和白光丝边 + 淡桃粉细边线
+    // 顶部柔和白光丝边 + 玫瑰粉细边线
     c.beginPath()
-    c.moveTo(leftX, shelfY - 6)
-    c.quadraticCurveTo(22, shelfY + 1, 56, shelfY)
-    c.lineTo(334, shelfY)
-    c.quadraticCurveTo(368, shelfY + 1, rightX, shelfY - 6)
-    c.strokeStyle = 'rgba(255,255,255,.94)'
+    c.moveTo(leftX, shelfY - 5)
+    c.quadraticCurveTo(28, shelfY + 1, 66, shelfY)
+    c.lineTo(324, shelfY)
+    c.quadraticCurveTo(362, shelfY + 1, rightX, shelfY - 5)
+    c.strokeStyle = 'rgba(255,255,255,.92)'
     c.lineWidth = 2.6
     c.stroke()
-    c.strokeStyle = 'rgba(229,182,175,.55)'
-    c.lineWidth = 1.0
+    c.strokeStyle = 'rgba(222,140,155,.72)'
+    c.lineWidth = 1.25
     c.stroke()
     c.restore()
 
-    // 底栏周边装饰：左下暖奶毛线球 + 按钮间隙对称双淡桃猫爪 + 两侧小星光（避开下移后的按钮底边且零裁切）
-    drawDockYarnBall(c, 12, h - 11)
-    drawSoftDockPaw(c, 125, h - 10, 0.96, -0.08)
-    drawSoftDockPaw(c, 265, h - 10, 0.96, 0.08)
-    sparkle(c, 9, h - 28, 4.0, 'rgba(255,244,210,.92)')
-    sparkle(c, 380, h - 13, 4.4, 'rgba(255,244,210,.92)')
-    oval(c, 378, h - 31, 2.2, 2.2, 'rgba(255,255,255,.78)')
+    // 底栏周边装饰：左下暖奶毛线球 + 按钮间隙对称双淡桃猫爪
+    drawDockYarnBall(c, 12, h - 10)
+    drawSoftDockPaw(c, 124, h - 10, 0.92, -0.08)
+    drawSoftDockPaw(c, 266, h - 10, 0.92, 0.08)
 
-    // 三枚立体双层香槟奶油按钮（耳尖探出底托顶沿，底边落于 h - 12 ~ h - 13，热区保持 0..130 / 130..260 / 260..390）
+    // 底部三枚圆润枕形按钮（选中为示例图主页奶油鹅黄色，未选中为两边按钮暖奶白色；热区保持 0..130 / 130..260 / 260..390）
     const baseRects: readonly Rect[] = [
-      { x: 18, y: navTop + 2, w: 96, h: 64 },
-      { x: 136, y: navTop + 1, w: 118, h: 64 },
-      { x: 276, y: navTop + 2, w: 96, h: 64 }
+      { x: 16, y: h - 59, w: 98, h: 49 },
+      { x: 132, y: h - 61, w: 126, h: 51 },
+      { x: 276, y: h - 59, w: 98, h: 49 }
     ]
-    const titles = ['图鉴', '主页', '猫窝'] as const
+    const titles = ['图鉴', '主页', '猫屋'] as const
+    const mascotSizes: readonly [number, number][] = [
+      [56, 36], // 图鉴：纯翻开画册（无猫）
+      [60, 56], // 主页：独立探头小橘猫（无猫窝）
+      [56, 48]  // 猫屋：纯粉顶猫耳小屋（无猫）
+    ]
     navigation.forEach((name, i) => {
       const active = name === this.section
       const base = baseRects[i]
-      const r: Rect = active ? { x: base.x, y: base.y - 2, w: base.w, h: base.h } : base
-      drawCatEarNavButton(c, r, i !== 1, active)
+      const r: Rect = active
+        ? { x: base.x - 1, y: base.y - 3, w: base.w + 2, h: base.h + 3 }
+        : base
+      drawPillowNavButton(c, r, active)
       const cx = r.x + r.w / 2
-      drawNavCatIcon(c, name, cx, r.y + (i === 1 ? 26 : 25.5), active)
-      label(c, titles[i], cx, r.y + (i === 1 ? 47.5 : 46.5), i === 1 ? 15 : 14.5, active ? '#6F3D49' : '#71515B', true, 'center')
+      const textY = r.y + r.h - (active ? 13 : 12.5)
+      // 以文字顶部上方安全留白为底沿锚点绘制图标，确保 iPhone 17 等真机 PingFang 字体下图文绝对零重叠
+      const iconBottomY = textY - (active ? 14 : 13)
+      const [mw, mh] = mascotSizes[i]
+      const drewMascot = drawBottomAtlasCell(c, bottomIcons, i as 0 | 1 | 2, cx, iconBottomY, mw, mh, true)
+      if (!drewMascot) {
+        drawNavCatIcon(c, name, cx, iconBottomY - 18, active)
+      }
+      if (active && name !== 'map') {
+        drawSelectedMiniBadge(c, name, cx - 22, textY - 0.5)
+        label(c, titles[i], cx + 8, textY, 15, '#5C342B', true, 'center')
+      } else {
+        label(c, titles[i], cx, textY, active ? 15.5 : 14.5, '#5C342B', true, 'center')
+      }
     })
   }
 
@@ -2748,9 +2886,7 @@ export class HomeMapScene {
       this.drawAlbum(c, h, now, images)
     } else {
       const homeBg = images.get(HOME_BG_IMAGE)
-      const bgW = homeBg ? homeBg.width || homeBg.naturalWidth || 0 : 0
-      const bgH = homeBg ? homeBg.height || homeBg.naturalHeight || 0 : 0
-      const hasHomeBg = !!(homeBg && bgW > 0 && bgH > 0)
+      const hasHomeBg = !!imageSize(homeBg)
       const tile0BottomY = this.tile0BottomBase(h) + this.scrollY
       const bakedTile = this.getBakedTreeTile(homeBg, hasHomeBg)
       if (bakedTile) {
@@ -2760,7 +2896,7 @@ export class HomeMapScene {
         if (!hasHomeBg || bounds.w > 394) {
           drawFallbackSky(c, bounds, h, false)
         }
-        if (hasHomeBg) {
+        if (hasHomeBg && homeBg) {
           drawUnifiedTreeScroll(c, homeBg, bounds, tile0BottomY)
         } else {
           drawFallbackTreeScroll(c, bounds, tile0BottomY)
@@ -2771,21 +2907,22 @@ export class HomeMapScene {
       this.drawTopHudCached(c, now)
     }
 
-    this.drawBottomNav(c, h, bounds)
+    this.drawBottomNav(c, h, bounds, images)
 
     if (this.artwork) {
       const l = this.artwork
-      const img = images.get(l.image)
+      const img = images.get(l.image) ?? images.get(levelCardImage(l))
       drawAlbumSky(c, bounds, h)
       // 顶部标题小胶囊
       const titlePill: Rect = { x: 86, y: 16, w: 218, h: 36 }
       raised(c, titlePill, 18, '#FFFDFB', '#FCEEF4', '#E2AEBF', 2.0)
       icon(c, 'paw', titlePill.x + 19, titlePill.y + 18, 13, '#EC7B97')
       label(c, `关卡${l.id} · ${l.name}`, titlePill.x + 116, titlePill.y + 18.5, 15.5, macaron.ink, true, 'center', 176)
-      if (img) {
-        const scale = Math.min(334 / img.width, (h - 144) / img.height)
-        const w = img.width * scale
-        const height = img.height * scale
+      const artSize = imageSize(img)
+      if (img && artSize) {
+        const scale = Math.min(334 / artSize.w, (h - 144) / artSize.h)
+        const w = artSize.w * scale
+        const height = artSize.h * scale
         const r = { x: (390 - w) / 2, y: (h - height) / 2 + 2, w, h: height }
         // 猫耳画框外沿装饰
         for (const [ex, dir] of [[r.x + 26, -1], [r.x + r.w - 26, 1]] as const) {
@@ -2816,7 +2953,8 @@ export class HomeMapScene {
         c.save()
         box(c, r.x, r.y, w, height, 11, '')
         c.clip()
-        c.drawImage(img, r.x, r.y, w, height)
+        enableCrispSampling(c)
+        c.drawImage(img, Math.round(r.x), Math.round(r.y), Math.round(w), Math.round(height))
         c.restore()
         box(c, r.x, r.y, w, height, 11, '', 'rgba(255,255,255,.78)', 1.4)
       } else {
@@ -3200,7 +3338,7 @@ export class HomeMapScene {
         oval(c, dx, dy, 6.2, 6.2, activeDot ? '#7AC18D' : 'rgba(205,176,188,.45)')
         if (activeDot) icon(c, 'paw', dx, dy + 0.3, 8.2, '#FFFDFB')
       }
-      label(c, '与猫窝小店共享每日次数', 195, cardRect.y + 109, 12.5, '#997282', false, 'center', 280)
+      label(c, '与猫屋小店共享每日次数', 195, cardRect.y + 109, 12.5, '#997282', false, 'center', 280)
 
       const buttons = this.panelButtons(h, now)
       const fishBtn = buttons[0]
@@ -3209,7 +3347,7 @@ export class HomeMapScene {
         this.drawWelfareGiftCard(
           c,
           fishBtn,
-          remain > 0 ? '领小鱼干去猫窝给猫咪买零食' : '今日福利次数已全部领完啦',
+          remain > 0 ? '领小鱼干去猫屋给猫咪买零食' : '今日福利次数已全部领完啦',
           remain > 0 ? '去领取' : '已领完',
           'fish'
         )

@@ -263,11 +263,13 @@ export function createWebAdapter(): PlatformAdapter {
     },
     loadImage(src) {
       return new Promise((resolve, reject) => {
+        // Web 端与本地预览无独立 cards/ 静态目录，自动复用本地 puzzles/ 原画路径。
+        const resolved = src.startsWith('cards/') ? 'puzzles/' + src.slice('cards/'.length) : src
         // 先注册回调再赋包内路径，兼容缓存命中时立即完成的宿主。
         const image = new Image()
         image.onload = () => resolve(image)
         image.onerror = () => reject(new Error('无法加载插画 ' + src))
-        image.src = src
+        image.src = resolved
       })
     },
     screen() {
@@ -377,6 +379,13 @@ export function createWebAdapter(): PlatformAdapter {
       if (!recording) return undefined
       recording = false
       return 'mock-cat-video.mp4'
+    },
+    async fetchJson(path) {
+      if (typeof fetch !== 'function') throw new Error('fetch 不可用')
+      const cleanPath = path.replace(/^\/+/, '')
+      const res = await fetch(`./${cleanPath}?t=${Date.now()}`, { cache: 'no-store' })
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      return await res.json()
     },
     share: async () => true
   }

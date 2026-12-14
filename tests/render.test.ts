@@ -2,7 +2,8 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { newSave } from '../src/core/storage'
 import { levels } from '../src/data/levels'
-import { groupPath } from '../src/render/drawUtils'
+import { enableCrispSampling, groupPath } from '../src/render/drawUtils'
+import { HomeMapScene } from '../src/render/homeMapScene'
 import { PuzzleScene } from '../src/render/puzzleScene'
 
 it('渲染层禁止虚线，拼图场景禁止调用木框',()=>{
@@ -38,4 +39,32 @@ it('相邻两块合体仅裁切一圈外边，共边没有黑缝',()=>{
   // 外缘内缩 2px，保留四个外角。沿 x=40 的内部边画线会拆出额外轮廓。
   expect(path.closePath).toHaveBeenCalledTimes(1)
   expect(arcTo.mock.calls.map(([x,y])=>[x,y])).toEqual([[2,2],[78,2],[78,58],[2,58]])
+})
+
+it('开启高质采样并按真实渲染倍率烘焙首页关卡卡',()=>{
+  const ctx = { imageSmoothingEnabled: false, imageSmoothingQuality: 'low' as ImageSmoothingQuality }
+  enableCrispSampling(ctx as unknown as CanvasRenderingContext2D)
+  expect(ctx.imageSmoothingEnabled).toBe(true)
+  expect(ctx.imageSmoothingQuality).toBe('high')
+
+  const sizes: Array<[number, number]> = []
+  const makeMockCtx = () => new Proxy({
+    imageSmoothingEnabled: false,
+    imageSmoothingQuality: 'low' as ImageSmoothingQuality,
+    createLinearGradient: () => ({ addColorStop() {} }),
+    createRadialGradient: () => ({ addColorStop() {} })
+  }, {
+    get: (target, key) => key in target ? Reflect.get(target, key) : () => {}
+  }) as unknown as CanvasRenderingContext2D
+  const offCtx = makeMockCtx()
+  const createCanvas = (w: number, h: number) => {
+    sizes.push([w, h])
+    return { width: w, height: h, getContext: () => offCtx }
+  }
+  const map = new HomeMapScene(newSave(), createCanvas)
+  map.setRenderDpr(3.5)
+  map.draw(makeMockCtx(), 844, { x: 0, y: 0, w: 390, h: 844 }, 0, new Map())
+  // 卡片离屏尺寸严格按 3.5× 物理像素生成（CARD_CACHE_W=158 -> 553, CARD_CACHE_H=138 -> 483）
+  expect(sizes.some(([w, h]) => w === Math.round(158 * 3.5) && h === Math.round(138 * 3.5))).toBe(true)
+  expect(offCtx.imageSmoothingQuality).toBe('high')
 })

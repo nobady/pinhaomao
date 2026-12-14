@@ -31,7 +31,8 @@ export interface MoveResult {
 }
 export type Breed = 'orange' | 'ragdoll' | 'calico' | 'tuxedo' | 'siamese' | 'silver'
 export type Slot = 'neck' | 'cape' | 'hat' | 'mat'
-export type RoomSlot = 'wallpaper' | 'rug' | 'bed' | 'furniture' | 'cabinet' | 'play' | 'plant' | 'decor' | 'table' | 'lamp' | 'wallArt'
+// 墙纸只存在于历史退款数据，新家具固定使用所属楼层的实物槽。
+export type RoomSlot = 'rug' | 'bed' | 'furniture' | 'cabinet' | 'play' | 'plant' | 'decor' | 'table' | 'lamp' | 'wallArt'
 export interface RoomPos { nx: number; ny: number; rot?: number; flip?: boolean }
 export interface Cat {
   id: string
@@ -66,6 +67,8 @@ export interface Save {
   inventory: Record<string, number>
   cats: Cat[]
   selectedCatId?: string
+  // 版本字段区分插关前后的地图编号，避免重复迁移通关记录。
+  levelOrderVersion: number
   unlockedLevel: number
   completedLevels: number[]
   hintsLeft: number

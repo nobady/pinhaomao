@@ -6,6 +6,13 @@ export interface Rect { x: number; y: number; w: number; h: number }
 export interface Pose extends Point { cellW: number; cellH: number }
 export const inside = (p: Point, r: Rect) => p.x >= r.x && p.y >= r.y && p.x <= r.x+r.w && p.y <= r.y+r.h
 
+export function enableCrispSampling(c: Ctx) {
+  try {
+    c.imageSmoothingEnabled = true
+    if ('imageSmoothingQuality' in c) c.imageSmoothingQuality = 'high'
+  } catch { /* 兼容极少数只读画布属性宿主。 */ }
+}
+
 export function roundedPath(c: Ctx, x: number, y: number, w: number, h: number, r: number) {
   // 手工圆角路径兼容未实现 roundRect 的小游戏画布。
   c.moveTo(x+r, y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r)

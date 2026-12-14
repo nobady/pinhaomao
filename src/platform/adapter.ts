@@ -26,6 +26,9 @@ export interface PlatformAdapter {
   createCanvas?(width: number, height: number): OffscreenCanvasLike | undefined
   // 两端图片加载完成后均提供原始宽高，渲染按此取景。
   loadImage(src: string): Promise<HTMLImageElement>
+  // 可选远端 JSON 拉取与动态资源哈希合并：用于远端热更关卡清单（离线或宿主不支持时安全降级）。
+  fetchJson?(path: string): Promise<unknown>
+  mergeAssetHashes?(hashes: Readonly<Record<string, string>>): void
   // 只有确认才返回文字；宿主取消或不支持时保留原名。
   promptText(options: { title: string; value: string; maxLength: number }): Promise<string | undefined>
   screen(): Screen

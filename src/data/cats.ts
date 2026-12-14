@@ -30,10 +30,51 @@ export const catAnimSpritePath = (breed: Breed) => 'cats/sub/' + breed + '-anim.
 export type Item = { name: string; price: number } & (
   | { kind: 'snack' | 'toy'; slot?: undefined }
   | { kind: 'wearable'; slot: Slot }
-  | { kind: 'room'; slot: RoomSlot }
+  | RoomItem
 )
+export type FurniturePose = 'perch' | 'nap' | 'play' | 'drink' | 'eat' | 'peek' | 'stargaze' | 'relax' | 'roll'
+export interface RoomItem {
+  kind: 'room'
+  name: string
+  slot: RoomSlot
+  floor: number
+  price: number
+  pose: FurniturePose
+  line: string
+}
+// 每层依图集阅读顺序列出七件，面板、互动与购买均从同一目录取值。
+export const roomItems: RoomItem[] = [
+  { kind: 'room', floor: 0, slot: 'cabinet', name: '猫粮储物货架', price: 65, pose: 'eat', line: '踮起爪爪闻一闻，今天吃哪袋鱼粮呀？' },
+  { kind: 'room', floor: 0, slot: 'table', name: '双碗自动饮水台', price: 50, pose: 'drink', line: '咕噜咕噜喝了一口新鲜流动水~' },
+  { kind: 'room', floor: 0, slot: 'furniture', name: '猫耳造型猫砂盆', price: 60, pose: 'peek', line: '钻进猫耳小屋，认真刨一刨猫砂~' },
+  { kind: 'room', floor: 0, slot: 'decor', name: '清洁铲与小扫帚', price: 35, pose: 'play', line: '小扫帚沙沙响，我也伸爪帮个忙！' },
+  { kind: 'room', floor: 0, slot: 'plant', name: '储物木箱', price: 45, pose: 'peek', line: '木箱藏着什么？探个脑袋瞧一瞧~' },
+  { kind: 'room', floor: 0, slot: 'rug', name: '进门爪印垫', price: 30, pose: 'roll', line: '在小门垫上滚一滚，盖个软爪印！' },
+  { kind: 'room', floor: 0, slot: 'play', name: '猫碗与罐头组', price: 40, pose: 'eat', line: '罐头开饭啦，把小碗舔干净~' },
+  { kind: 'room', floor: 1, slot: 'furniture', name: '多层实木猫爬架', price: 80, pose: 'perch', line: '嗖地爬上实木猫爬架，最高层归我啦！' },
+  { kind: 'room', floor: 1, slot: 'bed', name: '趣味穿行猫隧道', price: 55, pose: 'peek', line: '从这头钻进去，另一头冒出小胡须！' },
+  { kind: 'room', floor: 1, slot: 'wallArt', name: '壁挂猫跳台', price: 60, pose: 'perch', line: '踩稳小跳台，再跳高一层！' },
+  { kind: 'room', floor: 1, slot: 'decor', name: '悬挂毛球玩具', price: 45, pose: 'play', line: '小毛球晃呀晃，两只爪爪一起拍！' },
+  { kind: 'room', floor: 1, slot: 'play', name: '滚动毛线球与玩具鼠', price: 40, pose: 'play', line: '毛线球追着小老鼠，我来追它们！' },
+  { kind: 'room', floor: 1, slot: 'cabinet', name: '剑麻猫抓柱', price: 50, pose: 'play', line: '左爪右爪磨一磨，伸个大懒腰~' },
+  { kind: 'room', floor: 1, slot: 'plant', name: '盆栽猫草', price: 35, pose: 'eat', line: '嫩嫩的猫草，偷偷啃一小口~' },
+  { kind: 'room', floor: 2, slot: 'bed', name: '甜甜圈毛绒猫窝', price: 55, pose: 'nap', line: '蜷成一个甜甜圈，刚好窝进绒绒里~' },
+  { kind: 'room', floor: 2, slot: 'furniture', name: '编织猫吊床', price: 75, pose: 'nap', line: '跳进编织吊床，摇着摇着就睡啦~' },
+  { kind: 'room', floor: 2, slot: 'cabinet', name: '猫头保暖睡窝', price: 60, pose: 'nap', line: '钻进暖暖的小猫头，呼噜呼噜~' },
+  { kind: 'room', floor: 2, slot: 'rug', name: '云朵毛绒地毯', price: 45, pose: 'roll', line: '抱住软云朵，翻个肚皮晒一晒！' },
+  { kind: 'room', floor: 2, slot: 'lamp', name: '蘑菇小夜灯', price: 48, pose: 'relax', line: '蘑菇灯亮啦，把小爪子烘得暖暖的~' },
+  { kind: 'room', floor: 2, slot: 'wallArt', name: '编织壁挂饰', price: 42, pose: 'play', line: '流苏轻轻晃，尾巴也跟着摆呀摆~' },
+  { kind: 'room', floor: 2, slot: 'play', name: '藤编睡眠篮与软枕', price: 52, pose: 'nap', line: '鼻尖埋进小软枕，篮子里好香呀~' },
+  { kind: 'room', floor: 3, slot: 'bed', name: '观景软榻卧椅', price: 70, pose: 'perch', line: '跳上窗边软榻，一起数数小星星！' },
+  { kind: 'room', floor: 3, slot: 'furniture', name: '观星黄铜望远镜', price: 80, pose: 'stargaze', line: '凑到黄铜望远镜前看星星啦！' },
+  { kind: 'room', floor: 3, slot: 'plant', name: '阶梯多层花架', price: 55, pose: 'relax', line: '一层一层闻花香，胡须上也沾了春天~' },
+  { kind: 'room', floor: 3, slot: 'table', name: '树桩茶几与坐垫', price: 65, pose: 'relax', line: '踩踩茶几旁的小坐垫，陪你喝下午茶~' },
+  { kind: 'room', floor: 3, slot: 'lamp', name: '复古挂式马灯', price: 50, pose: 'relax', line: '抬头眯眯眼，马灯像颗金色小星星~' },
+  { kind: 'room', floor: 3, slot: 'decor', name: '悬挂藤蔓与盆栽', price: 45, pose: 'play', line: '叶尖在风里点头，我也伸爪碰碰它~' },
+  { kind: 'room', floor: 3, slot: 'play', name: '下午茶点心盘', price: 42, pose: 'eat', line: '偷尝一口小饼干，胡须沾上饼干屑啦！' },
+]
 export type ItemKind = Item['kind']
-export const ROOM_SLOTS: readonly RoomSlot[] = ['wallpaper', 'rug', 'bed', 'furniture', 'cabinet', 'play', 'plant', 'decor', 'table', 'lamp', 'wallArt']
+export const ROOM_SLOTS: readonly RoomSlot[] = ['rug', 'bed', 'furniture', 'cabinet', 'play', 'plant', 'decor', 'table', 'lamp', 'wallArt']
 export interface FloorTheme {
   floor: number
   title: string
@@ -41,49 +82,12 @@ export interface FloorTheme {
   subtitle: string
   recommended: readonly string[]
 }
-// 固定 4 层主题猫咪小屋（底层生活、二层玩耍、三层休息、顶层观景）；背包优先展示本层主题配件，同时允许跨层自由混搭。
 export const FLOOR_THEMES: readonly FloorTheme[] = [
-  {
-    floor: 0,
-    title: '1F · 生活层',
-    shortTitle: '生活层',
-    subtitle: '食盆 · 饮水 · 推车 · 暖灯',
-    recommended: [
-      '陶瓷食盆', '猫咪小水碗', '自动饮水机', '猫粮收纳推车', '玄关暖光立灯', '猫咪食谱挂画',
-      '小门花环', '猫爪圆地毯', '猫爪喂食柜', '甜品小吧台', '陶土小盆栽', '彩虹编织毯', '樱花墙纸'
-    ]
-  },
-  {
-    floor: 1,
-    title: '2F · 玩耍层',
-    shortTitle: '玩耍层',
-    subtitle: '猫爬架 · 跑轮 · 隧道 · 跳板',
-    recommended: [
-      '原木猫爬架', '原木猫咪跑轮', '毛绒钻钻隧道', '墙面猫咪跳板', '彩球氛围落地灯', '毛线球花篮',
-      '立式逗猫棒架', '猫抓板沙发', '木质猫爬架', '向日葵毯', '原木小书架', '彩旗吊灯'
-    ]
-  },
-  {
-    floor: 2,
-    title: '3F · 休息层',
-    shortTitle: '休息层',
-    subtitle: '吊床 · 云朵床 · 香薰 · 夜灯',
-    recommended: [
-      '编织吊床', '云朵猫窝', '香薰床头小几', '月亮暖光小夜灯', '羽毛捕梦网', '助眠留声机柜',
-      '软糯抱枕堆', '草莓软垫窝', '暖阳吊篮', '草莓猫爪毯', '垂吊绿萝架', '樱花墙纸', '花架绿植'
-    ]
-  },
-  {
-    floor: 3,
-    title: '4F · 观景层',
-    shortTitle: '观景层',
-    subtitle: '望远镜 · 星星灯 · 茶几 · 星毯',
-    recommended: [
-      '观星望远镜', '暖黄星星灯', '云朵猫窝', '观星小茶几', '星月手绘挂毯', '星球玻璃夜灯',
-      '多肉星空花盆', '星月云朵地毯', '星象地球仪柜', '吐司猫窝', '星空墙纸', '猫爪小挂钟', '墙面小搁板'
-    ]
-  }
-]
+  { floor: 0, title: '1F · 生活层', shortTitle: '生活层', subtitle: '货架 · 饮水 · 猫砂 · 门垫' },
+  { floor: 1, title: '2F · 玩耍层', shortTitle: '玩耍层', subtitle: '爬架 · 隧道 · 跳台 · 抓柱' },
+  { floor: 2, title: '3F · 休息层', shortTitle: '休息层', subtitle: '甜甜圈窝 · 吊床 · 睡窝 · 夜灯' },
+  { floor: 3, title: '4F · 观景层', shortTitle: '观景层', subtitle: '软榻 · 望远镜 · 花架 · 树桩茶几' },
+].map(theme => ({ ...theme, recommended: roomItems.filter(item => item.floor === theme.floor).map(item => item.name) }))
 export const floorTheme = (floorIndex: number): FloorTheme =>
   FLOOR_THEMES[Math.max(0, Math.min(FLOOR_THEMES.length - 1, floorIndex))]
 // 名称直接沿用首通掉落的背包键，老玩家无需兑换道具；零食/玩具/穿搭各扩充至 16 种，并配备独立互动演出。
@@ -141,54 +145,7 @@ export const items: Item[] = [
   {name:'软垫', kind:'wearable', slot:'mat', price:50},
   {name:'荷包蛋坐垫', kind:'wearable', slot:'mat', price:56},
   {name:'樱花绒垫', kind:'wearable', slot:'mat', price:62},
-  {name:'樱花墙纸', kind:'room', slot:'wallpaper', price:40}, {name:'星空墙纸', kind:'room', slot:'wallpaper', price:55},
-  {name:'向日葵毯', kind:'room', slot:'rug', price:35}, {name:'彩虹编织毯', kind:'room', slot:'rug', price:50},
-  {name:'木质猫爬架', kind:'room', slot:'furniture', price:65}, {name:'暖阳吊篮', kind:'room', slot:'furniture', price:75},
-  {name:'花架绿植', kind:'room', slot:'decor', price:40}, {name:'彩旗吊灯', kind:'room', slot:'decor', price:45},
-  // 精选 16 件贴纸绘本风新配件（分布在宽幅房间的 8 个预设槽位）
-  {name:'云朵猫窝', kind:'room', slot:'bed', price:55},
-  {name:'草莓软垫窝', kind:'room', slot:'bed', price:50},
-  {name:'吐司猫窝', kind:'room', slot:'bed', price:45},
-  {name:'编织吊床', kind:'room', slot:'furniture', price:70},
-  {name:'原木猫爬架', kind:'room', slot:'furniture', price:80},
-  {name:'猫爪喂食柜', kind:'room', slot:'cabinet', price:60},
-  {name:'甜品小吧台', kind:'room', slot:'cabinet', price:75},
-  {name:'原木小书架', kind:'room', slot:'cabinet', price:65},
-  {name:'猫抓板沙发', kind:'room', slot:'play', price:55},
-  {name:'毛线球花篮', kind:'room', slot:'play', price:40},
-  {name:'猫爪圆地毯', kind:'room', slot:'rug', price:45},
-  {name:'草莓猫爪毯', kind:'room', slot:'rug', price:45},
-  {name:'陶土小盆栽', kind:'room', slot:'plant', price:30},
-  {name:'垂吊绿萝架', kind:'room', slot:'plant', price:45},
-  {name:'墙面小搁板', kind:'room', slot:'decor', price:40},
-  {name:'猫爪小挂钟', kind:'room', slot:'decor', price:50},
-  // 四层主题专属新增配件（观景 / 休息 / 玩耍 / 生活）
-  {name:'观星望远镜', kind:'room', slot:'furniture', price:75},
-  {name:'暖黄星星灯', kind:'room', slot:'decor', price:50},
-  {name:'软糯抱枕堆', kind:'room', slot:'play', price:45},
-  {name:'立式逗猫棒架', kind:'room', slot:'cabinet', price:55},
-  {name:'陶瓷食盆', kind:'room', slot:'cabinet', price:40},
-  {name:'猫咪小水碗', kind:'room', slot:'play', price:35},
-  {name:'小门花环', kind:'room', slot:'decor', price:35},
-  // 四层功能主题扩充贴纸绘本风配件（1F 生活 / 2F 玩耍 / 3F 休息 / 4F 观景）
-  {name:'自动饮水机', kind:'room', slot:'table', price:50},
-  {name:'猫粮收纳推车', kind:'room', slot:'furniture', price:65},
-  {name:'玄关暖光立灯', kind:'room', slot:'lamp', price:45},
-  {name:'猫咪食谱挂画', kind:'room', slot:'wallArt', price:38},
-  {name:'原木猫咪跑轮', kind:'room', slot:'table', price:75},
-  {name:'毛绒钻钻隧道', kind:'room', slot:'bed', price:50},
-  {name:'墙面猫咪跳板', kind:'room', slot:'wallArt', price:55},
-  {name:'彩球氛围落地灯', kind:'room', slot:'lamp', price:45},
-  {name:'香薰床头小几', kind:'room', slot:'table', price:50},
-  {name:'月亮暖光小夜灯', kind:'room', slot:'lamp', price:48},
-  {name:'羽毛捕梦网', kind:'room', slot:'wallArt', price:42},
-  {name:'助眠留声机柜', kind:'room', slot:'cabinet', price:65},
-  {name:'观星小茶几', kind:'room', slot:'table', price:55},
-  {name:'星月手绘挂毯', kind:'room', slot:'wallArt', price:48},
-  {name:'星球玻璃夜灯', kind:'room', slot:'lamp', price:52},
-  {name:'多肉星空花盆', kind:'room', slot:'plant', price:40},
-  {name:'星月云朵地毯', kind:'room', slot:'rug', price:50},
-  {name:'星象地球仪柜', kind:'room', slot:'cabinet', price:68}
+  ...roomItems
 ]
 export const findItem = (name: string) => items.find(item => item.name === name)
 
@@ -247,3 +204,109 @@ export const ITEM_INTERACTIONS: Readonly<Record<string, ItemInteractionSpec>> = 
 }
 
 export const getItemInteraction = (name: string): ItemInteractionSpec | undefined => ITEM_INTERACTIONS[name]
+
+export type FurnitureChoreography =
+  | 'tiptoe'
+  | 'lap'
+  | 'dig'
+  | 'sweep'
+  | 'knead'
+  | 'roll'
+  | 'chomp'
+  | 'climbPerch'
+  | 'tunnelDash'
+  | 'wallHop'
+  | 'batHigh'
+  | 'pounce'
+  | 'scratch'
+  | 'curlNap'
+  | 'hammockSwing'
+  | 'burrow'
+  | 'warmBask'
+  | 'peekGaze'
+  | 'sniffBloom'
+  | 'teaSit'
+  | 'gazeUp'
+
+export type FurnitureFxKind =
+  | 'aromaFish'
+  | 'waterSplash'
+  | 'sandPuff'
+  | 'sweepDust'
+  | 'cratePeek'
+  | 'pawStamps'
+  | 'bowlFeast'
+  | 'crownPerch'
+  | 'tunnelPop'
+  | 'ledgeStars'
+  | 'pomSwing'
+  | 'mouseChase'
+  | 'clawScratch'
+  | 'grassNibble'
+  | 'donutDream'
+  | 'hammockDream'
+  | 'caveWarmth'
+  | 'cloudFluff'
+  | 'lampGlow'
+  | 'tasselBat'
+  | 'pillowFeathers'
+  | 'daybedStars'
+  | 'constellation'
+  | 'flowerPetals'
+  | 'teaSteam'
+  | 'lanternFireflies'
+  | 'vineTouch'
+  | 'biscuitCrumbs'
+
+export interface FurnitureInteractionSpec {
+  primaryAction: CatAnimKey
+  finishAction: CatAnimKey
+  // 从 56 帧（0..55）猫咪精灵表中精选的专属逐帧动作序列，让每件家具呈现肉眼可辨的独立猫姿
+  primaryFrames: readonly number[]
+  finishFrames: readonly number[]
+  fps: number
+  choreography: FurnitureChoreography
+  fxKind: FurnitureFxKind
+}
+
+// 全部 28 件猫屋家具的猫咪独立动作演出表（家具保持静止，专注表现每件家具下猫咪自身的动作、姿态倾角与帧序差异）。
+export const FURNITURE_INTERACTIONS: Readonly<Record<string, FurnitureInteractionSpec>> = {
+  // ── 1F 生活层 ──
+  '猫粮储物货架':     { primaryAction: 'climb', finishAction: 'eat',   primaryFrames: [44, 45, 46, 45], finishFrames: [13, 14, 15, 6],  fps: 5.5, choreography: 'tiptoe',       fxKind: 'aromaFish' },
+  '双碗自动饮水台':   { primaryAction: 'drink', finishAction: 'purr',  primaryFrames: [20, 21, 22, 21], finishFrames: [23, 29, 30, 31], fps: 5.2, choreography: 'lap',          fxKind: 'waterSplash' },
+  '猫耳造型猫砂盆':   { primaryAction: 'play',  finishAction: 'happy', primaryFrames: [38, 43, 39, 43], finishFrames: [55, 6, 17, 19],  fps: 7.4, choreography: 'dig',          fxKind: 'sandPuff' },
+  '清洁铲与小扫帚':   { primaryAction: 'play',  finishAction: 'meow',  primaryFrames: [45, 40, 45, 41], finishFrames: [24, 25, 26, 27], fps: 7.2, choreography: 'sweep',        fxKind: 'sweepDust' },
+  '储物木箱':         { primaryAction: 'climb', finishAction: 'meow',  primaryFrames: [44, 45, 44, 46], finishFrames: [25, 26, 44, 27], fps: 5.6, choreography: 'tiptoe',       fxKind: 'cratePeek' },
+  '进门爪印垫':       { primaryAction: 'roll',  finishAction: 'purr',  primaryFrames: [54, 50, 54, 51], finishFrames: [28, 29, 30, 31], fps: 5.2, choreography: 'knead',        fxKind: 'pawStamps' },
+  '猫碗与罐头组':     { primaryAction: 'eat',   finishAction: 'happy', primaryFrames: [12, 13, 14, 15], finishFrames: [17, 18, 19, 7],  fps: 6.0, choreography: 'chomp',        fxKind: 'bowlFeast' },
+
+  // ── 2F 玩耍层 ──
+  '多层实木猫爬架':   { primaryAction: 'happy', finishAction: 'sit',   primaryFrames: [16, 17, 18, 19], finishFrames: [4, 5, 6, 7],     fps: 5.8, choreography: 'climbPerch',   fxKind: 'crownPerch' },
+  '趣味穿行猫隧道':   { primaryAction: 'walk',  finishAction: 'play',  primaryFrames: [38, 39, 35, 36], finishFrames: [44, 40, 42, 25], fps: 7.8, choreography: 'tunnelDash',   fxKind: 'tunnelPop' },
+  '壁挂猫跳台':       { primaryAction: 'climb', finishAction: 'sit',   primaryFrames: [46, 47, 48, 49], finishFrames: [4, 6, 7, 5],     fps: 7.0, choreography: 'wallHop',      fxKind: 'ledgeStars' },
+  '悬挂毛球玩具':     { primaryAction: 'climb', finishAction: 'play',  primaryFrames: [38, 17, 48, 18], finishFrames: [45, 46, 48, 19], fps: 7.2, choreography: 'batHigh',      fxKind: 'pomSwing' },
+  '滚动毛线球与玩具鼠': { primaryAction: 'play', finishAction: 'walk', primaryFrames: [38, 39, 40, 41], finishFrames: [42, 43, 34, 36], fps: 8.2, choreography: 'pounce',       fxKind: 'mouseChase' },
+  '剑麻猫抓柱':       { primaryAction: 'climb', finishAction: 'roll',  primaryFrames: [45, 46, 45, 47], finishFrames: [54, 54, 29, 30], fps: 8.4, choreography: 'scratch',      fxKind: 'clawScratch' },
+  '盆栽猫草':         { primaryAction: 'eat',   finishAction: 'roll',  primaryFrames: [12, 21, 14, 15], finishFrames: [50, 51, 52, 53], fps: 5.6, choreography: 'chomp',        fxKind: 'grassNibble' },
+
+  // ── 3F 休息层 ──
+  '甜甜圈毛绒猫窝':   { primaryAction: 'roll',  finishAction: 'sleep', primaryFrames: [50, 54, 50, 8],  finishFrames: [8, 9, 10, 11],   fps: 3.4, choreography: 'curlNap',      fxKind: 'donutDream' },
+  '编织猫吊床':       { primaryAction: 'sleep', finishAction: 'purr',  primaryFrames: [8, 9, 10, 11],   finishFrames: [9, 10, 29, 30],  fps: 2.6, choreography: 'hammockSwing', fxKind: 'hammockDream' },
+  '猫头保暖睡窝':     { primaryAction: 'sit',   finishAction: 'sleep', primaryFrames: [4, 7, 29, 8],    finishFrames: [8, 9, 10, 11],   fps: 2.8, choreography: 'burrow',       fxKind: 'caveWarmth' },
+  '云朵毛绒地毯':     { primaryAction: 'roll',  finishAction: 'happy', primaryFrames: [51, 52, 53, 52], finishFrames: [54, 17, 18, 19], fps: 6.2, choreography: 'roll',         fxKind: 'cloudFluff' },
+  '蘑菇小夜灯':       { primaryAction: 'sit',   finishAction: 'purr',  primaryFrames: [4, 5, 28, 29],   finishFrames: [29, 30, 31, 28], fps: 3.6, choreography: 'warmBask',     fxKind: 'lampGlow' },
+  '编织壁挂饰':       { primaryAction: 'play',  finishAction: 'meow',  primaryFrames: [44, 45, 17, 45], finishFrames: [24, 25, 26, 6],  fps: 6.4, choreography: 'batHigh',      fxKind: 'tasselBat' },
+  '藤编睡眠篮与软枕': { primaryAction: 'purr',  finishAction: 'sleep', primaryFrames: [54, 28, 29, 30], finishFrames: [8, 9, 10, 11],   fps: 3.0, choreography: 'curlNap',      fxKind: 'pillowFeathers' },
+
+  // ── 4F 观景层 ──
+  '观景软榻卧椅':     { primaryAction: 'roll',  finishAction: 'purr',  primaryFrames: [54, 50, 28, 29], finishFrames: [29, 30, 31, 7],  fps: 3.6, choreography: 'warmBask',     fxKind: 'daybedStars' },
+  '观星黄铜望远镜':   { primaryAction: 'climb', finishAction: 'happy', primaryFrames: [44, 45, 44, 25], finishFrames: [17, 18, 19, 6],  fps: 5.4, choreography: 'peekGaze',     fxKind: 'constellation' },
+  '阶梯多层花架':     { primaryAction: 'idle',  finishAction: 'purr',  primaryFrames: [0, 44, 2, 44],   finishFrames: [28, 29, 30, 3],  fps: 4.4, choreography: 'sniffBloom',   fxKind: 'flowerPetals' },
+  '树桩茶几与坐垫':   { primaryAction: 'sit',   finishAction: 'purr',  primaryFrames: [4, 5, 6, 7],     finishFrames: [28, 29, 30, 7],  fps: 3.8, choreography: 'teaSit',       fxKind: 'teaSteam' },
+  '复古挂式马灯':     { primaryAction: 'meow',  finishAction: 'happy', primaryFrames: [44, 24, 25, 44], finishFrames: [6, 17, 7, 29],   fps: 4.6, choreography: 'gazeUp',       fxKind: 'lanternFireflies' },
+  '悬挂藤蔓与盆栽':   { primaryAction: 'climb', finishAction: 'happy', primaryFrames: [45, 46, 17, 45], finishFrames: [18, 19, 6, 7],   fps: 6.4, choreography: 'batHigh',      fxKind: 'vineTouch' },
+  '下午茶点心盘':     { primaryAction: 'eat',   finishAction: 'happy', primaryFrames: [12, 21, 13, 15], finishFrames: [29, 17, 19, 7],  fps: 5.8, choreography: 'chomp',        fxKind: 'biscuitCrumbs' }
+}
+
+export const getFurnitureInteraction = (name: string): FurnitureInteractionSpec | undefined =>
+  FURNITURE_INTERACTIONS[name]

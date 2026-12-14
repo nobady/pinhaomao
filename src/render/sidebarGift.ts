@@ -33,7 +33,7 @@ export class SidebarGift {
     kitten(c,142,-93,.85)
     box(c,82,-36,226,32,14,'#F7E3B1')
     label(c,'猫条 ×1 · 鱼干 +20',195,-20,17,t.ink,true,'center')
-    label(c,claimed?'今日已领取，明天再来领猫条':eligible?'小猫等到你啦，收下今天的礼物吧': '打开抖音侧边栏，再点「拼好猫」回到猫窝',195,28,14,t.muted,false,'center',285)
+    label(c,claimed?'今日已领取，明天再来领猫条':eligible?'小猫等到你啦，收下今天的礼物吧': '打开抖音侧边栏，再点「拼好猫」回到猫屋',195,28,14,t.muted,false,'center',285)
     if (this.note && !claimed && !eligible) label(c,this.note,195,53,12,t.muted,false,'center')
     const active=!claimed && (eligible || supported)
     raised(c,collect,14,active?'#8EBB94':'#E5D9C1',active?'#558567':'#CEBEA3',active?'#517558':'#B6A88F',3)

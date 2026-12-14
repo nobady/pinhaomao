@@ -32,7 +32,7 @@ it('目录的价格、类别与穿戴槽位完整',()=>{
   expect(items.filter(i=>i.kind==='snack')).toHaveLength(16)
   expect(items.filter(i=>i.kind==='toy')).toHaveLength(16)
   expect(items.filter(i=>i.kind==='wearable')).toHaveLength(16)
-  expect(items.filter(i=>i.kind==='room')).toHaveLength(49)
+  expect(items.filter(i=>i.kind==='room')).toHaveLength(28)
   expect(new Set(items.map(i=>i.name)).size).toBe(items.length)
   for (const item of items) {
     expect(item.price).toBeGreaterThan(0)
@@ -136,8 +136,9 @@ describe('背包、互动与楼层独立装扮',()=>{
     } else if (item.kind==='toy') {
       expect(playWithCat(s,item.name)?.mood).toBeGreaterThan(0)
     } else {
-      expect(toggleEquip(s,item.name,0)).toBe(true)
-      expect(item.kind==='room'?floorRoom(s,0)[item.slot]:s.cats[0].equipped[item.slot!]).toBe(item.name)
+      const floor=item.kind==='room' ? item.floor : 0
+      expect(toggleEquip(s,item.name,floor)).toBe(true)
+      expect(item.kind==='room'?floorRoom(s,floor)[item.slot]:s.cats[0].equipped[item.slot!]).toBe(item.name)
     }
     expect(s.inventory[item.name]).toBe(1)
     if (item.kind!=='snack') expect(s.coins).toBe(item.price)
@@ -159,87 +160,46 @@ describe('背包、互动与楼层独立装扮',()=>{
     expect(s.inventory['小领结']).toBe(1)
   })
 
-  it('每层楼独立装扮，已购家具仅作用于当前层且重启持久化',()=>{
-    const s=adopted()
-    s.coins=600
-    expect(adoptCat(s,'silver','汤圆',200)).toBe(true)
-    for (const name of ['樱花墙纸','星空墙纸','木质猫爬架','暖阳吊篮']) {
-      expect(buyItem(s,name)).toBe(true)
-    }
-    // 1 楼装扮樱花墙纸 + 木质猫爬架；2 楼装扮星空墙纸 + 暖阳吊篮
-    expect(toggleFloorRoom(s,0,'樱花墙纸')).toBe(true)
-    expect(toggleFloorRoom(s,0,'木质猫爬架')).toBe(true)
-    expect(toggleFloorRoom(s,1,'星空墙纸')).toBe(true)
-    expect(toggleFloorRoom(s,1,'暖阳吊篮')).toBe(true)
-    expect(floorRoom(s,0)).toEqual({wallpaper:'樱花墙纸',furniture:'木质猫爬架'})
-    expect(floorRoom(s,1)).toEqual({wallpaper:'星空墙纸',furniture:'暖阳吊篮'})
-    // 卸下 2 楼吊篮不影响 1 楼装扮
-    expect(toggleFloorRoom(s,1,'暖阳吊篮')).toBe(true)
-    expect(floorRoom(s,0)).toEqual({wallpaper:'樱花墙纸',furniture:'木质猫爬架'})
-    expect(floorRoom(s,1)).toEqual({wallpaper:'星空墙纸'})
-    // 持久化并恢复
-    const restored=readSave(JSON.stringify(s),30)
-    expect(restored.floorRooms[0]).toEqual({wallpaper:'樱花墙纸',furniture:'木质猫爬架'})
-    expect(restored.floorRooms[1]).toEqual({wallpaper:'星空墙纸'})
-  })
-
-  it('11 个预设房间槽位独立并存，四层装扮互不覆盖且重启持久化',()=>{
+  it('四层各买齐七件，跨层摆放失败，单件收起与重读不影响其他楼层',()=>{
     const s=adopted()
     s.coins=3000
-    const set1=[
-      '樱花墙纸','猫爪圆地毯','云朵猫窝','猫粮收纳推车','猫爪喂食柜','猫抓板沙发',
-      '陶土小盆栽','墙面小搁板','自动饮水机','玄关暖光立灯','猫咪食谱挂画'
-    ]
-    for (const name of set1) {
-      expect(buyItem(s,name)).toBe(true)
-      expect(toggleFloorRoom(s,0,name)).toBe(true)
+    for (const theme of FLOOR_THEMES) {
+      expect(theme.recommended).toHaveLength(7)
+      for (const name of theme.recommended) {
+        expect(buyItem(s,name)).toBe(true)
+        expect(toggleFloorRoom(s,(theme.floor+1)%4,name)).toBe(false)
+        expect(toggleFloorRoom(s,theme.floor,name)).toBe(true)
+      }
+      expect(Object.values(floorRoom(s,theme.floor)).sort()).toEqual([...theme.recommended].sort())
     }
-    expect(buyItem(s,'观星小茶几')).toBe(true)
-    expect(buyItem(s,'星月手绘挂毯')).toBe(true)
-    expect(buyItem(s,'星球玻璃夜灯')).toBe(true)
-    expect(buyItem(s,'星月云朵地毯')).toBe(true)
-    expect(buyItem(s,'星象地球仪柜')).toBe(true)
-    expect(toggleFloorRoom(s,3,'观星小茶几')).toBe(true)
-    expect(toggleFloorRoom(s,3,'星月手绘挂毯')).toBe(true)
-    expect(toggleFloorRoom(s,3,'星球玻璃夜灯')).toBe(true)
-    expect(toggleFloorRoom(s,3,'星月云朵地毯')).toBe(true)
-    expect(toggleFloorRoom(s,3,'星象地球仪柜')).toBe(true)
-    expect(floorRoom(s,0)).toEqual({
-      wallpaper:'樱花墙纸',rug:'猫爪圆地毯',bed:'云朵猫窝',furniture:'猫粮收纳推车',
-      cabinet:'猫爪喂食柜',play:'猫抓板沙发',plant:'陶土小盆栽',decor:'墙面小搁板',
-      table:'自动饮水机',lamp:'玄关暖光立灯',wallArt:'猫咪食谱挂画'
-    })
-    expect(floorRoom(s,3)).toEqual({
-      table:'观星小茶几',wallArt:'星月手绘挂毯',lamp:'星球玻璃夜灯',
-      rug:'星月云朵地毯',cabinet:'星象地球仪柜'
-    })
+    expect(toggleFloorRoom(s,1,'多层实木猫爬架')).toBe(true)
     const restored=readSave(JSON.stringify(s),30)
-    expect(restored.floorRooms[0]).toEqual(floorRoom(s,0))
-    expect(restored.floorRooms[3]).toEqual(floorRoom(s,3))
+    expect(restored.floorRooms).toEqual(s.floorRooms)
+    expect(restored.floorRooms.map(room=>Object.keys(room).length)).toEqual([7,6,7,7])
   })
 
-  it('家具自定义坐标按楼层归一化保存与夹紧，经重启持久化且忽略壁纸与非法值',()=>{
+  it('存档只保留在摆物件的合法位置，并夹紧越界坐标',()=>{
     const s=adopted()
-    expect(setFloorRoomPos(s,0,'wallpaper',{nx:0.5,ny:0.5})).toBe(false)
-    expect(setFloorRoomPos(s,0,'bed',{nx:Number.NaN,ny:0.5})).toBe(false)
-    expect(setFloorRoomPos(s,0,'bed',{nx:0.6425,ny:0.725})).toBe(true)
-    expect(setFloorRoomPos(s,2,'decor',{nx:1.5,ny:-0.2})).toBe(true)
-    expect(floorRoomPositions(s,0).bed).toEqual({nx:0.6425,ny:0.725})
-    expect(floorRoomPositions(s,2).decor).toEqual({nx:0.97,ny:0.08})
+    s.inventory={猫耳造型猫砂盆:1,编织猫吊床:1}
+    toggleFloorRoom(s,0,'猫耳造型猫砂盆')
+    toggleFloorRoom(s,2,'编织猫吊床')
+    expect(setFloorRoomPos(s,0,'furniture',{nx:NaN,ny:.5})).toBe(false)
+    expect(setFloorRoomPos(s,0,'furniture',{nx:.6425,ny:.725})).toBe(true)
+    expect(setFloorRoomPos(s,2,'furniture',{nx:1.5,ny:-.2})).toBe(true)
     const restored=readSave(JSON.stringify(s),30)
-    expect(floorRoomPositions(restored,0).bed).toEqual({nx:0.6425,ny:0.725})
-    expect(floorRoomPositions(restored,2).decor).toEqual({nx:0.97,ny:0.08})
+    expect(floorRoomPositions(restored,0).furniture).toEqual({nx:.6425,ny:.725})
+    expect(floorRoomPositions(restored,2).furniture).toEqual({nx:.97,ny:.08})
   })
 })
 
-it('仅记录解锁关的旧档也能补领首猫，直接喂背包里的旧零食，并迁移旧房间到 1 楼',()=>{
+it('仅记录解锁关的旧档也能补领首猫，直接喂背包里的旧零食，并兑换旧墙纸',()=>{
   const s=readSave('{"unlockedLevel":3,"coins":32,"inventory":{"冻干":2,"樱花墙纸":1},"room":{"wallpaper":"樱花墙纸"}}',10)
   expect(canAdoptFree(s)).toBe(true)
   expect(adoptCat(s,'ragdoll','雪球',200)).toBe(true)
   expect(feedCat(s,'冻干')).toBeDefined()
   expect(s.inventory['冻干']).toBe(1)
-  expect(s.coins).toBe(32)
-  expect(floorRoom(s,0)).toEqual({wallpaper:'樱花墙纸'})
+  expect(s.coins).toBe(72)
+  expect(floorRoom(s,0)).toEqual({})
 })
 
 it('猫名去首尾空白并限八个码点，空名和未选猫均不写入',()=>{

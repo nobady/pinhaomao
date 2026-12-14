@@ -5,7 +5,15 @@ import { expect, it } from 'vitest'
 import { validateLevel } from '../src/core/levelValidator'
 import { chapters, levelDifficulty, levelRewardCoins, levels, levelStars, levelTimeLimitSec } from '../src/data/levels'
 
-function jpegDimensions(buf: Buffer): { width: number; height: number } {
+interface JpegInfo {
+  marker: number
+  width: number
+  height: number
+  precision: number
+  components: Array<[id: number, h: number, v: number]>
+}
+
+function jpegInfo(buf: Buffer): JpegInfo {
   let offset = 2
   while (offset + 4 < buf.length) {
     if (buf[offset] !== 0xff) break
@@ -14,28 +22,33 @@ function jpegDimensions(buf: Buffer): { width: number; height: number } {
     if (marker === 0xd8 || marker === 0xd9 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue
     const len = buf.readUInt16BE(offset)
     if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
-      return { height: buf.readUInt16BE(offset + 3), width: buf.readUInt16BE(offset + 5) }
+      const precision = buf[offset + 2]
+      const height = buf.readUInt16BE(offset + 3)
+      const width = buf.readUInt16BE(offset + 5)
+      const ncomp = buf[offset + 7]
+      const components: Array<[number, number, number]> = []
+      for (let i = 0; i < ncomp; i++) {
+        const id = buf[offset + 8 + i * 3]
+        const hv = buf[offset + 9 + i * 3]
+        components.push([id, hv >> 4, hv & 0x0f])
+      }
+      // 采样因子相同的渐进 JPEG 也可能解码失败，单独校验基线帧标记。
+      return { marker, width, height, precision, components }
     }
     offset += len
   }
   throw new Error('未找到 JPEG 尺寸标记')
 }
 
-const CHAPTER_RANGES: readonly (readonly [number, number])[] = [
-  [0, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 70],
-  [70, 80], [80, 90], [90, 100], [100, 110], [110, 120], [120, 130],
-  [130, 140], [140, 150], [150, 160], [160, 170], [170, 180], [180, 184]
-]
-
-it('184 关十九章节编号连续且命名唯一，按画作视觉难易度评定 1–5 星并升级网格至 9×9', () => {
-  expect(chapters).toHaveLength(19)
-  expect(levels).toHaveLength(184)
-  expect(levels.map(l => l.id)).toEqual(Array.from({ length: 184 }, (_, i) => i + 1))
-  expect(new Set(levels.map(l => l.name)).size).toBe(184)
+it('200 关二十章节编号连续且命名唯一，按画作视觉难易度评定 1–5 星并升级网格至 9×9', () => {
+  expect(chapters).toHaveLength(20)
+  expect(levels).toHaveLength(200)
+  expect(levels.map(l => l.id)).toEqual(Array.from({ length: 200 }, (_, i) => i + 1))
+  expect(new Set(levels.map(l => l.name)).size).toBe(200)
   expect(levels.some(l => l.name === '栗子烤房')).toBe(false)
-  // 第 19 章压轴两关保持 9×9、5★、300s 最高难度
-  expect(levels[181]).toMatchObject({ id: 182, name: '百猫大集合', cols: 9, rows: 9, stars: 5, timeLimitSec: 300 })
-  expect(levels[183]).toMatchObject({ id: 184, name: '喵星合唱团', cols: 9, rows: 9, stars: 5, timeLimitSec: 300 })
+  // 第 20 章压轴两关保持 9×9、5★、300s 最高难度
+  expect(levels[197]).toMatchObject({ id: 198, name: '百猫大集合', cols: 9, rows: 9, stars: 5, timeLimitSec: 300 })
+  expect(levels[199]).toMatchObject({ id: 200, name: '喵星合唱团', cols: 9, rows: 9, stars: 5, timeLimitSec: 300 })
   const first = levels.slice(0, 10)
   // 首章前 5 关快速热身（3×3 → 4×4 → 4×4 → 5×5 → 5×5），全游统一采用 N×N 等比网格直至 9×9（81 块）。
   expect(first.map(l => [l.cols, l.rows])).toEqual([
@@ -45,8 +58,13 @@ it('184 关十九章节编号连续且命名唯一，按画作视觉难易度评
   const hardPlus = levels.filter(l => levelStars(l) >= 4).length
   expect(hardPlus / levels.length).toBeGreaterThanOrEqual(0.45)
   expect(hardPlus / levels.length).toBeLessThanOrEqual(0.55)
-  // 全部 184 关均为 N×N 等比网格（无 5×6 / 6×7 等异形切分），且存在画面清晰分明的 9×9 普通关（<=3★）与高混淆度中小格困难/超难关（>=4★）。
+  // 全部 200 关均为 N×N 等比网格（无 5×6 / 6×7 等异形切分），且严守星级与网格匹配红线：
+  // - 5★ 超难关必须是 8×8 或 9×9；
+  // - 1★ 轻松关必须是小网格（3×3 ~ 5×5，绝不出现 8×8 / 9×9）；
+  // - 同时保留画面清晰分明的 9×9 普通关（2–3★）与高混淆度中小格困难关（4★）。
   expect(levels.every(l => l.cols === l.rows && l.cols <= 9)).toBe(true)
+  expect(levels.filter(l => l.stars === 5).every(l => l.cols === 8 || l.cols === 9)).toBe(true)
+  expect(levels.filter(l => l.stars === 1).every(l => l.cols <= 5)).toBe(true)
   expect(levels.some(l => l.cols === 9 && l.rows === 9 && levelStars(l) <= 3)).toBe(true)
   expect(levels.some(l => l.cols * l.rows <= 49 && levelStars(l) >= 4)).toBe(true)
   expect(levels.every(l => l.timeLimitSec === levelTimeLimitSec(l.cols, l.rows, l.stars))).toBe(true)
@@ -124,40 +142,51 @@ it.each(levels)('第 $id 关具备完整配置和真实 JPEG 插画', level => {
   expect(() => validateLevel(level)).not.toThrow()
   expect((648 / level.rows) / (364 / level.cols)).toBeGreaterThanOrEqual(1.30)
   expect(level.timeLimitSec).toBe(levelTimeLimitSec(level.cols, level.rows, level.stars))
-  expect(level.image).toBe('puzzles/level-' + String(level.id).padStart(2, '0') + '.jpg')
-  // 读取首尾标志也能拦住空文件、误命名的 PNG 和截断文件。
+  // 首章离线可玩，后续关卡按画作编号读取 CDN 资源。
+  if (level.id <= 10) expect(level.image).toBe('puzzles/level-' + String(level.id).padStart(2, '0') + '.jpg')
+  // 读取首尾标志与 SOF 编码参数，拦住空文件、截断文件及非标准色度采样（必须为标准 8-bit 4:2:0）。
   const jpg = readFileSync(new URL('../public/' + level.image, import.meta.url))
   expect(jpg.readUInt16BE(0)).toBe(0xffd8)
   expect(jpg.readUInt16BE(jpg.length - 2)).toBe(0xffd9)
-  expect(jpegDimensions(jpg)).toEqual({ width: 1080, height: 1920 })
+  expect(jpegInfo(jpg)).toEqual({
+    marker: 0xc0,
+    width: 1080,
+    height: 1920,
+    precision: 8,
+    components: [[1, 2, 2], [2, 1, 1], [3, 1, 1]]
+  })
 })
 
-it.each([{ timeLimitSec: 59 }, { timeLimitSec: NaN }, { rows: 4 }, { cols: 4, rows: 3 }, { cols: 0 }, { cols: 2.5 }, { rows: NaN }, { rows: 17 }, { cols: 11 }, { stars: 0 as never }, { stars: 6 as never }, { id: 0 }, { id: 185 }, { image: 'level-01.jpg' }, { rewardCoins: -1 }])(
+it.each(['lower', 'upper'])('猫屋 %s 图集为 1080×1920 的 8 位基线 4:2:0 JPEG', group => {
+  // 房间按固定像素区间采样，换图时需要同时锁住尺寸和宿主解码格式。
+  const file = new URL('../public/cats/sub/house-' + group + '.jpg', import.meta.url)
+  expect(jpegInfo(readFileSync(file))).toEqual({
+    marker: 0xc0, width: 1080, height: 1920, precision: 8,
+    components: [[1, 2, 2], [2, 1, 1], [3, 1, 1]]
+  })
+})
+
+it.each([{ timeLimitSec: 59 }, { timeLimitSec: NaN }, { rows: 4 }, { cols: 4, rows: 3 }, { cols: 0 }, { cols: 2.5 }, { rows: NaN }, { rows: 17 }, { cols: 11 }, { stars: 0 as never }, { stars: 6 as never }, { id: 0 }, { id: 201 }, { image: 'level-01.jpg' }, { rewardCoins: -1 }])(
   '拦截非法配置 %o', change => expect(() => validateLevel({ ...levels[0], ...change })).toThrow())
 
-it('十九章整体难度稳步递增并含波浪解压关，默认开局唯一且全部插画路径可用', () => {
-  const chapterAvg = CHAPTER_RANGES.map(([start, end]) =>
-    levels.slice(start, end).reduce((s, l) => s + l.cols * l.rows, 0) / (end - start)
-  )
+it('二十章整体难度稳步递增并含波浪解压关，默认开局唯一且全部插画路径可用', () => {
+  const chapterLevels = chapters.map((_, index) => levels.slice(index * 10, index * 10 + 10))
+  const chapterAvg = chapterLevels.map(group => group.reduce((sum, l) => sum + l.cols * l.rows, 0) / group.length)
   for (let c = 1; c < chapterAvg.length; c++) expect(chapterAvg[c]).toBeGreaterThanOrEqual(chapterAvg[c - 1] - 2.0)
-  for (const [start, end] of CHAPTER_RANGES) {
-    const counts = levels.slice(start, end).map(l => l.cols * l.rows)
-    if (end - start >= 10) {
-      expect(counts.some((n, i) => i > 0 && n < counts[i - 1])).toBe(true)
-    } else {
-      // 终章 4 关以 8×8 热身起手、三连 9×9 收官。
-      expect(counts[0]).toBeLessThan(counts[counts.length - 1])
-    }
+  for (const group of chapterLevels) {
+    // 每章都有从密格回落的舒缓关，终章同样保留换气的空间。
+    const counts = group.map(l => l.cols * l.rows)
+    expect(counts.some((n, i) => i > 0 && n < counts[i - 1])).toBe(true)
   }
   // 同网格、同画作也不能产生重复的默认排列。
   const engines = levels.map(l => new PuzzleEngine(l))
-  expect(new Set(engines.map(e => e.seed)).size).toBe(184)
-  expect(new Set(engines.map(e => e.pieces.map(p => p.curX + ',' + p.curY).join('|'))).size).toBe(184)
-  expect(() => validateLevel({ ...levels[0], image: 'puzzles/level-184.jpg' })).not.toThrow()
-  expect(() => validateLevel({ ...levels[0], image: 'puzzles/level-185.jpg' })).toThrow()
+  expect(new Set(engines.map(e => e.seed)).size).toBe(200)
+  expect(new Set(engines.map(e => e.pieces.map(p => p.curX + ',' + p.curY).join('|'))).size).toBe(200)
+  expect(() => validateLevel({ ...levels[0], image: 'puzzles/level-200.jpg' })).not.toThrow()
+  expect(() => validateLevel({ ...levels[0], image: 'puzzles/level-201.jpg' })).toThrow()
 })
 
-it('184 关 1080×1920 超清插画内容 SHA-256 哈希 100% 互不相同且满足抖音主包体积红线', () => {
+it('200 关 1080×1920 超清插画内容 SHA-256 哈希 100% 互不相同且满足抖音主包体积红线', () => {
   const hashes = new Set<string>()
   let mainPackBytes = 0
   let cdnTotalBytes = 0
@@ -165,14 +194,20 @@ it('184 关 1080×1920 超清插画内容 SHA-256 哈希 100% 互不相同且满
     const buf = readFileSync(new URL('../public/' + level.image, import.meta.url))
     expect(buf.readUInt16BE(0)).toBe(0xffd8)
     expect(buf.readUInt16BE(buf.length - 2)).toBe(0xffd9)
-    expect(jpegDimensions(buf)).toEqual({ width: 1080, height: 1920 })
+    expect(jpegInfo(buf)).toEqual({
+      marker: 0xc0,
+      width: 1080,
+      height: 1920,
+      precision: 8,
+      components: [[1, 2, 2], [2, 1, 1], [3, 1, 1]]
+    })
     hashes.add(createHash('sha256').update(buf).digest('hex'))
     if (level.id <= 10) mainPackBytes += buf.length
     else cdnTotalBytes += buf.length
   }
-  expect(hashes.size).toBe(184)
+  expect(hashes.size).toBe(200)
   // 1–10 关打入抖音主包，严格控制在 <= 2.10 MB（保证 dist-tt 主包总计 <= 3.85 MB < 4 MB 红线）；
-  // 11–184 关全量走远端 HTTP/2 CDN，单张高质量超清直出，不占抖音包体配额。
+  // 11–200 关全量走远端 HTTP/2 CDN，单张高质量超清直出，不占抖音包体配额。
   expect(mainPackBytes).toBeLessThanOrEqual(2.10 * 1024 * 1024)
   expect(cdnTotalBytes).toBeLessThanOrEqual(140 * 1024 * 1024)
 })

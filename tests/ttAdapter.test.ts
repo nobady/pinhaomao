@@ -36,28 +36,66 @@ it('以包内相对路径加载宿主图片，同时传播加载错误',async()=
 const host=():MiniGame=>({createImage:vi.fn(),createCanvas:()=>({width:0,height:0,getContext:()=>null}),
   onTouchStart:vi.fn(),onTouchMove:vi.fn(),onTouchEnd:vi.fn()})
 
-it('真实广告位复用实例，完整看完才发奖，异常后可再次观看',async()=>{
-  let close!: (res?:{isEnded?:boolean})=>void, error!: ()=>void
+it('真实广告位遵循先 show 后 load 重试规范，复用单例且完整看完才发奖，异常后弹出明确错误提示并可重试',async()=>{
+  let close!: (res?:{isEnded?:boolean})=>void, error!: (err?:unknown)=>void
   const ad={load:vi.fn(async()=>{}),show:vi.fn(async()=>{}),
     onClose(fn:typeof close){close=fn},onError(fn:typeof error){error=fn}}
   const createRewardedVideoAd=vi.fn(()=>ad)
-  const adapter=createTTAdapter({...host(),createRewardedVideoAd},'real-slot')
+  const showToast=vi.fn()
+  const adapter=createTTAdapter({...host(),createRewardedVideoAd,showToast},'real-slot')
+  expect(createRewardedVideoAd).toHaveBeenCalledExactlyOnceWith({adUnitId:'real-slot'})
   for(const receipt of [undefined,{isEnded:false},{isEnded:true}]) {
     const result=adapter.rewardedVideo()
     await expect(adapter.rewardedVideo()).resolves.toBe(false)
-    await vi.waitFor(()=>expect(ad.show).toHaveBeenCalled())
+    await vi.waitFor(()=>expect(ad.show).toHaveBeenCalledTimes(1))
+    expect(ad.load).not.toHaveBeenCalled()
     close(receipt)
     expect(await result).toBe(receipt?.isEnded===true)
     ad.show.mockClear()
   }
   expect(createRewardedVideoAd).toHaveBeenCalledExactlyOnceWith({adUnitId:'real-slot'})
-  ad.show.mockRejectedValueOnce(Error())
+  // 首次 show 失败且同时触发 onError 时，不提前中断，自动调用 load() 再重试 show()
+  ad.show.mockImplementationOnce(() => {
+    error({errCode:1004,errMsg:'not ready'})
+    return Promise.reject(new Error('not ready'))
+  })
+  const retried=adapter.rewardedVideo()
+  await vi.waitFor(()=>expect(ad.show).toHaveBeenCalledTimes(2))
+  expect(ad.load).toHaveBeenCalledTimes(1)
+  close({isEnded:true})
+  expect(await retried).toBe(true)
+  ad.show.mockClear(); ad.load.mockClear()
+  // show 与 load 均失败时安全返回 false 并通过 showToast 暴露错误码
+  ad.show.mockRejectedValueOnce({errCode:1004,errMsg:'no ad'})
+  ad.load.mockRejectedValueOnce({errCode:1004,errMsg:'no ad'})
   expect(await adapter.rewardedVideo()).toBe(false)
-  ad.load.mockRejectedValueOnce(Error())
-  expect(await adapter.rewardedVideo()).toBe(false)
+  expect(showToast).toHaveBeenCalledWith(expect.objectContaining({title:expect.stringContaining('1004')}))
+  showToast.mockClear(); ad.show.mockClear()
   const result=adapter.rewardedVideo()
-  error(); expect(await result).toBe(false)
+  await Promise.resolve()
+  await Promise.resolve()
+  error({errCode:1002,errMsg:'invalid ad unit'})
+  expect(await result).toBe(false)
+  expect(showToast).toHaveBeenCalledWith(expect.objectContaining({title:expect.stringContaining('1002')}))
   expect(await createTTAdapter(host(),'configured').rewardedVideo()).toBe(false)
+})
+
+it('默认自动接入正式抖音激励视频广告位 4mu9a9cbnta264keg8，播放期间暂停并恢复背景音乐',async()=>{
+  let close!: (res?:{isEnded?:boolean})=>void
+  const ad={load:vi.fn(async()=>{}),show:vi.fn(async()=>{}),
+    onClose(fn:typeof close){close=fn},onError(){}}
+  const bgm: InnerAudioContext={src:'',loop:false,volume:1,play:vi.fn(),pause:vi.fn(),destroy:vi.fn()}
+  const createRewardedVideoAd=vi.fn(()=>ad)
+  const adapter=createTTAdapter({...host(),createRewardedVideoAd,createInnerAudioContext:()=>bgm})
+  adapter.unlockAudio()
+  expect(bgm.play).toHaveBeenCalledTimes(1)
+  const result=adapter.rewardedVideo()
+  await vi.waitFor(()=>expect(ad.show).toHaveBeenCalledTimes(1))
+  expect(createRewardedVideoAd).toHaveBeenCalledExactlyOnceWith({adUnitId:'4mu9a9cbnta264keg8'})
+  expect(bgm.pause).toHaveBeenCalledTimes(1)
+  close({isEnded:true})
+  expect(await result).toBe(true)
+  expect(bgm.play).toHaveBeenCalledTimes(2)
 })
 
 it('开发包空广告位使用模拟观看，即使宿主提供真实广告能力',async()=>{
@@ -281,7 +319,7 @@ it('1-10 关直读主包，11+ 关与远端换装直连 CDN，猫窝按需加载
   expect(loadSubpackage).not.toHaveBeenCalled()
   expect(sources.slice(-3)).toEqual(['ui/home-bg.jpg', 'puzzles/level-01.jpg', 'puzzles/level-10.jpg'])
 
-  // 第 11–184 关 1080×1920 超清原画全部直连远端 HTTP/2 CDN，不再加载任何缩略图分包。
+  // 第 11 关起使用的 1080×1920 超清原画全部直连远端 HTTP/2 CDN，不再加载任何缩略图分包。
   await adapter.loadImage('puzzles/level-11.jpg')
   await adapter.loadImage('puzzles/level-184.jpg')
   expect(loadSubpackage).not.toHaveBeenCalled()
@@ -293,12 +331,21 @@ it('1-10 关直读主包，11+ 关与远端换装直连 CDN，猫窝按需加载
   // 猫窝宽房与家具精灵图按需加载独立 cathome 分包：首次网络失败不缓存错误，重试成功后再复用缓存。
   await expect(adapter.loadImage('cats/sub/room-1f.jpg')).rejects.toThrow()
   await adapter.loadImage('cats/sub/room-1f.jpg')
-  await adapter.loadImage('cats/sub/furniture-atlas.png')
+  await adapter.loadImage('cats/sub/furniture-1f.png')
   expect(loadSubpackage).toHaveBeenCalledTimes(2)
   expect(loadSubpackage).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'cathome' }))
-  expect(sources.slice(-2)).toEqual(['subpackages/cathome/room-1f.jpg', 'subpackages/cathome/furniture-atlas.png'])
+  expect(sources.slice(-2)).toEqual(['subpackages/cathome/room-1f.jpg', 'subpackages/cathome/furniture-1f.png'])
+
+  // 全景与房间共用同一个分包请求，原始素材键保持兼容。
+  await adapter.loadImage('cats/cat-house-4f-bg.jpg')
+  expect(sources.at(-1)).toBe('subpackages/cathome/cat-house-4f-bg.jpg')
+  expect(loadSubpackage).toHaveBeenCalledTimes(2)
 
   // 远端换装皮肤 cats/outfits/ 默认直连 cdn.louis2ufei.com 静态 CDN 且不触发分包；显式置空 CDN 时高关与换装均安全拒载。
+  // 穿搭整猫图按需进入独立分包，避免挤占猫窝预算。
+  await adapter.loadImage('cats/sub/silver-outfit-strawberry.png')
+  expect(sources.at(-1)).toBe('subpackages/catoutfits/silver-outfit-strawberry.png')
+  expect(loadSubpackage).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'catoutfits' }))
   const subCallsBefore = loadSubpackage.mock.calls.length
   await adapter.loadImage('cats/outfits/orange-outfit-bunny.png')
   expect(loadSubpackage.mock.calls.length).toBe(subCallsBefore)
@@ -330,6 +377,8 @@ it('远端 CDN 资源按内容短哈希自动拼接 ?v=<hash>，缺省回退原 
   const loadSubpackage = api.loadSubpackage = vi.fn(({ success }) => success?.())
   const adapter = createTTAdapter(api, '', 'https://cdn.louis2ufei.com/pinhaomao/', {
     'puzzles/level-11.jpg': 'a1b2c3d4',
+    'cards/level-11.jpg': 'c0ffee88',
+    'cards/level-05.jpg': '55555555',
     'puzzles/level-184.jpg': ' 9f8e7d6c ',
     'cats/outfits/orange-outfit-bunny.png': 'deadbeef',
     'puzzles/level-50.jpg': '   ',
@@ -341,10 +390,14 @@ it('远端 CDN 资源按内容短哈希自动拼接 ?v=<hash>，缺省回退原 
   })
 
   await adapter.loadImage('puzzles/level-11.jpg')
+  await adapter.loadImage('cards/level-11.jpg')
+  await adapter.loadImage('cards/level-05.jpg')
   await adapter.loadImage('puzzles/level-184.jpg')
   await adapter.loadImage('cats/outfits/orange-outfit-bunny.png')
-  expect(sources.slice(-3)).toEqual([
+  expect(sources.slice(-5)).toEqual([
     'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-11.jpg?v=a1b2c3d4',
+    'https://cdn.louis2ufei.com/pinhaomao/cards/level-11.jpg?v=c0ffee88',
+    'puzzles/level-05.jpg',
     'https://cdn.louis2ufei.com/pinhaomao/puzzles/level-184.jpg?v=9f8e7d6c',
     'https://cdn.louis2ufei.com/pinhaomao/cats/outfits/orange-outfit-bunny.png?v=deadbeef'
   ])
@@ -371,4 +424,144 @@ it('远端 CDN 资源按内容短哈希自动拼接 ?v=<hash>，缺省回退原 
     'ui/home-bg.jpg',
     'subpackages/cathome/room-1f.jpg'
   ])
+})
+
+it('远程图自动设 crossOrigin、超时必释放不悬挂、直连失败/0尺寸坏图自动降级 tt.downloadFile 且校检 statusCode===200', async () => {
+  vi.useFakeTimers()
+  try {
+    // 1) 远程 HTTPS 设置 crossOrigin=anonymous，主包本地路径绝不设置 crossOrigin。
+    const created: Array<{ src: string; crossOrigin?: string; width: number; height: number; onload: (() => void) | null; onerror: (() => void) | null }> = []
+    const api = host()
+    api.createImage = () => {
+      const img = {
+        src: '',
+        crossOrigin: undefined as string | undefined,
+        width: 1080,
+        height: 1920,
+        onload: null as (() => void) | null,
+        onerror: null as (() => void) | null
+      }
+      const proxy = new Proxy(img, {
+        set(target, prop, value) {
+          ;(target as Record<PropertyKey, unknown>)[prop] = value
+          if (prop === 'src') queueMicrotask(() => target.onload?.())
+          return true
+        }
+      })
+      created.push(img)
+      return proxy as unknown as HTMLImageElement
+    }
+    const adapter = createTTAdapter(api, '', 'https://cdn.louis2ufei.com/pinhaomao', { 'puzzles/level-186.jpg': 'abcd1234' })
+    await adapter.loadImage('puzzles/level-01.jpg')
+    await adapter.loadImage('puzzles/level-186.jpg')
+    expect(created[0].crossOrigin).toBeUndefined()
+    expect(created[1].crossOrigin).toBe('anonymous')
+    expect(created[1].src).toBe('https://cdn.louis2ufei.com/pinhaomao/puzzles/level-186.jpg?v=abcd1234')
+
+    // 2) 无 downloadFile 时，createImage 永不回调会在 12s 超时并清理回调，绝不永久悬挂。
+    const hangApi = host()
+    let hungImg!: { onload: (() => void) | null; onerror: (() => void) | null; src: string }
+    hangApi.createImage = () => {
+      hungImg = { onload: null, onerror: null, src: '' }
+      return hungImg as unknown as HTMLImageElement
+    }
+    const hangAdapter = createTTAdapter(hangApi, '', 'https://cdn.louis2ufei.com/pinhaomao')
+    const hungPromise = hangAdapter.loadImage('puzzles/level-11.jpg')
+    const caught = hungPromise.catch(e => e)
+    await vi.advanceTimersByTimeAsync(12_000)
+    const err = await caught
+    expect(err).toBeInstanceOf(Error)
+    expect((err as Error).message).toContain('超时')
+    expect(hungImg.onload).toBeNull()
+    expect(hungImg.onerror).toBeNull()
+
+    // 3) 直连 HTTPS 失败或返回 0×0 坏图时，自动降级调用 tt.downloadFile 下载临时文件加载（临时文件绝不设 crossOrigin）。
+    const fallbackApi = host()
+    const seenImgs: Array<{ src: string; crossOrigin?: string }> = []
+    let mode: 'error' | 'zero' | 'timeout' = 'error'
+    fallbackApi.createImage = () => {
+      const rec = {
+        src: '',
+        crossOrigin: undefined as string | undefined,
+        width: 1080,
+        height: 1920,
+        onload: null as (() => void) | null,
+        onerror: null as (() => void) | null
+      }
+      seenImgs.push(rec)
+      const proxy = new Proxy(rec, {
+        set(target, prop, value) {
+          ;(target as Record<PropertyKey, unknown>)[prop] = value
+          if (prop === 'src') {
+            const v = String(value)
+            if (v.startsWith('https://')) {
+              if (mode === 'error') queueMicrotask(() => target.onerror?.())
+              else if (mode === 'zero') {
+                target.width = 0
+                target.height = 0
+                queueMicrotask(() => target.onload?.())
+              }
+              // mode === 'timeout'：不触发回调，等待超时自动降级
+            } else {
+              target.width = 1080
+              target.height = 1920
+              queueMicrotask(() => target.onload?.())
+            }
+          }
+          return true
+        }
+      })
+      return proxy as unknown as HTMLImageElement
+    }
+    const downloadFile = fallbackApi.downloadFile = vi.fn(({ url, success }) => {
+      success?.({ statusCode: 200, tempFilePath: 'ttfile://temp/dl-' + url.slice(-8) + '.jpg' })
+    })
+    const fbAdapter = createTTAdapter(fallbackApi, '', 'https://cdn.louis2ufei.com/pinhaomao')
+
+    mode = 'error'
+    const imgFromErr = await fbAdapter.loadImage('puzzles/level-12.jpg')
+    expect(imgFromErr.width).toBe(1080)
+    expect(downloadFile).toHaveBeenCalledTimes(1)
+    expect(seenImgs.at(-1)?.src).toMatch(/^ttfile:\/\/temp\//)
+    expect(seenImgs.at(-1)?.crossOrigin).toBeUndefined()
+
+    // 0×0 坏图触发 onload 视为失败并自动降级 downloadFile。
+    mode = 'zero'
+    const imgFromZero = await fbAdapter.loadImage('puzzles/level-13.jpg')
+    expect(imgFromZero.width).toBe(1080)
+    expect(downloadFile).toHaveBeenCalledTimes(2)
+
+    // 直连超时也会自动降级 downloadFile 成功返回。
+    mode = 'timeout'
+    const timeoutFallback = fbAdapter.loadImage('puzzles/level-14.jpg')
+    await vi.advanceTimersByTimeAsync(12_000)
+    const imgFromTimeout = await timeoutFallback
+    expect(imgFromTimeout.width).toBe(1080)
+    expect(downloadFile).toHaveBeenCalledTimes(3)
+
+    // downloadFile 返回非 200 状态码时严格拒载。
+    mode = 'error'
+    fallbackApi.downloadFile = vi.fn(({ success }) => {
+      success?.({ statusCode: 404, tempFilePath: 'ttfile://temp/404.jpg' })
+    })
+    await expect(fbAdapter.loadImage('puzzles/level-15.jpg')).rejects.toThrow('404')
+
+    // 主包本地图返回 0×0 坏图直接拒载且不走 downloadFile。
+    const localZeroApi = host()
+    localZeroApi.createImage = () => {
+      const rec = { width: 0, height: 0, naturalWidth: 0, naturalHeight: 0, onload: null as (() => void) | null, onerror: null as (() => void) | null, src: '' }
+      return new Proxy(rec, {
+        set(target, prop, value) {
+          ;(target as Record<PropertyKey, unknown>)[prop] = value
+          if (prop === 'src') queueMicrotask(() => target.onload?.())
+          return true
+        }
+      }) as unknown as HTMLImageElement
+    }
+    const dlSpy = localZeroApi.downloadFile = vi.fn()
+    await expect(createTTAdapter(localZeroApi).loadImage('puzzles/level-01.jpg')).rejects.toThrow('尺寸无效')
+    expect(dlSpy).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })

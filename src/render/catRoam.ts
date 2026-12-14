@@ -1,9 +1,10 @@
-import type { Cat } from '../core/types'
+import type { Cat, Point } from '../core/types'
+import { isoToWorld, planIsoPath, worldToIso, type IsoDiamond } from './isoDiorama'
 
 export const ROAM_MIN_X = 42
 export const ROAM_MAX_X = 348
-export const ROAM_SCALE_BACK = 0.56
-export const ROAM_SCALE_FRONT = 0.82
+export const ROAM_SCALE_BACK = 0.44
+export const ROAM_SCALE_FRONT = 0.62
 
 const starts = [195, 76, 314, 128, 266]
 const startDepths = [0.35, 0.58, 0.22, 0.76, 0.45]
@@ -54,6 +55,7 @@ export interface RoomSpot {
   y: number
   scale: number
   preferPose: SpotPose
+  line?: string
   approach?: 'walk' | 'jump'
   faceDir?: 1 | -1
   launchX?: number
@@ -61,12 +63,23 @@ export interface RoomSpot {
   midX?: number
   midY?: number
   midScale?: number
+  // 可环视房间须区分平台高度与投影脚点。
+  rise?: number
+  midRise?: number
+  // 隧道需要两个独立落点，出洞后从另一头继续走。
+  exit?: Point
 }
 
 export interface RoamStage {
   floorTop: number
   floorBottom: number
   spots: readonly RoomSpot[]
+  floorMap?: {
+    diamond: IsoDiamond
+    box: { x: number; y: number; w: number; h: number }
+    obstacles: readonly { u: number; v: number; radius: number }[]
+    key: string
+  }
   occupiedSpots?: ReadonlySet<string>
   minX?: number
   maxX?: number
@@ -83,6 +96,8 @@ export interface RoamPose {
   scale: number
   lift: number
   stride: number
+  rise?: number
+  travelDepth?: number
   stridePhase: number
   hopPhase: number
   squash: number
@@ -91,10 +106,13 @@ export interface RoamPose {
   play: number
   playProp: 'yarn' | 'butterfly'
   spotId?: string
+  spotProgress?: number
   line: string
 }
 
 interface JumpLeg {
+  fromRise?: number
+  toRise?: number
   fromX: number
   fromY: number
   fromScale: number
@@ -122,6 +140,8 @@ export class CatRoam {
   private heldUntil = 0
   private stepOrigin = 0
   private cycleCount = 0
+  private route: Array<{ x: number; depth: number; length: number }> = []
+  private routeKey?: string
   private spotCursor = 0
   private playProp: 'yarn' | 'butterfly' = 'yarn'
 
@@ -145,6 +165,11 @@ export class CatRoam {
     this.playProp = i % 2 === 0 ? 'yarn' : 'butterfly'
   }
 
+  get canFocusInPlace(): boolean {
+    // 跳跃途中和隧道内没有能支撑聚焦动作的稳定脚点。
+    return this.mode !== 'jump' && !this.activeSpot?.exit
+  }
+
   get currentSpotId(): string | undefined {
     return this.activeSpot?.id ?? this.jumpingToSpot?.id ?? this.pendingSpot?.id
   }
@@ -153,7 +178,7 @@ export class CatRoam {
     // 交替横跨整片宽敞梯形木地板，避免连续原地兜圈或穿入两侧立柱/楼梯。
     const { minX, maxX } = resolveXBounds(stage, targetDepth)
     const mid = (minX + maxX) * 0.5
-    const span = Math.max(40, (maxX - minX) * 0.42)
+    const span = (maxX - minX) * 0.42
     return this.from >= mid
       ? minX + Math.random() * span
       : (maxX - span) + Math.random() * span
@@ -161,6 +186,61 @@ export class CatRoam {
 
   private floorY(stage: RoamStage, depth: number) {
     return mix(stage.floorTop, stage.floorBottom, Math.max(0, Math.min(1, depth)))
+  }
+
+  private planWalk(stage: RoamStage) {
+    const map = stage.floorMap
+    this.routeKey = map?.key
+    this.from = clampX(this.from, stage, this.depth)
+    this.to = clampX(this.to, stage, this.targetDepth)
+    const span = stage.floorBottom - stage.floorTop
+    let points = [{ x: this.to, depth: this.targetDepth }]
+    if (map && map.obstacles.length) {
+      const { diamond, box, obstacles } = map
+      const iso = (x: number, depth: number) =>
+        worldToIso(diamond, x - box.x, this.floorY(stage, depth) - box.y, box.w, box.h)
+      const from = iso(this.from, this.depth)
+      let to = iso(this.to, this.targetDepth)
+      // 自由漫步不能把终点选在实物内；玩家指定的互动点则允许贴近或钻入。
+      if (!this.pendingSpot && obstacles.some(o => Math.hypot(to.u - o.u, to.v - o.v) < o.radius)) {
+        to = { u: 0.5, v: 0.5 }
+      }
+      points = planIsoPath(from, to, obstacles).map(pt => {
+        const pos = isoToWorld(diamond, pt.u, pt.v, box.w, box.h)
+        return { x: box.x + pos.x, depth: (box.y + pos.y - stage.floorTop) / span }
+      })
+      if (!points.length) {
+        this.pendingSpot = undefined
+        points.push({ x: this.from, depth: this.depth })
+      }
+    }
+    // 按实际路程分配步相，纵向行走和转弯都不再原地滑行。
+    let prev = { x: this.from, depth: this.depth, length: 0 }
+    this.route = [prev]
+    for (const pt of points) {
+      const depth = Math.max(0, Math.min(1, pt.depth))
+      const x = clampX(pt.x, stage, depth)
+      const length = prev.length + Math.hypot(x - prev.x, (depth - prev.depth) * span)
+      prev = { x, depth, length }
+      this.route.push(prev)
+    }
+    this.to = prev.x
+    this.targetDepth = prev.depth
+  }
+
+  private walkAt(progress: number, stage: RoamStage) {
+    if (!this.route.length) this.planWalk(stage)
+    const traveled = this.route[this.route.length - 1].length * ease(progress)
+    let i = 1
+    while (i < this.route.length - 1 && this.route[i].length < traveled) i++
+    const a = this.route[i - 1], b = this.route[i]
+    const length = b.length - a.length
+    const p = length ? (traveled - a.length) / length : 0
+    return {
+      x: mix(a.x, b.x, p), depth: mix(a.depth, b.depth, p), traveled,
+      face: b.x >= a.x ? 1 : -1,
+      travelDepth: length ? (b.depth - a.depth) * (stage.floorBottom - stage.floorTop) / length : 0
+    }
   }
 
   private pickMurmur(list: string[]) {
@@ -177,6 +257,7 @@ export class CatRoam {
     this.queuedSpot = undefined
     this.jumpingToSpot = undefined
     this.jumpLegs = []
+    this.route = []
     this.mode = 'walk'
     this.from = cx
     this.to = cx
@@ -191,7 +272,8 @@ export class CatRoam {
   }
 
   private pickSpotMurmur(spot: RoomSpot) {
-    return this.pickMurmur(poseMurmurs[spot.preferPose] ?? spotMurmurs[spot.kind])
+    // 同一探头动作可用于隧道或猫砂盆，到位后的气泡沿用所点家具的台词。
+    return spot.line ?? this.pickMurmur(poseMurmurs[spot.preferPose] ?? spotMurmurs[spot.kind])
   }
 
   private enterSpotAction(spot: RoomSpot, stage: RoamStage) {
@@ -212,7 +294,7 @@ export class CatRoam {
     this.mode = spot.preferPose === 'play' ? 'selfPlay' : spot.preferPose
     this.face = spot.faceDir ?? 1
     this.elapsed = 0
-    this.duration = spot.preferPose === 'nap' || spot.preferPose === 'relax' ? 5600 : 5000
+    this.duration = spot.exit ? 2400 : spot.preferPose === 'nap' || spot.preferPose === 'relax' ? 5600 : 5000
     this.line = this.pickSpotMurmur(spot)
   }
 
@@ -220,6 +302,11 @@ export class CatRoam {
   goToSpot(spot: RoomSpot, stage: RoamStage, now: number) {
     this.heldUntil = 0
     this.last = now
+    if (this.activeSpot?.exit) {
+      // 隧道内连续点按只记录最后一个目的地，避免猫从管壁瞬移出来。
+      this.queuedSpot = this.activeSpot.id === spot.id ? undefined : spot
+      return
+    }
     if (this.activeSpot?.id === spot.id && (isSpotActionMode(this.mode) || this.mode === 'selfPlay')) {
       this.elapsed = 0
       this.duration = 5200
@@ -244,9 +331,9 @@ export class CatRoam {
     }
     // 快照当前地面位置，疾步小跑去目标位置或起跳点
     const p = this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : 1
-    const eased = ease(p)
-    const curX = this.mode === 'walk' ? mix(this.from, this.to, eased) : this.from
-    const curDepth = this.mode === 'walk' ? mix(this.depth, this.targetDepth, eased) : this.depth
+    const cur = this.mode === 'walk' ? this.walkAt(p, stage) : undefined
+    const curX = cur?.x ?? this.from
+    const curDepth = cur?.depth ?? this.depth
     this.activeSpot = undefined
     this.beginApproachSpot(spot, curX, curDepth, stage, true)
   }
@@ -258,10 +345,10 @@ export class CatRoam {
     const span = Math.max(40, stage.floorBottom - stage.floorTop)
     const ld = Math.max(0, Math.min(1, walkUp ? (spot.y - stage.floorTop) / span : (spot.launchDepth ?? 0.08)))
     const lx = clampX(walkUp ? spot.x : (spot.launchX ?? spot.x), stage, ld)
-    const dist = Math.hypot(lx - this.from, (ld - this.depth) * span)
+    const direct = Math.hypot(lx - this.from, (ld - this.depth) * span)
     this.pendingSpot = spot
     this.queuedSpot = undefined
-    if (dist < 18) {
+    if (direct < (stage.floorMap ? 2 : 18)) {
       this.from = lx; this.to = lx; this.depth = ld; this.targetDepth = ld
       if (walkUp) this.enterSpotAction(spot, stage)
       else this.startJumpUp(spot, stage)
@@ -270,6 +357,8 @@ export class CatRoam {
     this.mode = 'walk'
     this.to = lx
     this.targetDepth = ld
+    this.planWalk(stage)
+    const dist = this.route[this.route.length - 1].length
     this.elapsed = 0
     this.duration = eager
       ? Math.max(360, Math.min(1550, dist * 9 + 220))
@@ -288,19 +377,20 @@ export class CatRoam {
       legs.push({
         fromX: startX, fromY: startY, fromScale: startScale,
         toX: spot.midX, toY: spot.midY, toScale: midScale,
-        arcHeight: 46, duration: 540
+        toRise: spot.midRise, arcHeight: 46, duration: 540
       })
       legs.push({
         fromX: spot.midX, fromY: spot.midY, fromScale: midScale,
         toX: spot.x, toY: spot.y, toScale: spot.scale,
-        arcHeight: 42, duration: 520
+        fromRise: spot.midRise, toRise: spot.rise, arcHeight: 42, duration: 520
       })
     } else {
       const climb = Math.max(0, startY - spot.y)
       legs.push({
         fromX: startX, fromY: startY, fromScale: startScale,
         toX: spot.x, toY: spot.y, toScale: spot.scale,
-        arcHeight: Math.min(78, 46 + climb * 0.18),
+        // 吊床、软榻和窗台只有一段跳跃，也要把离地高度与地板移动分开插值。
+        toRise: spot.rise, arcHeight: Math.min(78, 46 + climb * 0.18),
         duration: 660
       })
     }
@@ -316,7 +406,7 @@ export class CatRoam {
   }
 
   private startJumpDown(spot: RoomSpot, stage: RoamStage, direct = false) {
-    const landDepth = Math.max(0.06, Math.min(0.42, spot.launchDepth ?? 0.14))
+    const landDepth = Math.max(0.06, Math.min(0.92, spot.launchDepth ?? 0.14))
     const landX = clampX(spot.launchX ?? spot.x, stage, landDepth)
     const landY = this.floorY(stage, landDepth)
     const landScale = depthScale(landDepth)
@@ -326,18 +416,18 @@ export class CatRoam {
       legs.push({
         fromX: spot.x, fromY: spot.y, fromScale: spot.scale,
         toX: spot.midX, toY: spot.midY, toScale: midScale,
-        arcHeight: 36, duration: 500
+        fromRise: spot.rise, toRise: spot.midRise, arcHeight: 36, duration: 500
       })
       legs.push({
         fromX: spot.midX, fromY: spot.midY, fromScale: midScale,
         toX: landX, toY: landY, toScale: landScale,
-        arcHeight: 40, duration: 520
+        fromRise: spot.midRise, arcHeight: 40, duration: 520
       })
     } else {
       legs.push({
         fromX: spot.x, fromY: spot.y, fromScale: spot.scale,
         toX: landX, toY: landY, toScale: landScale,
-        arcHeight: 44, duration: 600
+        fromRise: spot.rise, arcHeight: 44, duration: 600
       })
     }
     this.activeSpot = undefined
@@ -358,8 +448,9 @@ export class CatRoam {
     const free = stage.occupiedSpots
       ? elevated.filter(s => !stage.occupiedSpots!.has(s.id))
       : elevated
-    const pool = free.length ? free : elevated
-    const chosen = pool[this.spotCursor % pool.length]
+    // 全部占用时继续在地面活动，尤其不能让两只猫同时钻同一条隧道。
+    if (!free.length) return undefined
+    const chosen = free[this.spotCursor % free.length]
     this.spotCursor++
     return chosen
   }
@@ -381,8 +472,16 @@ export class CatRoam {
       if (live) {
         this.activeSpot = live
       } else if (this.activeSpot.approach === 'walk') {
+        // 收起隧道时留在管内当前脚点，仍响应途中已经点选的下一件家具。
+        const spot = this.activeSpot
+        if (spot.exit) {
+          const p = ease(this.elapsed / this.duration)
+          this.from = mix(spot.x, spot.exit.x, p)
+          this.depth = (mix(spot.y, spot.exit.y, p) - stage.floorTop) / (stage.floorBottom - stage.floorTop)
+        }
         this.activeSpot = undefined
-        this.startFloorWalk(stage)
+        if (this.queuedSpot) this.beginApproachSpot(this.queuedSpot, this.from, this.depth, stage, true)
+        else this.startFloorWalk(stage)
       } else {
         this.startJumpDown(this.activeSpot, stage, true)
       }
@@ -400,7 +499,7 @@ export class CatRoam {
         const landY = this.floorY(stage, this.landDepth)
         const leg = this.jumpLegs[0]
         if (leg) {
-          this.jumpLegs = [{ ...leg, toX: this.landX, toY: landY, toScale: depthScale(this.landDepth) }]
+          this.jumpLegs = [{ ...leg, toRise: 0, toX: this.landX, toY: landY, toScale: depthScale(this.landDepth) }]
         }
       }
     }
@@ -410,11 +509,21 @@ export class CatRoam {
     const dt = Math.max(0, now - Math.max(this.heldUntil, this.last))
     this.last = now
     this.syncSpotCoordinates(stage)
+    if (this.mode === 'walk' && this.route.length && this.routeKey !== stage.floorMap?.key) {
+      // 布置变化后从当前脚点重新绕行，不能沿旧路线穿过刚放下的家具。
+      const pos = this.walkAt(this.elapsed / this.duration, stage)
+      this.from = pos.x
+      this.depth = pos.depth
+      this.duration = Math.max(350, this.duration - this.elapsed)
+      this.elapsed = 0
+      this.route = []
+      if (this.pendingSpot) this.beginApproachSpot(this.pendingSpot, pos.x, pos.depth, stage, true)
+    }
     if (!paused) this.elapsed += dt
 
     if (this.elapsed >= this.duration) {
       if (this.mode === 'walk') {
-        this.stepOrigin += Math.abs(this.to - this.from) * STEP_RAD_PER_PX
+        this.stepOrigin += this.walkAt(1, stage).traveled * STEP_RAD_PER_PX
         this.from = this.to
         this.depth = this.targetDepth
         this.elapsed = 0
@@ -470,9 +579,19 @@ export class CatRoam {
             this.startFloorWalk(stage)
           }
         }
-      } else if (isSpotActionMode(this.mode)) {
+      } else if (isSpotActionMode(this.mode) || (this.mode === 'selfPlay' && !!this.activeSpot)) {
         this.elapsed = 0
-        if (this.activeSpot && this.activeSpot.approach !== 'walk') {
+        if (this.activeSpot?.exit) {
+          // 出口附近有可用的猫爬架时顺势攀爬，玩家点选和其他猫的占位优先。
+          const exit = this.activeSpot.exit
+          this.depth = (exit.y - stage.floorTop) / (stage.floorBottom - stage.floorTop)
+          this.from = clampX(exit.x, stage, this.depth)
+          const next = this.queuedSpot ?? stage.spots.find(s => s.kind === 'tree' && !stage.occupiedSpots?.has(s.id))
+          this.activeSpot = undefined
+          this.queuedSpot = undefined
+          if (next) this.beginApproachSpot(next, this.from, this.depth, stage, false)
+          else this.startFloorWalk(stage)
+        } else if (this.activeSpot && this.activeSpot.approach !== 'walk') {
           this.startJumpDown(this.activeSpot, stage)
         } else {
           this.activeSpot = undefined
@@ -491,8 +610,22 @@ export class CatRoam {
     const p = this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : 0
     const moving = !paused && now >= this.heldUntil
 
-    // 1) 家具/窗台专属互动姿态（栖息/打盹/喝水/干饭/跑轮/钻隧道/观星/香薰小憩）
-    if (isSpotActionMode(this.mode) && this.activeSpot) {
+    // 1) 家具/窗台专属互动姿态（涵盖全部 28 件家具：栖息/打盹/喝水/干饭/玩耍/钻隧道/磨爪/观星/小憩）
+    if ((isSpotActionMode(this.mode) || this.mode === 'selfPlay') && this.activeSpot) {
+      const exit = this.activeSpot.exit
+      if (exit) {
+        // 中间一段完全藏在隧道里，出口先探头再伸展；脚点沿两端开口的连线前进。
+        const t = ease(p)
+        const x = mix(this.activeSpot.x, exit.x, t), y = mix(this.activeSpot.y, exit.y, t)
+        const depth = (y - stage.floorTop) / (stage.floorBottom - stage.floorTop)
+        const stridePhase = this.stepOrigin + t * Math.PI * 6
+        return {
+          x, y, depth, scale: depthScale(depth) * (1 - 0.42 * Math.sin(p * Math.PI)),
+          face: -1, mode: 'peek', play: 0, playProp: this.playProp, lift: 0,
+          stridePhase, stride: moving ? Math.sin(stridePhase) : 0, hopPhase: 0, squash: 0,
+          spotId: this.activeSpot.id, spotProgress: p, line: moving && p > 0.82 ? this.line : ''
+        }
+      }
       const running = this.mode === 'run'
       const runPhase = this.stepOrigin + (running ? this.elapsed * 0.017 : 0)
       const isWalkSpot = this.activeSpot.approach === 'walk'
@@ -503,6 +636,7 @@ export class CatRoam {
       return {
         x,
         y: this.activeSpot.y,
+        rise: this.activeSpot.rise,
         depth,
         scale: this.activeSpot.scale,
         lift: running ? Math.abs(Math.sin(runPhase)) * 5 : 0,
@@ -515,7 +649,8 @@ export class CatRoam {
         play: (Math.sin(this.elapsed / 260) + 1) * 0.5,
         playProp: this.playProp,
         spotId: this.activeSpot.id,
-        line: moving && p < 0.78 ? this.line : ''
+        spotProgress: p,
+        line: moving && p < 0.82 ? this.line : ''
       }
     }
 
@@ -538,6 +673,8 @@ export class CatRoam {
       }
       return {
         x, y, depth: this.depth, scale, lift,
+        // 与腾空段共用同一插值，落地缓冲时保持脚面贴合。
+        rise: mix(leg.fromRise ?? 0, leg.toRise ?? 0, Math.max(0, Math.min(1, (p - .14) / .64))),
         stride: 0, stridePhase: this.stepOrigin, hopPhase: p, squash,
         face: this.face,
         mode: moving ? 'jump' : undefined,
@@ -549,25 +686,25 @@ export class CatRoam {
     }
 
     // 3) 全屏地板漫步 / 连跳 / 扑球追蝶
-    if (this.mode === 'walk') this.face = this.to >= this.from ? 1 : -1
+    const step = this.mode === 'walk' ? this.walkAt(p, stage) : undefined
+    if (step) this.face = step.face
     const mode = moving ? this.mode : undefined
-    const eased = ease(p)
-    const traveled = this.mode === 'walk' ? Math.abs(this.to - this.from) * eased : 0
+    const traveled = step?.traveled ?? 0
     const stridePhase = this.stepOrigin + traveled * STEP_RAD_PER_PX
     const stride = mode === 'walk' ? Math.sin(stridePhase) : 0
     const beat = mode === 'hop' ? (p * this.jumps) % 1 : 0
     const flight = Math.min(1, beat / 0.76)
     const squash = beat > 0.76 ? Math.sin((beat - 0.76) / 0.24 * Math.PI) * 0.12 : 0
     const play = mode === 'selfPlay' ? Math.sin(p * 2 * Math.PI) ** 2 : 0
-    const depth = Math.max(0, Math.min(1, mix(this.depth, this.targetDepth, eased)))
-    const x = clampX(mix(this.from, this.to, eased) + this.face * play * 10, stage, depth)
+    const depth = step?.depth ?? this.depth
+    const x = clampX((step?.x ?? this.from) + this.face * play * 10, stage, depth)
     const scale = depthScale(depth)
     const y = this.floorY(stage, depth)
 
     return {
       x, y, depth, scale,
       lift: 4 * flight * (1 - flight) * 28 + Math.abs(stride) * 2.2 + play * 5,
-      stride, stridePhase, hopPhase: beat, squash, face: this.face, mode, play,
+      travelDepth: step?.travelDepth, stride, stridePhase, hopPhase: beat, squash, face: this.face, mode, play,
       playProp: this.playProp,
       line: moving && p < 0.72 ? this.line : ''
     }
@@ -575,9 +712,11 @@ export class CatRoam {
 
   private startFloorWalk(stage?: RoamStage) {
     this.mode = 'walk'
+    this.elapsed = 0
     this.targetDepth = Math.random()
     this.to = this.destination(stage, this.targetDepth)
-    const dist = Math.abs(this.to - this.from)
+    this.planWalk(stage ?? DEFAULT_STAGE)
+    const dist = this.route[this.route.length - 1].length
     this.duration = Math.max(2200, Math.min(6000, dist * 16 + 750 + Math.random() * 850))
     this.line = ''
   }

@@ -5,7 +5,7 @@ import { key, type Level, type MergeEdge, type MoveResult, type Piece, type Poin
 import { breeds } from '../data/cats'
 import { levels } from '../data/levels'
 import { catFace } from './catArt'
-import { box, guideHand, heart, groupPath, icon, inside, kitten, label, oval, sparkle, spotlight, type Ctx, type Pose, type Rect } from './drawUtils'
+import { box, enableCrispSampling, guideHand, heart, groupPath, icon, inside, kitten, label, oval, sparkle, spotlight, type Ctx, type Pose, type Rect } from './drawUtils'
 import { enamel, raised, toolArt } from './storybook'
 import { macaron, theme as t } from './theme'
 
@@ -43,6 +43,13 @@ const settingsResumeBtn = {x:112,y:616,w:166,h:52}
 const number = (v: number) => String(v).padStart(2,'0')
 const zero = {x:0, y:0}
 const progress = (elapsed: number, duration: number) => Math.max(0, Math.min(1, elapsed / duration))
+
+function imageSize(img: HTMLImageElement | undefined): { w: number; h: number } | undefined {
+  if (!img) return undefined
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  return w > 0 && h > 0 ? { w, h } : undefined
+}
 
 // 拖起碎片弹性缩放弹出：0 -> +0.072 -> +0.045。
 function liftPop(elapsed: number) {
@@ -371,16 +378,20 @@ export class PuzzleScene {
         c.fillStyle='#FFFFFF'; c.fill(); c.restore()
       }
       c.save(); c.clip()
-      const img = this.image!
-      const w = this.level.cols*cellW, h = this.level.rows*cellH
-      const scale = Math.max(w/img.width,h/img.height)
-      // 单格只采样自己的纹理，多格沿外轮廓一次裁切，内部无缝。
-      const sx=(img.width-w/scale)/2, sy=(img.height-h/scale)/2
-      if (group.length === 1) {
-        const u=p.origX*cellW, v=p.origY*cellH
-        c.drawImage(img,sx+u/scale,sy+v/scale,cellW/scale,cellH/scale,u,v,cellW,cellH)
-      } else {
-        c.drawImage(img,sx,sy,w/scale,h/scale,0,0,w,h)
+      const img = this.image
+      const size = imageSize(img)
+      if (img && size) {
+        const w = this.level.cols*cellW, h = this.level.rows*cellH
+        const scale = Math.max(w/size.w,h/size.h)
+        enableCrispSampling(c)
+        // 单格只采样自己的纹理，多格沿外轮廓一次裁切，内部无缝。
+        const sx=(size.w-w/scale)/2, sy=(size.h-h/scale)/2
+        if (group.length === 1) {
+          const u=p.origX*cellW, v=p.origY*cellH
+          c.drawImage(img,sx+u/scale,sy+v/scale,cellW/scale,cellH/scale,u,v,cellW,cellH)
+        } else {
+          c.drawImage(img,sx,sy,w/scale,h/scale,0,0,w,h)
+        }
       }
       // 裁切内侧加宽清晰白边（裁半后可见约 2.3~3.2px 柔和白框，久看不累）。
       c.strokeStyle='#FFFFFF'
@@ -396,19 +407,23 @@ export class PuzzleScene {
   }
   private wholeImage(c: Ctx, x: number, y: number, w: number, h: number) {
     const img=this.image
-    if (!img) return
-    // 原图预览保留完整画幅，按素材实际宽高适配竖版比例。
-    const scale=Math.min(w/img.width,h/img.height)
-    const iw=img.width*scale, ih=img.height*scale
-    c.drawImage(img,x+(w-iw)/2,y+(h-ih)/2,iw,ih)
+    const size=imageSize(img)
+    if (!img || !size) return
+    // 原图预览保留完整画幅，按素材实际宽高适配竖版比例并对齐整数像素。
+    const scale=Math.min(w/size.w,h/size.h)
+    const iw=Math.round(size.w*scale), ih=Math.round(size.h*scale)
+    enableCrispSampling(c)
+    c.drawImage(img,Math.round(x+(w-iw)/2),Math.round(y+(h-ih)/2),iw,ih)
   }
   private coverImage(c: Ctx, x: number, y: number, w: number, h: number) {
     const img=this.image
-    if (!img) return
+    const size=imageSize(img)
+    if (!img || !size) return
     // 通关展示与庆祝卡片采用居中 cover 满幅铺满，确保零白边、零露底。
-    const scale=Math.max(w/img.width,h/img.height)
+    const scale=Math.max(w/size.w,h/size.h)
     const sw=w/scale, sh=h/scale
-    c.drawImage(img,(img.width-sw)/2,(img.height-sh)/2,sw,sh,x,y,w,h)
+    enableCrispSampling(c)
+    c.drawImage(img,(size.w-sw)/2,(size.h-sh)/2,sw,sh,Math.round(x),Math.round(y),Math.round(w),Math.round(h))
   }
   private drawSunburst(c: Ctx, cx: number, cy: number, radius: number, rays: number, rot: number, alpha: number) {
     if (alpha <= 0) return
@@ -449,7 +464,7 @@ export class PuzzleScene {
   }
   private drawBoard(c: Ctx, now: number) {
     const {x,y,w,h} = this.boardRect(), {cellW,cellH} = this.board
-    if (!this.image) {
+    if (!imageSize(this.image)) {
       // 图片回调前保留可辨认的马卡龙轻白棋盘底纹，加载失败可直接点画面重试。
       box(c,x,y,w,h,8,'rgba(255,253,250,.72)','#E5CDD8',1.2)
       for (let i=0;i<this.level.cols;i++) for (let j=0;j<this.level.rows;j++)
@@ -848,10 +863,11 @@ export class PuzzleScene {
     })
   }
   private framedPrint(c: Ctx, area: Rect) {
-    if (!this.image) return
+    const size=imageSize(this.image)
+    if (!this.image || !size) return
     // 原图预览采用干净圆角卡片展示，保留完整画幅无多余木框。
-    const scale=Math.min(area.w/this.image.width,area.h/this.image.height)
-    const w=this.image.width*scale, h=this.image.height*scale
+    const scale=Math.min(area.w/size.w,area.h/size.h)
+    const w=size.w*scale, h=size.h*scale
     const r={x:area.x+(area.w-w)/2,y:area.y+(area.h-h)/2,w,h}
     c.save()
     c.shadowColor='rgba(88,63,75,.24)'; c.shadowBlur=16; c.shadowOffsetY=6

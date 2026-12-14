@@ -8,7 +8,7 @@ import { GameApp } from '../src/game/gameApp'
 import type { Input } from '../src/platform/adapter'
 import * as art from '../src/render/catArt'
 import * as bubbles from '../src/render/catBubbles'
-import { CatHomeScene, clearTreehouseAssets, setTreehouseAsset, TREEHOUSE_ASSETS } from '../src/render/catHomeScene'
+import { CatHomeScene, clearTreehouseAssets, setTreehouseAsset } from '../src/render/catHomeScene'
 import { clearFurnitureAtlas } from '../src/render/roomArt'
 
 beforeEach(() => {
@@ -80,10 +80,10 @@ async function room(cats: Cat[], inventory: Save['inventory'] = {}, height = 844
     screen: () => ({ width: 390, height, dpr: 1, left: 0, top: 0, right: 390, bottom: height }),
     onInput(fn) { input = fn }, frame(fn) { frame = fn }, onShow() {}, onHide() {}, onResize() {},
     read: k => storage.get(k), write(k, v) { storage.set(k, v) },
-    // 模拟成功加载宽幅房间和 8×7 动画图集，确保使用原画对应的地板线。
+    // 模拟成功加载竖版 9:16 房间和 8×7 动画图集，确保使用原画对应的地板线。
     loadImage: async path => {
       const [width, h] = path.endsWith('-anim.png') ? [1280, 1120]
-        : path.includes('/room-') ? [1152, 720] : [540, 960]
+        : path.includes('/room-') ? [720, 1280] : [540, 960]
       return { width, height: h } as HTMLImageElement
     },
     play() {}, setMuted() {}, vibrate() {}, unlockAudio() {}, promptText: async () => undefined,
@@ -113,7 +113,7 @@ async function room(cats: Cat[], inventory: Save['inventory'] = {}, height = 844
   const restored = () => readSave(storage.get(saveKey), levels.length)
   await vi.advanceTimersByTimeAsync(0)
   step()
-  tapLabel('猫窝')
+  tapLabel('猫屋')
   await vi.advanceTimersByTimeAsync(0)
   step(240)
   tapLabel('1F · 生活层')
@@ -247,9 +247,10 @@ it.each([1, 2])('%i 只猫时点击头像，猫身对准屏幕中心并留在地
   g.focus(count - 1)
   const b = g.body(cats[count - 1].breed)
   expect(b.x).toBeCloseTo(195, 0)
-  expect(b.feet).toBeGreaterThanOrEqual(844 * .715)
-  expect(b.feet).toBeLessThan(844 * .96)
-  expect(Math.abs(b.y - 422), '猫身中心 y=' + b.y).toBeLessThanOrEqual(70 * b.scale)
+  // 头像召回时猫脚应留在环视房间的地板上，并高于快捷托盘。
+  expect(b.feet).toBeGreaterThanOrEqual(420)
+  expect(b.feet).toBeLessThanOrEqual(610)
+  expect(Math.abs(b.y - 455), '猫身中心 y=' + b.y).toBeLessThanOrEqual(75 * b.scale)
 })
 
 it.each([
@@ -415,19 +416,15 @@ it.each(['happy', 'emo', 'hungry', 'neutral', 'toast'] as const)('%s 气泡在�
   expect(points).toBeGreaterThan(0)
 })
 
-it.each([
-  { floor: 0, wall: .715, back: [.235, .705], front: [.075, .925] },
-  { floor: 1, wall: .722, back: [.245, .825], front: [.075, .925] },
-  { floor: 2, wall: .762, back: [.175, .715], front: [.075, .925] },
-  { floor: 3, wall: .715, back: [.205, .710], front: [.075, .925] }
-])('楼层 $floor 在缩小、放大和两端镜头下聚焦，落脚留在原画梯形内，按钮避开顶栏与左栏', f => {
+it.each([0, 1, 2, 3])('楼层 %i 拖动镜头后聚焦，落脚留在地板内，按钮避开顶栏与左栏', floor => {
   const h = 844
   const save = newSave()
   save.cats = [cat(60, 60)]
   save.tutorials.homeGuideDone = true
   const scene = new CatHomeScene(save, 0)
-  scene.enterFloor(f.floor, 0)
-  setTreehouseAsset(TREEHOUSE_ASSETS[f.floor + 1].id, { width: 1152, height: 720 } as HTMLImageElement)
+  scene.enterFloor(floor, 0)
+  // 加载当前楼层对应的图集，让聚焦测试覆盖实际贴图绘制。
+  setTreehouseAsset(floor < 2 ? 'room-surfaces' : 'room-upper-surfaces', { width: 1080, height: 1920 } as HTMLImageElement)
   const { ctx } = canvas()
   const cats = vi.spyOn(art, 'drawCat')
   const buttons = vi.spyOn(bubbles, 'drawQuickActionBtn')
@@ -443,12 +440,10 @@ it.each([
       const [,,, x, y, scale] = cats.mock.calls[0]
       expect(x).toBeCloseTo(195, 0)
       const feet = scene.screenToWorld({ x, y: y + 62 * scale }, h)
-      const d = (feet.y / h - f.wall) / (.96 - f.wall)
-      expect(d).toBeGreaterThanOrEqual(0)
-      expect(d).toBeLessThanOrEqual(1)
-      const nx = feet.x / scene.roomWidth(h)
-      expect(nx).toBeGreaterThan(f.back[0] + d * (f.front[0] - f.back[0]))
-      expect(nx).toBeLessThan(f.back[1] + d * (f.front[1] - f.back[1]))
+      expect(feet.y).toBeGreaterThan(420)
+      expect(feet.y).toBeLessThan(640)
+      expect(feet.x).toBeGreaterThan(80)
+      expect(feet.x).toBeLessThan(310)
       expect(buttons.mock.calls).toHaveLength(2)
       for (const [, r, kind] of buttons.mock.calls) {
         expect(r.x).toBeGreaterThan(66)

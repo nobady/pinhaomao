@@ -1,5 +1,5 @@
 import { lookupAtlasWearableAnchor } from '../data/catAnchors'
-import { breeds, getItemInteraction } from '../data/cats'
+import { breeds, getFurnitureInteraction, getItemInteraction } from '../data/cats'
 import type { Breed, Cat } from '../core/types'
 import { drawExtendedItemArt, drawItemInteractionFx, drawStyledCape } from './catItemFx'
 import { box, icon, oval, sparkle, type Ctx } from './drawUtils'
@@ -61,7 +61,7 @@ const OUTFIT_BREEDS: readonly Breed[] = ['orange', 'ragdoll', 'calico', 'tuxedo'
 
 /**
  * 整猫一体绘制的 12 动作（56 帧 8×7）专属换装皮肤表（5 大套装 × 6 品种 = 30 套，共 1,680 帧）：
- * - 草莓披风 6 套放本地 cathome 分包（cats/sub/）；
+ * - 草莓披风 6 套放本地 catoutfits 分包（cats/sub/）；
  * - 樱花披肩 / 小蜜蜂背包 / 星空小翅膀 / 日系包脸毛绒兔耳头套 24 套放远端按需加载目录（cats/outfits/），
  *   Web 端直读 public/cats/outfits/，抖音端通过 TT_CDN_BASE_URL 远端按需拉取，严守 20MB 本地总包红线。
  */
@@ -92,7 +92,7 @@ export type WearableAtlasId = 'w1' | 'w2' | 'w3' | 'ws'
 export const WEARABLE_ATLAS_ASSETS: ReadonlyArray<{ id: WearableAtlasId; path: string }> = [
   { id: 'w1', path: 'cats/sub/wearables-1.png' },
   { id: 'w2', path: 'cats/sub/wearables-2.png' },
-  { id: 'w3', path: 'cats/sub/furniture-atlas-6.png' },
+  { id: 'w3', path: 'cats/sub/wearable-mats.png' },
   { id: 'ws', path: 'cats/sub/wearables-side.png' }
 ]
 const wearableAtlases = new Map<WearableAtlasId, HTMLImageElement>()
@@ -182,7 +182,9 @@ export function getWearableAtlas(id: WearableAtlasId): HTMLImageElement | undefi
   if (!img) return undefined
   const w = img.naturalWidth || img.width || 0
   const h = img.naturalHeight || img.height || 0
-  const minDim = id === 'w3' ? 360 : 480
+  // 两款坐垫独立保留原图集的第一行。
+  if (id === 'w3') return w === 360 && h === 180 ? img : undefined
+  const minDim = 480
   return w >= minDim && h >= minDim && Math.abs(w / h - 1) < 0.08 ? img : undefined
 }
 export function clearWearableAtlases() {
@@ -702,9 +704,12 @@ export interface BodyPose {
   squash: number
   lift: number
   mode?: QuadrupedMode
+  travelDepth?: number
   stridePhase?: number
   hopPhase?: number
   play?: number
+  spotId?: string
+  spotProgress?: number
 }
 
 export function isQuadrupedPose(motion?: CatMotion, roam?: BodyPose): boolean {
@@ -828,6 +833,22 @@ export const ANIM_WEARABLE_ANCHORS: Readonly<Record<CatAnimAction, readonly Wear
   roll: ANCHOR_ROLL
 }
 
+const ANIM_ACTION_ORDER: readonly CatAnimAction[] = [
+  'idle', 'sit', 'sleep', 'eat', 'happy', 'drink', 'meow', 'purr', 'walk', 'play', 'climb', 'roll'
+]
+
+function slotToAnimFrame(slot: number): { action: CatAnimAction; frame: number; sideFacing: boolean } {
+  const clamped = Math.max(0, Math.min(55, Math.floor(slot)))
+  for (const action of ANIM_ACTION_ORDER) {
+    const spec = CAT_ANIM_LAYOUT[action]
+    if (clamped >= spec.start && clamped < spec.start + spec.frames) {
+      const sideFacing = action === 'walk' || action === 'eat' || action === 'drink' || action === 'play' || action === 'climb' || action === 'roll'
+      return { action, frame: clamped - spec.start, sideFacing }
+    }
+  }
+  return { action: 'sit', frame: 0, sideFacing: false }
+}
+
 export function resolveCatAnimFrame(
   now: number,
   motion?: CatMotion,
@@ -880,6 +901,14 @@ export function resolveCatAnimFrame(
     const hop = Math.max(0, Math.min(0.999, roam?.hopPhase ?? 0))
     return { action: 'climb', frame: Math.floor(hop * spec.frames), sideFacing: true }
   }
+  // 2.5) 28 件猫屋家具猫咪专属逐帧动作（精准编排 56 帧中的独立动作序列，家具不动、全靠猫咪演绎）
+  const furnFx = roam?.spotId && mode ? getFurnitureInteraction(roam.spotId) : undefined
+  if (furnFx) {
+    const fp = Math.max(0, Math.min(1, roam?.spotProgress ?? 0))
+    const seq = fp < 0.58 ? furnFx.primaryFrames : furnFx.finishFrames
+    const idx = now <= 0 ? 0 : Math.floor((now * 0.001) * furnFx.fps) % seq.length
+    return slotToAnimFrame(seq[(idx + seq.length) % seq.length])
+  }
   if (mode === 'selfPlay' || mode === 'peek') return pickLoop('play', mode === 'peek' ? 0.9 : 1.0)
   if (mode === 'roll') return pickLoop('roll', 0.92)
   if (mode === 'drink') return pickLoop('drink', 0.95)
@@ -909,7 +938,14 @@ export function catBodyPose(now: number, motion?: CatMotion, age = 0, roam?: Bod
 
   let dx = 0
   let motionLift = 0
+  let extraSquash = 0
+  let rot = 0
   let faceSign = quad ? (roam?.face ?? 1) : 1
+
+  const furnFx = !motion && roam?.spotId && roam.mode &&
+    roam.mode !== 'walk' && roam.mode !== 'jump' && roam.mode !== 'hop' && roam.mode !== 'climb'
+    ? getFurnitureInteraction(roam.spotId)
+    : undefined
 
   if (fx) {
     if (fx.moveStyle === 'dash') {
@@ -925,6 +961,170 @@ export function catBodyPose(now: number, motion?: CatMotion, age = 0, roam?: Bod
       motionLift = Math.abs(Math.sin(p * Math.PI * 3)) * 16
     } else if (fx.moveStyle === 'sway') {
       dx = Math.sin(p * Math.PI * 4) * 5
+    }
+  } else if (furnFx) {
+    const dir = (roam?.face ?? 1) >= 0 ? 1 : -1
+    const fp = Math.max(0, Math.min(1, roam?.spotProgress ?? 0))
+    faceSign = dir
+    switch (furnFx.choreography) {
+      case 'scratch': {
+        // 直立扒柱磨爪（前半段仰身高频抓挠，后半段压低舒展大懒腰）
+        if (fp < 0.58) {
+          const w = Math.abs(Math.sin(now / 72))
+          dx = Math.sin(now / 58) * 2.2
+          motionLift = 6 + w * 9
+          extraSquash = -0.06 - w * 0.05
+          rot = -0.32 - w * 0.06
+        } else {
+          const st = Math.sin(now / 280)
+          extraSquash = 0.05 + st * 0.03
+          rot = 0.14
+        }
+        break
+      }
+      case 'batHigh': {
+        // 蓄力后纵身向上高拍悬挂毛球/流苏/藤蔓
+        const leap = Math.max(0, Math.sin(now / 210))
+        dx = Math.sin(now / 260) * 7
+        motionLift = leap * leap * 30
+        extraSquash = leap > 0.45 ? -0.06 : 0.05
+        rot = leap > 0.35 ? -0.26 * leap : 0.08
+        break
+      }
+      case 'pounce': {
+        // 面向玩具做蓄力前扑再退回，保持在玩具一侧不踏上玩具本体
+        const pounce = Math.max(0, Math.sin(now / 220))
+        dx = dir * (pounce * 14 - 4)
+        motionLift = Math.sin(pounce * Math.PI) * 14
+        rot = pounce > 0.3 ? 0.14 * pounce : -0.06
+        break
+      }
+      case 'tunnelDash': {
+        // 压低身躯从隧道口向外探出再缩回
+        const peek = (Math.sin(now / 340) + 1) * 0.5
+        dx = dir * peek * 12
+        motionLift = Math.sin(peek * Math.PI) * 4
+        extraSquash = 0.07
+        rot = peek * 0.10
+        break
+      }
+      case 'wallHop': {
+        // 在壁挂跳台间轻盈左右凌空连跳
+        const hop = Math.abs(Math.sin(now / 230))
+        dx = Math.sin(now / 460) * 14
+        motionLift = hop * 18
+        rot = -0.14 * hop
+        break
+      }
+      case 'sweep': {
+        // 站在扫帚前开阔地板左右轻捷横跳拍打（小幅位移不叠回后排家具）
+        const sw = Math.sin(now / 195)
+        dx = sw * 10
+        motionLift = Math.abs(Math.sin(now / 130)) * 10
+        rot = sw * 0.16
+        break
+      }
+      case 'dig': {
+        // 低头前倾快节奏刨猫砂
+        const dig = Math.sin(now / 88)
+        dx = dig * 5
+        motionLift = Math.abs(dig) * 4.5
+        extraSquash = dig * 0.05
+        rot = 0.20 + dig * 0.09
+        break
+      }
+      case 'tiptoe': {
+        // 踮脚拉长身子向上嗅探货架/扒看木箱
+        const stretch = Math.max(0, Math.sin(now / 360))
+        motionLift = 3 + stretch * 12
+        extraSquash = -0.05 - stretch * 0.06
+        rot = -0.24 - stretch * 0.10
+        break
+      }
+      case 'knead': {
+        // 门垫上节奏踩奶压爪
+        const kn = Math.sin(now / 180)
+        dx = Math.sin(now / 360) * 4
+        extraSquash = 0.04 + kn * 0.065
+        rot = 0.10 + kn * 0.06
+        break
+      }
+      case 'lap': {
+        // 低头伸舌轻舔流动饮水
+        const dip = Math.max(0, Math.sin(now / 210))
+        dx = dir * dip * 4
+        extraSquash = dip * 0.055
+        rot = 0.18 + dip * 0.10
+        break
+      }
+      case 'chomp': {
+        // 埋头欢快咔嚓干饭/啃猫草/偷吃点心
+        const ch = Math.sin(now / 155)
+        motionLift = Math.abs(ch) * 4.5
+        extraSquash = ch * 0.045
+        rot = fp < 0.58 ? 0.15 + ch * 0.06 : -0.08 * Math.abs(ch)
+        break
+      }
+      case 'climbPerch': {
+        // 高台大王昂首欢呼弹跳
+        const hop = Math.max(0, Math.sin(now / 380))
+        motionLift = Math.pow(hop, 3) * 14
+        rot = -0.14 * hop
+        break
+      }
+      case 'peekGaze': {
+        // 昂头前倾凑近望远镜目镜观星
+        const peek = Math.max(0, Math.sin(now / 350))
+        dx = dir * Math.sin(now / 420) * 5
+        motionLift = 3 + Math.pow(peek, 3) * 11
+        extraSquash = -0.04 - peek * 0.04
+        rot = -0.26 - peek * 0.07
+        break
+      }
+      case 'sniffBloom': {
+        // 随花架高低逐层抬头闻花香
+        const rise = (Math.sin(now / 480) + 1) * 0.5
+        dx = Math.sin(now / 520) * 6
+        motionLift = rise * 9
+        rot = -0.10 - rise * 0.16
+        break
+      }
+      case 'roll': {
+        // 云朵地毯上四爪朝天左右翻滚摇摆
+        const rl = Math.sin(now / 260)
+        dx = rl * 15
+        motionLift = Math.abs(rl) * 5
+        rot = rl * 0.22
+        break
+      }
+      case 'hammockSwing': {
+        // 吊床中随轻风柔和摇晃打盹
+        const sw = Math.sin(now / 920)
+        extraSquash = sw * 0.025
+        rot = sw * 0.08
+        break
+      }
+      case 'burrow': {
+        // 缩进暖窝舒展小拱背
+        dx = Math.sin(now / 720) * 2.5
+        extraSquash = 0.04
+        break
+      }
+      case 'gazeUp': {
+        // 仰头眯眼凝望吊灯
+        const bob = Math.sin(now / 540)
+        rot = -0.22 - bob * 0.05
+        extraSquash = -0.03
+        break
+      }
+      case 'warmBask':
+      case 'teaSit':
+      case 'curlNap': {
+        const sw = Math.sin(now / 680)
+        dx = sw * 2.4
+        rot = sw * 0.05
+        break
+      }
     }
   } else if (motion === 'roll') {
     dx = Math.sin(p * Math.PI * 3) * 10
@@ -945,12 +1145,14 @@ export function catBodyPose(now: number, motion?: CatMotion, age = 0, roam?: Bod
   }
 
   const droop = motion === 'hungry' ? 0.045 : 0
-  const sx = faceSign * (1 - breath * .35 + squash + droop * 0.6)
+  const totalSquash = squash + extraSquash
+  const sx = faceSign * (1 - breath * .35 + totalSquash + droop * 0.6)
   return {
     dx,
     lift: motionLift + (roam?.lift ?? 0),
     sx,
-    sy: 1 + breath - squash - droop,
+    sy: 1 + breath - totalSquash - droop,
+    rot,
     quad
   }
 }
@@ -1812,11 +2014,13 @@ export function drawCat(
     }
   }
 
-  // 以脚掌基线 y=62 为呼吸与 Q 弹形变支点；食物和玩具留在房间坐标里。
+  // 以脚掌基线 y=62 为呼吸、倾角与 Q 弹形变支点；食物和玩具留在房间坐标里。
   c.save()
   const body = catBodyPose(now, motion, age, roam, item), stride = roam?.stride ?? 0
   c.translate(body.dx, 62 - body.lift)
-  c.scale(body.sx, body.sy); c.translate(0, -62)
+  c.scale(body.sx, body.sy)
+  if (Math.abs(body.rot) > 0.0005) c.rotate(body.rot)
+  c.translate(0, -62)
 
   if (animAtlas) {
     drawAnimCatBody(c, animAtlas, equipped, now, motion, age, roam, item, outfitSkin?.bakedSlot, profile.id, outfitSkin?.spec.id ?? profile.id)

@@ -1,3 +1,4 @@
+import { levelIdByPicture } from '../data/levels'
 import { checkInRewards } from './checkIn'
 import { freshStamina, MAX_HEARTS } from './stamina'
 import { freshUnlockAll, UNLOCK_ALL_REQUIRED_ADS } from './unlockAll'
@@ -8,13 +9,27 @@ import type { Level, LevelStars, RoomPos, Save } from './types'
 
 export const saveKey = 'pinhaomao.save.v1'
 export const newSave = (today = todayKey()): Save => ({
-  daily: freshDaily(today), stamina: freshStamina(), checkIn: { claimedDays: 0, lastDate: null },
+  levelOrderVersion: 2, daily: freshDaily(today), stamina: freshStamina(), checkIn: { claimedDays: 0, lastDate: null },
   unlockAll: freshUnlockAll(),
   tutorials: { puzzleDone: false, hintIntroDone: false, homeGuideDone: false },
   coins: 0, room: {}, floorRooms: [{}, {}, {}, {}], inventory: {}, cats: [], unlockedLevel: 1, completedLevels: [], hintsLeft: 3, magnetsLeft: 1,
   muted: false, musicMuted: false, sfxMuted: false
 })
 const counter = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
+
+// 冻结下架当时的原价，避免以后调整新家具售价影响老玩家退款。
+const legacyFurniturePrices: Record<string, number> = {
+  樱花墙纸: 40, 星空墙纸: 55, 向日葵毯: 35, 彩虹编织毯: 50, 木质猫爬架: 65,
+  暖阳吊篮: 75, 花架绿植: 40, 彩旗吊灯: 45, 云朵猫窝: 55, 草莓软垫窝: 50,
+  吐司猫窝: 45, 编织吊床: 70, 原木猫爬架: 80, 猫爪喂食柜: 60, 甜品小吧台: 75,
+  原木小书架: 65, 猫抓板沙发: 55, 毛线球花篮: 40, 猫爪圆地毯: 45, 草莓猫爪毯: 45,
+  陶土小盆栽: 30, 垂吊绿萝架: 45, 墙面小搁板: 40, 猫爪小挂钟: 50, 观星望远镜: 75,
+  暖黄星星灯: 50, 软糯抱枕堆: 45, 立式逗猫棒架: 55, 陶瓷食盆: 40, 猫咪小水碗: 35,
+  小门花环: 35, 自动饮水机: 50, 猫粮收纳推车: 65, 玄关暖光立灯: 45, 猫咪食谱挂画: 38,
+  原木猫咪跑轮: 75, 毛绒钻钻隧道: 50, 墙面猫咪跳板: 55, 彩球氛围落地灯: 45, 香薰床头小几: 50,
+  月亮暖光小夜灯: 48, 羽毛捕梦网: 42, 助眠留声机柜: 65, 观星小茶几: 55, 星月手绘挂毯: 48,
+  星球玻璃夜灯: 52, 多肉星空花盆: 40, 星月云朵地毯: 50, 星象地球仪柜: 68,
+}
 
 export function readSave(raw: string | undefined, total: number, today = todayKey()): Save {
   const save = newSave(today)
@@ -51,8 +66,11 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
     save.musicMuted = typeof data.musicMuted === 'boolean' ? data.musicMuted : legacyMuted
     save.sfxMuted = typeof data.sfxMuted === 'boolean' ? data.sfxMuted : legacyMuted
     save.muted = save.musicMuted && save.sfxMuted
+    // 无版本号的旧档最多有 184 关，先用当时的编号修复进度，再映射到同一幅画。
+    const legacyOrder = data.levelOrderVersion === undefined
+    const savedTotal = legacyOrder ? Math.min(total, 184) : total
     if (Array.isArray(data.completedLevels)) {
-      save.completedLevels = [...new Set<number>(data.completedLevels.filter((n: unknown) => counter(n) && n >= 1 && n <= total))]
+      save.completedLevels = [...new Set<number>(data.completedLevels.filter((n: unknown) => counter(n) && n >= 1 && n <= savedTotal))]
     }
     // 老档只根据实际通关记录推断拼图教学；猫窝指引独立，未看过即可补看。
     const flags = data.tutorials
@@ -62,38 +80,56 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
     // 连续首通自动补齐解锁进度（兼容旧档 1–10 满关升至 11），但不因 24h 限时全解跳关而永久解锁中间未玩关卡。
     const completedSet = new Set(save.completedLevels)
     let contiguousUnlocked = 1
-    while (completedSet.has(contiguousUnlocked) && contiguousUnlocked < total) contiguousUnlocked++
+    while (completedSet.has(contiguousUnlocked) && contiguousUnlocked < savedTotal) contiguousUnlocked++
     const rawUnlocked = counter(data.unlockedLevel) ? data.unlockedLevel : Math.max(1, ...save.completedLevels.map(n => n + 1))
-    save.unlockedLevel = Math.min(total, Math.max(1, rawUnlocked, contiguousUnlocked))
+    save.unlockedLevel = Math.min(savedTotal, Math.max(1, rawUnlocked, contiguousUnlocked))
+    if (legacyOrder) {
+      // 新插入的画可在原解锁线以内补玩；只有旧版确实完成的画才进入图鉴。
+      save.completedLevels = save.completedLevels
+        .map(id => levelIdByPicture.get(id))
+        .filter((id): id is number => id !== undefined && id <= total)
+      const mappedUnlocked = levelIdByPicture.get(save.unlockedLevel) ?? save.unlockedLevel
+      save.unlockedLevel = Math.min(total, Math.max(1, mappedUnlocked))
+    }
     if (data.inventory && typeof data.inventory === 'object' && !Array.isArray(data.inventory)) {
       save.inventory = Object.fromEntries(Object.entries(data.inventory).filter(([, n]) => counter(n))) as Record<string, number>
     }
+    // room 曾是首层镜像，同一永久家具也能出现在多层；摆放记录只补足一份缺失库存。
+    const oldFloors = Array.isArray(data.floorRooms) ? data.floorRooms.slice(0, 4) : []
+    const placed = new Set([data.room, ...oldFloors].flatMap(room =>
+      room && typeof room === 'object' && !Array.isArray(room) ? Object.values(room) : []))
+    for (const [name, price] of Object.entries(legacyFurniturePrices)) {
+      const qty = Math.max(save.inventory[name] ?? 0, placed.has(name) ? 1 : 0)
+      save.coins = Math.min(Number.MAX_SAFE_INTEGER, save.coins + qty * price)
+      delete save.inventory[name]
+    }
     // 旧档保留空房间；非法槽位、错类及背包里没有的物品逐项忽略。
-    const sanitizeRoom = (rawRoom: unknown) => {
+    const sanitizeRoom = (rawRoom: unknown, floor: number) => {
       const cleaned: Save['room'] = {}
       if (!rawRoom || typeof rawRoom !== 'object') return cleaned
       const src = rawRoom as Record<string, unknown>
       for (const slot of ROOM_SLOTS) {
         const val = src[slot]
         const item = typeof val === 'string' ? findItem(val) : undefined
-        if (item?.kind === 'room' && item.slot === slot && save.inventory[item.name] > 0) cleaned[slot] = item.name
+        if (item?.kind === 'room' && item.floor === floor && item.slot === slot && save.inventory[item.name] > 0) cleaned[slot] = item.name
       }
       return cleaned
     }
-    const legacyRoom = sanitizeRoom(data.room)
+    const legacyRoom = sanitizeRoom(data.room, 0)
     if (Array.isArray(data.floorRooms) && data.floorRooms.length > 0) {
-      save.floorRooms = data.floorRooms.slice(0, breeds.length).map(sanitizeRoom)
+      save.floorRooms = oldFloors.map(sanitizeRoom)
     } else {
       save.floorRooms = [legacyRoom]
     }
     save.room = save.floorRooms[0]
     if (Array.isArray(data.floorRoomPos) && data.floorRoomPos.length > 0) {
-      save.floorRoomPos = data.floorRoomPos.slice(0, breeds.length).map((rawPos: unknown) => {
+      save.floorRoomPos = data.floorRoomPos.slice(0, 4).map((rawPos: unknown, floor: number) => {
         const cleaned: Partial<Record<(typeof ROOM_SLOTS)[number], RoomPos>> = {}
         if (!rawPos || typeof rawPos !== 'object') return cleaned
         const src = rawPos as Record<string, unknown>
         for (const slot of ROOM_SLOTS) {
-          if (slot === 'wallpaper') continue
+          // 清空已撤下家具的旧位置，同槽新家具只保留有效记录。
+          if (!save.floorRooms[floor]?.[slot]) continue
           const p = src[slot] as { nx?: unknown; ny?: unknown; rot?: unknown; flip?: unknown } | undefined
           if (p && typeof p.nx === 'number' && typeof p.ny === 'number' && Number.isFinite(p.nx) && Number.isFinite(p.ny)) {
             const next: RoomPos = {

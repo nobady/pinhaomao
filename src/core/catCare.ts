@@ -55,7 +55,6 @@ export function normalizeRoomRot(deg: number): number {
 }
 
 export function setFloorRoomPos(save: Save, floorIndex: number, slot: RoomSlot, pos: RoomPos): boolean {
-  if (slot === 'wallpaper') return false
   if (!Number.isFinite(pos.nx) || !Number.isFinite(pos.ny)) return false
   const target = floorRoomPositions(save, floorIndex)
   const clamp = (v: number, lo: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)) * 10000) / 10000
@@ -134,9 +133,10 @@ export function playWithCat(save: Save, name: string) {
   const cat = currentCat(save)
   if (cat && findItem(name)?.kind === 'toy' && save.inventory[name] > 0) return care(cat, 16)
 }
+// 入口统一校验楼层，防止跨层摆放占用同名槽位。
 export function toggleFloorRoom(save: Save, floorIndex: number, name: string) {
   const item = findItem(name)
-  if (!item || item.kind !== 'room' || !(save.inventory[name] > 0)) return false
+  if (!item || item.kind !== 'room' || item.floor !== floorIndex || !(save.inventory[name] > 0)) return false
   const target = floorRoom(save, floorIndex)
   if (target[item.slot] === name) delete target[item.slot]
   else target[item.slot] = name
@@ -145,11 +145,11 @@ export function toggleFloorRoom(save: Save, floorIndex: number, name: string) {
 }
 export function placeFloorRoom(save: Save, floorIndex: number, name: string, pos?: RoomPos): boolean {
   const item = findItem(name)
-  if (!item || item.kind !== 'room' || !(save.inventory[name] > 0)) return false
+  if (!item || item.kind !== 'room' || item.floor !== floorIndex || !(save.inventory[name] > 0)) return false
   const target = floorRoom(save, floorIndex)
   target[item.slot] = name
   save.room = save.floorRooms[0]
-  if (pos && item.slot !== 'wallpaper') {
+  if (pos) {
     setFloorRoomPos(save, floorIndex, item.slot, pos)
   }
   return true
