@@ -261,6 +261,19 @@ export function createWebAdapter(): PlatformAdapter {
         } catch { finish(false) }
       })
     },
+    async loadFont(src) {
+      try {
+        // 内嵌浏览器可能只提供部分字体 API，注册完成前继续使用系统字体。
+        if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !document.fonts) return undefined
+        const face = new FontFace('PinhaomaoRound', `url(${src})`)
+        await face.load()
+        document.fonts.add(face)
+        return 'PinhaomaoRound'
+      } catch {
+        // 加载失败或页面不允许注册字体时，不中断游戏启动。
+        return undefined
+      }
+    },
     loadImage(src) {
       return new Promise((resolve, reject) => {
         // Web 端与本地预览无独立 cards/ 静态目录，自动复用本地 puzzles/ 原画路径。

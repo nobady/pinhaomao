@@ -38,8 +38,9 @@ export function paper(c: Ctx, bounds: Rect, height: number, now: number) {
 
 export function oakFrame(c: Ctx, r: Rect) {
   const {x,y,w,h}=r
-  c.save(); c.shadowColor='rgba(92,54,25,.26)'; c.shadowBlur=6; c.shadowOffsetY=3
-  box(c,x-7,y-7,w+14,h+14,10,'#A26B44'); c.restore()
+  // 保持与其他绘本卡片相同的偏移底影，小游戏不需要原生模糊支持。
+  box(c,x-8,y-4,w+16,h+15,11,'rgba(92,54,25,.26)')
+  box(c,x-7,y-7,w+14,h+14,10,'#A26B44')
   box(c,x-7,y-7,w+14,h+14,10,enamel(c,y-7,h+14,'#EDC28A','#BD8051'),'#97603F',1.3)
   box(c,x-5.5,y-5.5,w+11,h+11,8.5,'','#FFF0C4',1.2)
   // 顺木纹压进细线，只在窄边上落笔，给插画留下完整的视觉中心。

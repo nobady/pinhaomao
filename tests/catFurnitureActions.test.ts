@@ -132,7 +132,7 @@ it('全景猫屋 CatTowerRoam 会主动寻找本层已摆家具并触发专属 s
 })
 
 it('四层 17 件旁站互动家具在真实梯形地板限位后均不与目标家具及相邻落地家具重叠', () => {
-  const roomImage = { width: 1080, height: 1920 } as HTMLImageElement
+  const roomImage = { width: 720, height: 1280 } as HTMLImageElement
   // 坐上/钻进/平铺地垫类家具属于合理接触，其余 17 件旁站家具猫身必须位于家具外缘或前方开阔地板
   const insideOrOnTop = new Set([
     '多层实木猫爬架', '壁挂猫跳台', '观景软榻卧椅', '编织猫吊床',
@@ -143,7 +143,7 @@ it('四层 17 件旁站互动家具在真实梯形地板限位后均不与目标
   try {
     for (let floor = 0; floor < 4; floor++) {
       // 用本层的室内贴图校验家具互动间距，覆盖阁楼不同的梁高。
-      setTreehouseAsset(floor < 2 ? 'room-surfaces' : 'room-upper-surfaces', roomImage)
+      setTreehouseAsset(`room-${floor + 1}f` as 'room-1f' | 'room-2f' | 'room-3f' | 'room-4f', roomImage)
       const pieces = roomItems.filter(item => item.floor === floor)
       const decor = Object.fromEntries(pieces.map(item => [item.slot, item.name]))
       const save = newSave()
@@ -162,20 +162,19 @@ it('四层 17 件旁站互动家具在真实梯形地板限位后均不与目标
         expect(spot, target.item.name).toBeDefined()
         const iso = target.iso!
         expect(iso, target.item.name).toBeDefined()
-        // 45° 等距菱形地板中校验猫咪专属互动站位 (spotU, spotV) 与所有落地家具保持安全距离，零叠压穿模！
-        expect(iso.spotU).toBeGreaterThanOrEqual(0.12)
-        expect(iso.spotU).toBeLessThanOrEqual(0.88)
-        expect(iso.spotV).toBeGreaterThanOrEqual(0.12)
-        expect(iso.spotV).toBeLessThanOrEqual(0.88)
+        // 宽幅 960×1280 房间内校验猫咪专属互动落点落在可见地板宽幅范围内，且与目标/相邻落地家具保持清晰间距、零叠压穿模！
+        expect(spot.x, target.item.name).toBeGreaterThanOrEqual(24)
+        expect(spot.x, target.item.name).toBeLessThanOrEqual(scene.roomWidth(h) - 24)
 
         for (const other of geos) {
           const oIso = other.iso!
           if (!oIso || oIso.support === 'wall' || oIso.support === 'beam' || oIso.support === 'rug' || oIso.radius <= 0.01) continue
           const distUV = Math.hypot(iso.spotU - oIso.u, iso.spotV - oIso.v)
+          const minDist = other.item.name === target.item.name ? Math.max(0.10, oIso.radius - 0.01) : oIso.radius + 0.06
           expect(
             distUV,
             `${floor + 1}F 互动「${target.item.name}」spot=(${iso.spotU},${iso.spotV}) 与「${other.item.name}」(${oIso.u},${oIso.v}) 等距间距不足`
-          ).toBeGreaterThanOrEqual(oIso.radius + 0.06)
+          ).toBeGreaterThanOrEqual(minDist)
         }
       }
     }

@@ -83,23 +83,29 @@ export function worldToIso(diamond: IsoDiamond, x: number, y: number, roomW: num
   return { u, v }
 }
 
-/** 给定屏幕水平坐标范围（在等距菱形内部），计算某深度 d = (u+v)/2 下的合法 X 边界（供现有 CatRoam 无缝复用！）。 */
+/** 给定归一化垂直深度 d ∈ [0..1]，沿 45° 透视地板四边形四条真实边求水平扫描线交点（兼容非对称透视地板，绝不把靠墙角落互动点挤回中线）。 */
 export function isoBoundsAtDepth(diamond: IsoDiamond, depth: number, roomW: number, h: number, margin = 0.08): { minX: number; maxX: number; y: number } {
   const d = Math.max(0.05, Math.min(0.95, depth))
-  // 沿 u + v = 2d 线段求合法段：[max(m, 2d - (1-m)), min(1-m, 2d - m)]
-  const s = 2 * d
-  const uMin = Math.max(margin, s - (1 - margin))
-  const uMax = Math.min(1 - margin, s - margin)
-  if (uMin >= uMax) {
-    const mid = isoToWorld(diamond, d, d, roomW, h)
-    return { minX: Math.round(mid.x), maxX: Math.round(mid.x), y: mid.y }
+  const yNorm = diamond.top.y + d * (diamond.bottom.y - diamond.top.y)
+  const interpX = (a: Point, b: Point) => {
+    const dy = b.y - a.y
+    if (Math.abs(dy) < 1e-6) return (a.x + b.x) * 0.5
+    const t = Math.max(0, Math.min(1, (yNorm - a.y) / dy))
+    return a.x + (b.x - a.x) * t
   }
-  const pA = isoToWorld(diamond, uMin, s - uMin, roomW, h)
-  const pB = isoToWorld(diamond, uMax, s - uMax, roomW, h)
+  const leftNormX = yNorm <= diamond.left.y
+    ? interpX(diamond.top, diamond.left)
+    : interpX(diamond.left, diamond.bottom)
+  const rightNormX = yNorm <= diamond.right.y
+    ? interpX(diamond.top, diamond.right)
+    : interpX(diamond.right, diamond.bottom)
+  const lo = Math.min(leftNormX, rightNormX)
+  const hi = Math.max(leftNormX, rightNormX)
+  const pad = Math.min((hi - lo) * 0.45, Math.max(0, margin) * 0.5)
   return {
-    minX: Math.round(Math.min(pA.x, pB.x)),
-    maxX: Math.round(Math.max(pA.x, pB.x)),
-    y: (pA.y + pB.y) * 0.5
+    minX: Math.round((lo + pad) * roomW),
+    maxX: Math.round((hi - pad) * roomW),
+    y: yNorm * h
   }
 }
 
@@ -208,70 +214,96 @@ export class DioramaParallax {
   }
 }
 
-/** 保留原 9:16 寻路画幅，旋转镜头不改变猫咪行走速度和路径。 */
-export function dioramaRect(roomW: number, h: number): { x: number; y: number; w: number; h: number } {
-  const maxH = h >= 680 ? Math.round(roomW * (16 / 9)) : Math.round(h * 1.02)
-  const w = Math.min(roomW, Math.round(maxH * (9 / 16)))
-  const boxH = Math.round(w * (16 / 9))
-  const x = Math.round((roomW - w) * 0.5)
-  const y = Math.round((h - boxH) * 0.54)
-  return { x, y, w, h: boxH }
+/** 矮屏（h < 693）下的基准逻辑世界宽度（390 × 960/720 = 520px）。 */
+export const ROOM_STAGE_WIDTH = 520
+const COVER_BLEED_Y = 48
+
+/**
+ * 方案 2A：按屏高自适应等比 Cover 铺满整屏（含上下各 48px 安全区出血），
+ * 彻底消灭超长全面屏顶部与底部的 V 字镜像假倒影地板，同时顺势扩大左右微环顾平移视野。
+ */
+export function roomStageHeight(h: number): number {
+  const minH = Math.round(390 * (16 / 9))
+  return Math.max(minH, Math.ceil(h + COVER_BLEED_Y * 2))
 }
 
-// 四层沿用既有的菱形网格，只用于寻路和计算互动落点。
+export function roomStageWidth(h: number): number {
+  return Math.round(roomStageHeight(h) * (3 / 4))
+}
+
+/**
+ * 满屏实景 45° 室内猫屋中央 9:16 核心画框：
+ * 按当前屏高自适应等比放大铺满整屏与上下 48px 安全区出血（390×600 与全面屏均零上下镜像假地板），
+ * 保持 9:16 核心区与 960×1280 宽幅底图正中 [120..840] 严格 1:1 对齐，全部 28 件家具零漂移。
+ */
+export function dioramaRect(roomW: number, h: number): { x: number; y: number; w: number; h: number } {
+  const boxH = roomStageHeight(h)
+  const coreW = Math.min(roomW, Math.round(boxH * (9 / 16)))
+  const x = Math.round((roomW - coreW) * 0.5)
+  const y = Math.round((h - boxH) * 0.5)
+  return { x, y, w: coreW, h: boxH }
+}
+
+/** 整张 960×1280（3:4 宽幅）满屏室内空房底图在世界坐标中的精确绘制矩形。 */
+export function wideRoomRect(roomW: number, h: number): { x: number; y: number; w: number; h: number } {
+  const core = dioramaRect(roomW, h)
+  return { x: 0, y: core.y, w: roomW, h: core.h }
+}
+
+// 1F–4F 满屏 45° 实景室内实测地板四顶点（相对 720×1280 原画归一化，严格贴合墙角踢脚线）
 export const ISO_FLOOR_SPECS: readonly IsoFloorSpec[] = [
   {
     floor: 0,
     diamond: {
-      top: { x: 0.502, y: 0.495 },
-      right: { x: 0.902, y: 0.610 },
-      left: { x: 0.098, y: 0.610 },
-      bottom: { x: 0.502, y: 0.732 }
+      top: { x: 0.500, y: 0.592 },
+      right: { x: 1.000, y: 0.658 },
+      left: { x: 0.000, y: 0.676 },
+      bottom: { x: 0.500, y: 0.945 }
     },
     fairyLights: [
-      { x: 0.16, y: 0.375 }, { x: 0.27, y: 0.342 }, { x: 0.39, y: 0.305 },
-      { x: 0.50, y: 0.272 }, { x: 0.61, y: 0.305 }, { x: 0.73, y: 0.342 }, { x: 0.84, y: 0.375 }
+      { x: 0.11, y: 0.210 }, { x: 0.24, y: 0.192 }, { x: 0.37, y: 0.238 },
+      { x: 0.50, y: 0.214 }, { x: 0.63, y: 0.238 }, { x: 0.77, y: 0.192 }, { x: 0.89, y: 0.210 }
     ]
   },
   {
     floor: 1,
     diamond: {
-      top: { x: 0.500, y: 0.495 },
-      right: { x: 0.912, y: 0.618 },
-      left: { x: 0.088, y: 0.618 },
-      bottom: { x: 0.500, y: 0.762 }
+      top: { x: 0.500, y: 0.598 },
+      right: { x: 1.000, y: 0.662 },
+      left: { x: 0.000, y: 0.662 },
+      bottom: { x: 0.500, y: 0.955 }
     },
     fairyLights: [
-      { x: 0.15, y: 0.365 }, { x: 0.27, y: 0.328 }, { x: 0.39, y: 0.292 },
-      { x: 0.50, y: 0.258 }, { x: 0.61, y: 0.292 }, { x: 0.73, y: 0.328 }, { x: 0.85, y: 0.365 }
+      { x: 0.10, y: 0.086 }, { x: 0.24, y: 0.114 }, { x: 0.37, y: 0.156 },
+      { x: 0.50, y: 0.172 }, { x: 0.63, y: 0.158 }, { x: 0.76, y: 0.120 }, { x: 0.90, y: 0.086 }
     ]
   },
   {
     floor: 2,
     diamond: {
-      top: { x: 0.502, y: 0.515 },
-      right: { x: 0.905, y: 0.628 },
-      left: { x: 0.098, y: 0.628 },
-      bottom: { x: 0.502, y: 0.746 }
+      top: { x: 0.500, y: 0.630 },
+      right: { x: 1.000, y: 0.700 },
+      left: { x: 0.000, y: 0.700 },
+      bottom: { x: 0.500, y: 0.955 }
     },
     fairyLights: [
-      { x: 0.16, y: 0.375 }, { x: 0.27, y: 0.342 }, { x: 0.39, y: 0.306 },
-      { x: 0.50, y: 0.274 }, { x: 0.61, y: 0.306 }, { x: 0.73, y: 0.342 }, { x: 0.84, y: 0.375 }
+      { x: 0.09, y: 0.172 }, { x: 0.23, y: 0.140 }, { x: 0.37, y: 0.188 },
+      { x: 0.50, y: 0.172 }, { x: 0.63, y: 0.190 }, { x: 0.77, y: 0.145 }, { x: 0.91, y: 0.165 }
     ]
   },
   {
     floor: 3,
     diamond: {
-      top: { x: 0.500, y: 0.525 },
-      right: { x: 0.898, y: 0.638 },
-      left: { x: 0.102, y: 0.638 },
-      bottom: { x: 0.500, y: 0.758 }
+      top: { x: 0.600, y: 0.648 },
+      right: { x: 1.000, y: 0.702 },
+      left: { x: 0.000, y: 0.728 },
+      bottom: { x: 0.500, y: 0.960 }
     },
-    // 环视房间的拱窗在后墙中心，台面高度由镜头根据墙高计算。
-    windowSpot: { u: .51, v: .025 },
+    // 4F 满屏实景淡紫阁楼左后墙猫耳月光观景窗（u=0.02, v=0.38），猫咪可跃上窗台赏月。
+    windowSpot: { u: 0.02, v: 0.38 },
     fairyLights: [
-      { x: 0.22, y: 0.370 }, { x: 0.33, y: 0.332 }, { x: 0.44, y: 0.296 },
-      { x: 0.54, y: 0.312 }, { x: 0.65, y: 0.348 }, { x: 0.76, y: 0.382 }, { x: 0.85, y: 0.412 }
+      { x: 0.17, y: 0.245 }, { x: 0.31, y: 0.235 }, { x: 0.45, y: 0.265 },
+      { x: 0.55, y: 0.155 }, { x: 0.69, y: 0.205 }, { x: 0.76, y: 0.365 }, { x: 0.90, y: 0.365 }
     ]
   }
 ]

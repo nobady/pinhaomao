@@ -67,6 +67,8 @@ export interface Save {
   inventory: Record<string, number>
   cats: Cat[]
   selectedCatId?: string
+  // 未达免费领养关数时，观看激励视频提前领养的累计次数（领养成功后清零）。
+  adoptionAdProgress?: number
   // 版本字段区分插关前后的地图编号，避免重复迁移通关记录。
   levelOrderVersion: number
   unlockedLevel: number

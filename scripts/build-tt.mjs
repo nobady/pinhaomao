@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
@@ -133,9 +133,8 @@ for (const file of ['orange.png', 'ragdoll.png', 'calico.png', 'tuxedo.png', 'si
 }
 // 草莓披风动画按需独立分包，保留六个品种的原分辨率，猫窝常用资源可一次下载。
 const catAssets = new URL('../public/cats/sub/', import.meta.url)
-// 保留旧源文件，分包只带与全景一致的上下层贴图和现用家具。
-const catFiles = (await readdir(catAssets)).filter(file =>
-  !file.startsWith('.') && !/^(?:room-[1-4]f[.]jpg|iso-furn-[1-4]f[.]png|playroom-accents[.]png|playroom-surfaces[.]jpg)$/.test(file))
+// 固定 45° 猫屋分包：带齐 1F–4F 空房盒景、同光源分层家具、全景家具与猫咪动作图集。
+const catFiles = (await readdir(catAssets)).filter(file => !file.startsWith('.'))
 for (const name of ['cathome', 'catoutfits']) {
   const root = 'subpackages/' + name
   const target = new URL(root + '/', dir)
@@ -166,3 +165,27 @@ await json('project.config.json', {
   projectname: '拼好猫', compileType: 'game', miniprogramRoot: './',
   setting: { es6: true, minified: true }, appid: process.env.TT_APP_ID || 'tt95a6e31b0bd71b4c02'
 })
+
+// 硬门禁：严守抖音主包与每个分包均 < 4,000,000 B（4 MB 十进制红线），避免真机预览或提审拒载。
+async function dirBytes(dirUrl, excludeName) {
+  let total = 0
+  for (const entry of await readdir(dirUrl, { withFileTypes: true })) {
+    if (entry.name.startsWith('.') || entry.name === excludeName) continue
+    const child = new URL(encodeURIComponent(entry.name) + (entry.isDirectory() ? '/' : ''), dirUrl)
+    total += entry.isDirectory() ? await dirBytes(child) : (await stat(child)).size
+  }
+  return total
+}
+const MAX_PACK_BYTES = 3_950_000
+const mainBytes = await dirBytes(dir, 'subpackages')
+console.log(`[build-tt] main: ${(mainBytes / 1048576).toFixed(3)} MiB (${mainBytes.toLocaleString()} B)`)
+if (mainBytes >= MAX_PACK_BYTES) {
+  throw new Error(`抖音主包超限：${mainBytes} B >= ${MAX_PACK_BYTES} B`)
+}
+for (const sp of subpackages) {
+  const spBytes = await dirBytes(new URL(sp.root + '/', dir))
+  console.log(`[build-tt] ${sp.name}: ${(spBytes / 1048576).toFixed(3)} MiB (${spBytes.toLocaleString()} B)`)
+  if (spBytes >= MAX_PACK_BYTES) {
+    throw new Error(`抖音分包 ${sp.name} 超限：${spBytes} B >= ${MAX_PACK_BYTES} B`)
+  }
+}

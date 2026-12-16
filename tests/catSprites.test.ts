@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { ACTIVE_ANCHOR_SLOTS, ATLAS_ANCHOR_KEYS, lookupAtlasWearableAnchor } from '../src/data/catAnchors'
 import { breeds, catAnimSpritePath, catSpritePath, getItemInteraction, items } from '../src/data/cats'
 import { ANIM_WEARABLE_ANCHORS, CAT_ANIM_LAYOUT, CAT_OUTFIT_SKINS, catBodyPose, clearCatSprites, drawCat, isCatOutfitSlotLoading, markCatOutfitSkinFailed, markCatOutfitSkinLoading, resolveCatAnimFrame, resolveCatOutfitSkin, setCatAnimSprite, setCatOutfitSkin, setWearableAtlas, WEARABLE_ATLAS_ASSETS, type CatAnimAction } from '../src/render/catArt'
-import { FURNITURE_ATLAS_ASSETS } from '../src/render/roomArt'
+import { FURNITURE_ATLAS_ASSETS, ISO_FURNITURE_ATLAS_ASSETS } from '../src/render/roomArt'
 
 const ROOT = resolve(__dirname, '..')
 
@@ -80,6 +80,11 @@ describe('猫咪 6×12 动画精灵母版与运行时图集校验', () => {
       const sz = readPngSize(resolve(ROOT, 'public', f.path))
       // 四层家具均按 3×3 排入 540px 图集。
       expect(sz).toEqual({ width: 540, height: 540 })
+    }
+    for (const iso of ISO_FURNITURE_ATLAS_ASSETS) {
+      const sz = readPngSize(resolve(ROOT, 'public', iso.path))
+      expect(sz.width).toBeGreaterThanOrEqual(480)
+      expect(sz.height).toBeGreaterThanOrEqual(120)
     }
     for (const skin of CAT_OUTFIT_SKINS) {
       const sz = readPngSize(resolve(ROOT, 'public', skin.path))

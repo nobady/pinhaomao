@@ -1,7 +1,14 @@
 import { breeds, findItem } from '../data/cats'
 import type { Breed, Cat, RoomPos, RoomSlot, Save } from './types'
 
-export const adoptionCost = 80
+// 6 只猫咪的阶梯通关免费领养里程碑（按名额自选未领养品种）
+export const ADOPTION_MILESTONES = [1, 5, 15, 30, 50, 80] as const
+// 未达对应通关数时，高额小鱼干提前领养的阶梯定价（第 1 只须先通第 1 关）
+export const ADOPTION_COIN_COSTS = [0, 300, 600, 1000, 1600, 2400] as const
+// 未达对应通关数时，观看激励视频提前领养的阶梯次数
+export const ADOPTION_AD_REQUIREMENTS = [0, 1, 2, 2, 3, 3] as const
+// 兼容旧引用：导出第二只猫的提前领养小鱼干价格
+export const adoptionCost = ADOPTION_COIN_COSTS[1]
 export const affectionProgress = (value: number) => {
   const level = 1 + Math.floor(value / 50)
   return { level, current: value % 50, needed: 50, total: value, nextTarget: level * 50 }
@@ -82,26 +89,85 @@ export function renameCat(save: Save, rawName: string): boolean {
   return true
 }
 
-export function canAdoptFree(save: Save) {
-  // 旧档可能只记录最高解锁关。顺序解锁的前置关也计入免费名额。
-  const cleared = Math.max(save.unlockedLevel - 1, save.completedLevels.length)
-  return firstLevelCleared(save) && save.cats.length < breeds.length && cleared >= 1 + 2 * save.cats.length
+export function clearedLevelsCount(save: Save): number {
+  // 旧档可能只记录最高解锁关。顺序解锁的前置关也计入已通关卡数。
+  return Math.max(save.unlockedLevel - 1, save.completedLevels.length)
 }
-export function canAdoptExtra(save: Save) {
-  return save.cats.length > 0 && save.cats.length < breeds.length && firstLevelCleared(save)
-    && (canAdoptFree(save) || save.coins >= adoptionCost)
+export function nextAdoptionMilestone(save: Save): number | null {
+  if (save.cats.length >= breeds.length) return null
+  return ADOPTION_MILESTONES[save.cats.length] ?? null
+}
+export function levelsUntilNextAdoption(save: Save): number {
+  const target = nextAdoptionMilestone(save)
+  if (target === null) return 0
+  return Math.max(0, target - clearedLevelsCount(save))
+}
+export function nextAdoptionCoinCost(save: Save): number {
+  if (save.cats.length >= breeds.length || canAdoptFree(save)) return 0
+  return ADOPTION_COIN_COSTS[save.cats.length] ?? ADOPTION_COIN_COSTS[ADOPTION_COIN_COSTS.length - 1]
+}
+export function nextAdoptionAdTarget(save: Save): number {
+  if (save.cats.length >= breeds.length || canAdoptFree(save)) return 0
+  return ADOPTION_AD_REQUIREMENTS[save.cats.length] ?? ADOPTION_AD_REQUIREMENTS[ADOPTION_AD_REQUIREMENTS.length - 1]
+}
+export function nextAdoptionAdProgress(save: Save): number {
+  const target = nextAdoptionAdTarget(save)
+  if (target <= 0) return 0
+  return Math.min(target, Math.max(0, Math.floor(save.adoptionAdProgress ?? 0)))
+}
+export function canAdoptFree(save: Save): boolean {
+  const target = nextAdoptionMilestone(save)
+  return target !== null && firstLevelCleared(save) && clearedLevelsCount(save) >= target
+}
+export function canAdoptByAd(save: Save): boolean {
+  if (save.cats.length === 0 || save.cats.length >= breeds.length || !firstLevelCleared(save) || canAdoptFree(save)) return false
+  const target = nextAdoptionAdTarget(save)
+  return target > 0 && nextAdoptionAdProgress(save) >= target
+}
+export function canAdoptExtra(save: Save): boolean {
+  if (save.cats.length === 0 || save.cats.length >= breeds.length || !firstLevelCleared(save)) return false
+  return canAdoptFree(save) || canAdoptByAd(save) || save.coins >= nextAdoptionCoinCost(save)
+}
+export function recordAdoptionAd(save: Save): { watched: number; target: number; ready: boolean } {
+  const target = nextAdoptionAdTarget(save)
+  if (save.cats.length === 0 || save.cats.length >= breeds.length || !firstLevelCleared(save) || target <= 0) {
+    return { watched: 0, target: 0, ready: canAdoptFree(save) }
+  }
+  const watched = Math.min(target, nextAdoptionAdProgress(save) + 1)
+  save.adoptionAdProgress = watched
+  return { watched, target, ready: watched >= target }
 }
 export function newCat(breed: Breed, name: string, adoptedAt: number): Cat {
   return {id:breed, breed, name, affection:0, hunger:50, mood:60, equipped:{}, adoptedAt}
 }
-export function adoptCat(save: Save, breed: Breed, name: string, now: number) {
+export function adoptCat(
+  save: Save,
+  breed: Breed,
+  name: string,
+  now: number,
+  mode: 'auto' | 'free' | 'ad' | 'coins' = 'auto'
+) {
   const profile = breeds.find(b => b.id === breed)
+  if (!profile || save.cats.some(cat => cat.breed === breed) || save.cats.length >= breeds.length || !firstLevelCleared(save)) {
+    return false
+  }
   const free = canAdoptFree(save)
-  // 先验证品种、名额和余额，再同时扣费、登记和切换，重复确认不会重复扣款。
-  if (!profile || save.cats.some(cat => cat.breed === breed) || (!free && !canAdoptExtra(save))) return false
+  const byAd = canAdoptByAd(save)
+  const cost = nextAdoptionCoinCost(save)
+  let charge = 0
+  if (free && (mode === 'auto' || mode === 'free')) {
+    charge = 0
+  } else if (byAd && (mode === 'auto' || mode === 'ad')) {
+    charge = 0
+  } else if ((mode === 'auto' || mode === 'coins') && save.cats.length > 0 && save.coins >= cost) {
+    charge = cost
+  } else {
+    return false
+  }
   const cat = newCat(breed, sanitizeCatName(name) ?? profile.names[0], now)
   while (save.cats.some(other => other.id === cat.id)) cat.id += '-1'
-  if (!free) save.coins -= adoptionCost
+  if (charge > 0) save.coins -= charge
+  save.adoptionAdProgress = 0
   save.cats.push(cat)
   save.selectedCatId = cat.id
   ensureFloorRooms(save)

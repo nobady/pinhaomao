@@ -28,13 +28,13 @@ describe('45° 等距立体微缩盒景空间几何与绕行寻路', () => {
   })
 
   it('isoBoundsAtDepth 随等距纵深在菱形腰部最宽、前后尖角收窄', () => {
-    const back = isoBoundsAtDepth(diamond, 0.15, 475, 844)
-    const mid = isoBoundsAtDepth(diamond, 0.50, 475, 844)
+    const back = isoBoundsAtDepth(diamond, 0.06, 475, 844)
+    const waist = isoBoundsAtDepth(diamond, 0.24, 475, 844)
     const front = isoBoundsAtDepth(diamond, 0.85, 475, 844)
-    expect(mid.maxX - mid.minX).toBeGreaterThan(back.maxX - back.minX)
-    expect(mid.maxX - mid.minX).toBeGreaterThan(front.maxX - front.minX)
-    expect(front.y).toBeGreaterThan(mid.y)
-    expect(mid.y).toBeGreaterThan(back.y)
+    expect(waist.maxX - waist.minX).toBeGreaterThan(back.maxX - back.minX)
+    expect(waist.maxX - waist.minX).toBeGreaterThan(front.maxX - front.minX)
+    expect(front.y).toBeGreaterThan(waist.y)
+    expect(waist.y).toBeGreaterThan(back.y)
   })
 
   it('planIsoPath 遇到家具障碍自动规划绕行中间航点，无障碍时直行', () => {

@@ -424,7 +424,13 @@ const nosePink = '#DF8789'
 
 // 同一路径共用柔和墨线与暖系填充，缩到头像或贴纸尺寸仍清晰圆润。
 function finish(c: Ctx, color: string | CanvasGradient, width = 1.9) {
-  c.closePath(); c.fillStyle = color; c.fill()
+  c.closePath()
+  if (typeof color !== 'string') {
+    // 头像精灵还未加载时，矢量猫也可能紧接在舞台投影后绘制，先清除 Helium 的透明填充状态。
+    c.fillStyle = '#FFF9F2'
+    c.fill()
+  }
+  c.fillStyle = color; c.fill()
   c.strokeStyle = ink; c.lineWidth = width; c.stroke()
 }
 function curve(c: Ctx, x: number, y: number, cx: number, cy: number, endX: number, endY: number, color: string, width = 1.6) {
@@ -662,6 +668,18 @@ function drawMochiHead(
   curve(c, fx, 14.5, fx + 1.5, 21.5, fx + 7.5, 19.2, ink, 1.7)
 
   c.restore()
+}
+
+// 领养卡固定使用主包第一格完整坐姿，不受分包动画加载进度或猫咪当前动作影响。
+export function drawBreedPortrait(c: Ctx, profile: Profile, x: number, y: number, size: number, now: number) {
+  const sprite = getCatSprite(profile.id)
+  if (sprite) {
+    // 坐姿帧上方留白比下方多约 16 个源像素，向上补半个差值以对齐视觉中心。
+    drawSpriteCell(c, sprite, 0, 0, x - size / 2, y - size * .55, size, size)
+  } else {
+    // 主包图片尚在解码时也画全身，沿用猫屋的坐姿与脚底阴影。
+    drawCat(c, profile, {}, x, y, size / 188, now)
+  }
 }
 
 export function catFace(

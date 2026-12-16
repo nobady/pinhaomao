@@ -1,10 +1,17 @@
 import { box, oval, type Ctx } from './drawUtils'
+import { ISO_FURNITURE_SLICES, type IsoAtlasKey } from './isoFurnitureData'
 export type FurnitureAtlasId = 'f1f' | 'f2f' | 'f3f' | 'f4f'
 export const FURNITURE_ATLAS_ASSETS: ReadonlyArray<{ id: FurnitureAtlasId; path: string }> = [
   { id: 'f1f', path: 'cats/sub/furniture-1f.png' },
   { id: 'f2f', path: 'cats/sub/furniture-2f.png' },
   { id: 'f3f', path: 'cats/sub/furniture-3f.png' },
   { id: 'f4f', path: 'cats/sub/furniture-4f.png' },
+]
+export const ISO_FURNITURE_ATLAS_ASSETS: ReadonlyArray<{ id: IsoAtlasKey; path: string }> = [
+  { id: 'iso1f', path: 'cats/sub/iso-furn-1f.png' },
+  { id: 'iso2f', path: 'cats/sub/iso-furn-2f.png' },
+  { id: 'iso3f', path: 'cats/sub/iso-furn-3f.png' },
+  { id: 'iso4f', path: 'cats/sub/iso-furn-4f.png' },
 ]
 
 const FURNITURE_CELL = 180
@@ -70,11 +77,34 @@ const SPRITE_BOUNDS: Record<string, [number, number, number, number]> = {
   '下午茶点心盘': [8, 29, 172, 151],
 }
 const furnitureAtlases = new Map<FurnitureAtlasId, HTMLImageElement>()
+const isoFurnitureAtlases = new Map<IsoAtlasKey, HTMLImageElement>()
 export function setFurnitureAtlas(img: HTMLImageElement, id: FurnitureAtlasId = 'f1f') {
   // 加载器可能返回占位图；只有完整图集才允许按 180px 切格。
   if ((img.naturalWidth || img.width) === 540 && (img.naturalHeight || img.height) === 540) furnitureAtlases.set(id, img)
 }
 export function clearFurnitureAtlas() { furnitureAtlases.clear() }
+export function hasFurnitureAtlas(floorIndex: number): boolean {
+  const id = ('f' + (Math.max(0, Math.min(3, floorIndex)) + 1) + 'f') as FurnitureAtlasId
+  return furnitureAtlases.has(id)
+}
+export function setIsoFurnitureAtlas(img: HTMLImageElement, id: IsoAtlasKey) {
+  const w = img.naturalWidth || img.width || 0
+  const h = img.naturalHeight || img.height || 0
+  if (w >= 480 && h >= 120) isoFurnitureAtlases.set(id, img)
+}
+export function clearIsoFurnitureAtlas() { isoFurnitureAtlases.clear() }
+export function hasIsoFurnitureAtlas(id: IsoAtlasKey): boolean { return isoFurnitureAtlases.has(id) }
+
+/** 绘制固定 45° 同光源分层原画家具（完全静态、自带真实柔和落地影与墙面投射影，零贴纸感）。 */
+export function drawIsoFurniture(c: Ctx, name: string, x: number, y: number, w: number, h: number): boolean {
+  const slice = ISO_FURNITURE_SLICES[name]
+  if (!slice) return false
+  const atlas = isoFurnitureAtlases.get(slice.atlas)
+  if (!atlas) return false
+  const [sx, sy, sw, sh] = slice.src
+  c.drawImage(atlas, sx, sy, sw, sh, x - w / 2, y - h / 2, w, h)
+  return true
+}
 
 // 房间、全景和面板均按同一组透明边界定尺寸，避免摆放后换成另一套家具。
 export function roomArtSize(name: string) {

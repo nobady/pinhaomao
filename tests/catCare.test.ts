@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { adoptCat, buyItem, canAdoptExtra, canAdoptFree, currentCat, feedCat, floorRoom, floorRoomPositions, petCat,
-  hasExtraSnackPerk, puzzleCoinBonusRate, playWithCat, renameCat, sanitizeCatName, selectCat, setFloorRoomPos, toggleEquip, toggleFloorRoom } from '../src/core/catCare'
+import { ADOPTION_AD_REQUIREMENTS, ADOPTION_COIN_COSTS, ADOPTION_MILESTONES, adoptCat, buyItem, canAdoptByAd, canAdoptExtra, canAdoptFree, currentCat, feedCat, floorRoom, floorRoomPositions, levelsUntilNextAdoption, nextAdoptionAdProgress, nextAdoptionAdTarget, nextAdoptionCoinCost, nextAdoptionMilestone, petCat,
+  hasExtraSnackPerk, puzzleCoinBonusRate, playWithCat, recordAdoptionAd, renameCat, sanitizeCatName, selectCat, setFloorRoomPos, toggleEquip, toggleFloorRoom } from '../src/core/catCare'
 import { newSave, readSave, reward } from '../src/core/storage'
 import { breeds, catSpritePath, findItem, FLOOR_THEMES, items } from '../src/data/cats'
 import { levels } from '../src/data/levels'
@@ -44,41 +44,54 @@ it('目录的价格、类别与穿戴槽位完整',()=>{
   }
 })
 
-it('首只必须先通第一关；每两关发放免费名额直至领养全部 6 只猫，重复通关不计数',()=>{
+it('首只必须先通第一关；按 1/5/15/30/50/80 关阶梯里程碑发放免费名额直至领养全部 6 只猫，重复通关不计数',()=>{
   const save=newSave()
-  save.coins=800
+  save.coins=5000
+  expect(ADOPTION_MILESTONES).toEqual([1,5,15,30,50,80])
   expect(canAdoptFree(save)).toBe(false)
   expect(canAdoptExtra(save)).toBe(false)
   expect(adoptCat(save,'siamese','摩卡',42)).toBe(false)
+  let nextLevelIdx=0
   for (const [i,b] of breeds.entries()) {
-    if (i) {
-      reward(save,levels[2*i-1],20)
-      reward(save,levels[2*i-1],20)
-      expect(canAdoptFree(save)).toBe(false)
+    const milestone=ADOPTION_MILESTONES[i]
+    expect(nextAdoptionMilestone(save)).toBe(milestone)
+    // 先通到差 1 关，并重复通关同一关验证不会多计数。
+    while (save.completedLevels.length < milestone - 1) {
+      reward(save,levels[nextLevelIdx++],20)
     }
-    reward(save,levels[2*i],20)
+    if (i > 0) {
+      reward(save,levels[nextLevelIdx - 1],20)
+      expect(canAdoptFree(save)).toBe(false)
+      expect(levelsUntilNextAdoption(save)).toBe(1)
+    }
+    reward(save,levels[nextLevelIdx++],20)
     const coins=save.coins
     expect(canAdoptFree(save)).toBe(true)
+    expect(levelsUntilNextAdoption(save)).toBe(0)
     expect(adoptCat(save,b.id,' ',42)).toBe(true)
     expect(currentCat(save)).toMatchObject({breed:b.id,name:b.names[0],adoptedAt:42})
     expect(save.floorRooms.length).toBe(Math.max(4,i+1))
     expect(save.coins).toBe(coins)
   }
+  expect(nextAdoptionMilestone(save)).toBeNull()
   expect(canAdoptFree(save)).toBe(false)
   expect(canAdoptExtra(save)).toBe(false)
   expect(adoptCat(save,'orange','重复',42)).toBe(false)
 })
 
-it('提前领养校验差一币、恰好够和已有品种，选猫只接受已有身份且互动仅涨心情不涨亲密',()=>{
+it('未达里程碑时支持阶梯小鱼干提前领养（300/600/1000/1600/2400）与阶梯看广告提前领养（1/2/2/3/3次），选猫与互动规则正常',()=>{
   const s=adopted()
-  s.coins=79
+  // 第 2 只猫小鱼干提前领养门槛为 300
+  expect(nextAdoptionCoinCost(s)).toBe(ADOPTION_COIN_COSTS[1])
+  expect(nextAdoptionAdTarget(s)).toBe(ADOPTION_AD_REQUIREMENTS[1])
+  s.coins=ADOPTION_COIN_COSTS[1] - 1
   expect(canAdoptExtra(s)).toBe(false)
   expect(adoptCat(s,'calico','花花',1)).toBe(false)
   s.coins++
   expect(adoptCat(s,'orange','重名',1)).toBe(false)
-  expect(s.coins).toBe(80)
+  expect(s.coins).toBe(ADOPTION_COIN_COSTS[1])
   expect(canAdoptExtra(s)).toBe(true)
-  expect(adoptCat(s,'silver','汤圆',1)).toBe(true)
+  expect(adoptCat(s,'silver','汤圆',1,'coins')).toBe(true)
   expect(s.coins).toBe(0)
   expect(selectCat(s,'不存在')).toBe(false)
   expect(currentCat(s)?.name).toBe('汤圆')
@@ -86,6 +99,23 @@ it('提前领养校验差一币、恰好够和已有品种，选猫只接受已�
   petCat(s)
   expect(s.cats.map(c=>c.mood)).toEqual([68,60])
   expect(s.cats.map(c=>c.affection)).toEqual([0,0])
+
+  // 第 3 只猫（广告需要 2 次）：看第 1 次进度 1/2 不可领养；看满 2 次免小鱼干领养且进度自动清零。
+  expect(nextAdoptionCoinCost(s)).toBe(ADOPTION_COIN_COSTS[2])
+  expect(nextAdoptionAdTarget(s)).toBe(2)
+  expect(canAdoptByAd(s)).toBe(false)
+  expect(recordAdoptionAd(s)).toEqual({watched:1,target:2,ready:false})
+  expect(nextAdoptionAdProgress(s)).toBe(1)
+  expect(canAdoptByAd(s)).toBe(false)
+  expect(adoptCat(s,'ragdoll','雪球',2,'ad')).toBe(false)
+  expect(recordAdoptionAd(s)).toEqual({watched:2,target:2,ready:true})
+  expect(canAdoptByAd(s)).toBe(true)
+  expect(adoptCat(s,'ragdoll','雪球',2,'ad')).toBe(true)
+  expect(s.cats).toHaveLength(3)
+  expect(s.coins).toBe(0)
+  expect(s.adoptionAdProgress).toBe(0)
+  expect(nextAdoptionAdTarget(s)).toBe(2)
+  expect(nextAdoptionCoinCost(s)).toBe(1000)
 })
 
 describe('背包、互动与楼层独立装扮',()=>{

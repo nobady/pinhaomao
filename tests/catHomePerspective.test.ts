@@ -1,52 +1,50 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { newCat } from '../src/core/catCare'
-import { newSave, saveKey } from '../src/core/storage'
+import { newSave } from '../src/core/storage'
 import type { Point, Save } from '../src/core/types'
 import { roomItems } from '../src/data/cats'
-import { GameApp } from '../src/game/gameApp'
-import type { Input } from '../src/platform/adapter'
-import { CatHomeScene, clearTreehouseAssets, setTreehouseAsset, TREEHOUSE_ASSETS } from '../src/render/catHomeScene'
-import { CatRoam, depthScale } from '../src/render/catRoam'
-import * as art from '../src/render/roomArt'
-import * as catArt from '../src/render/catArt'
-import { PlayroomView, highStep, lowStep } from '../src/render/playroom'
+import { CatHomeScene, clearTreehouseAssets, setTreehouseAsset, TREEHOUSE_ASSETS, type TreehouseAsset } from '../src/render/catHomeScene'
+import { CatRoam } from '../src/render/catRoam'
 import { CatTowerRoam } from '../src/render/catTowerRoam'
+import { dioramaRect, ISO_FLOOR_SPECS, isoBoundsAtDepth, isoToWorld, planIsoPath, roomStageWidth, wideRoomRect, worldToIso } from '../src/render/isoDiorama'
+import * as catArt from '../src/render/catArt'
+import { drawRibbonToast, drawSpeechBubble, drawStatPopBubble } from '../src/render/catBubbles'
+import * as art from '../src/render/roomArt'
 
 const h = 844
 const bounds = { x: -20, y: -50, w: 430, h: 944 }
 const cat = newCat('silver', '汤圆', 0)
+const roomIds: readonly TreehouseAsset[] = ['room-1f', 'room-2f', 'room-3f', 'room-4f']
+const roomImage = { width: 960, height: 1280, naturalWidth: 960, naturalHeight: 1280 } as HTMLImageElement
+const narrowRoomImage = { width: 720, height: 1280, naturalWidth: 720, naturalHeight: 1280 } as HTMLImageElement
 
-afterEach(() => { clearTreehouseAssets(); art.clearFurnitureAtlas(); vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => {
+  clearTreehouseAssets()
+  art.clearFurnitureAtlas()
+  art.clearIsoFurnitureAtlas()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
-function room(decor: Save['room'] = {}, positions: NonNullable<Save['floorRoomPos']>[number] = {}, floor = 0) {
+function room(decor: Save['room'] = {}, floor = 0) {
   const save = newSave()
   save.cats = [cat]
   save.tutorials.homeGuideDone = true
   save.floorRooms[floor] = decor
-  save.floorRoomPos = [{}, {}, {}, {}]
-  save.floorRoomPos[floor] = positions
   const scene = new CatHomeScene(save, 0)
   scene.enterFloor(floor, 0)
   return scene
 }
 
-// 保留真实绘制命令的坐标变换，让断言能在同一屏幕坐标系比对原图、脚底与接触影。
 function canvas() {
   type Project = (x: number, y: number) => Point
   let project: Project = (x, y) => ({ x, y })
-  type Corner = Point & { radius: number }
-  let path: Corner[] = []
-  let clips: Corner[][] = []
-  const stack: Array<{ project: Project; clips: Corner[][] }> = []
+  const stack: Project[] = []
   const noop = () => {}
+  const drawCalls: Array<{ img: HTMLImageElement; args: number[]; box: { x0: number; y0: number; x1: number; y1: number } }> = []
   const commands = {
-    save() { stack.push({ project, clips }) },
-    restore() { ({ project, clips } = stack.pop()!) },
-    beginPath() { path = [] },
-    arcTo(x: number, y: number, _x2: number, _y2: number, radius: number) {
-      path.push({ ...project(x, y), radius })
-    },
-    clip() { clips = [...clips, path] },
+    save() { stack.push(project) },
+    restore() { project = stack.pop()! },
     translate(dx: number, dy: number) {
       const prev = project
       project = (x, y) => prev(x + dx, y + dy)
@@ -55,649 +53,549 @@ function canvas() {
       const prev = project
       project = (x, y) => prev(x * sx, y * sy)
     },
-    transform(a: number, b: number, c: number, d: number, e: number, f: number) {
-      // 保留贴图三角形的仿射变换，才能从实际绘制指令还原屋檐接点。
-      const prev = project
-      project = (x, y) => prev(a * x + c * y + e, b * x + d * y + f)
-    },
     rotate(a: number) {
       const prev = project
       project = (x, y) => prev(x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a))
     },
-    drawImage: vi.fn((_img: HTMLImageElement, ..._args: number[]) => {}),
+    drawImage: vi.fn((img: HTMLImageElement, ...args: number[]) => {
+      const [dx, dy, dw, dh] = args.length >= 8 ? args.slice(4, 8) : args.slice(0, 4)
+      const p0 = project(dx, dy)
+      const p1 = project(dx + dw, dy + dh)
+      drawCalls.push({
+        img,
+        args,
+        box: {
+          x0: Math.min(p0.x, p1.x),
+          y0: Math.min(p0.y, p1.y),
+          x1: Math.max(p0.x, p1.x),
+          y1: Math.max(p0.y, p1.y)
+        }
+      })
+    }),
     createLinearGradient: () => ({ addColorStop: noop }),
-    createRadialGradient: (_x: number, _y: number, _r: number, _cx: number, _cy: number, _radius: number) => ({ addColorStop: noop })
+    createRadialGradient: () => ({ addColorStop: noop })
   }
   const ctx = new Proxy(commands, {
     get: (target, key) => Reflect.get(target, key) ?? noop
   }) as unknown as CanvasRenderingContext2D
-  return { ctx, commands, clips: () => clips, path: () => path, at: (x: number, y: number) => project(x, y) }
+  return { ctx, commands, drawCalls }
 }
 
-const roomImage = { width: 1080, height: 1920 } as HTMLImageElement
+it('TREEHOUSE_ASSETS 完整声明四层固定 45° 空房盒景、全景树屋与吊篮资源', () => {
+  expect(TREEHOUSE_ASSETS.map(a => a.id).sort()).toEqual([
+    'basket-back', 'basket-front', 'house-bg', 'room-1f', 'room-2f', 'room-3f', 'room-4f'
+  ])
+})
 
-it.each([600,844])('高度 %i，四层各七件家具按本层投影落位且均具备独立互动动作', height => {
-  for (let floor=0; floor<4; floor++) {
-    // 一二楼和三四楼各用一张图集，家具脚点按本层相机核对。
-    setTreehouseAsset(floor < 2 ? 'room-surfaces' : 'room-upper-surfaces', roomImage)
-    const pieces=roomItems.filter(item=>item.floor===floor)
-    const decor=Object.fromEntries(pieces.map(item=>[item.slot,item.name]))
-    const scene=room(decor,{},floor)
-    const frames=pieces.map(item=>scene.slotGeometry(item.slot,height)!)
+it.each([600, 844])('高度 %i，四层全部 28 件家具精准落在固定 45° 盒景内并具备独立互动动作', height => {
+  for (let floor = 0; floor < 4; floor++) {
+    setTreehouseAsset(roomIds[floor], roomImage)
+    const pieces = roomItems.filter(item => item.floor === floor)
+    const decor = Object.fromEntries(pieces.map(item => [item.slot, item.name]))
+    const scene = room(decor, floor)
+    const box = dioramaRect(scene.roomWidth(height), height)
+    const wide = wideRoomRect(scene.roomWidth(height), height)
+    const spec = ISO_FLOOR_SPECS[floor]
+    const frames = pieces.map(item => scene.slotGeometry(item.slot, height)!)
     expect(frames).toHaveLength(7)
     for (const f of frames) {
       expect(f.iso, f.item.name).toBeDefined()
       expect(f.w).toBeGreaterThan(20)
       expect(f.h).toBeGreaterThan(20)
-      expect(f.x - f.w / 2).toBeGreaterThanOrEqual(-2)
-      expect(f.x + f.w / 2).toBeLessThanOrEqual(f.roomW + 2)
-      // 四层都在寻路地板上取脚点，再投影到同一个房间。地毯和桌面另有叠放顺序。
-      const { u, v } = f.iso!
-      expect(Math.min(u, v)).toBeGreaterThanOrEqual(0)
-      expect(Math.max(u, v)).toBeLessThanOrEqual(1)
-      const foot = new PlayroomView(height, 0, 0, floor).project(u, v)
-      expect(f.groundY, f.item.name).toBeCloseTo(foot.y)
-      if (f.support !== 'rug' && f.support !== 'table') expect(f.sortY).toBe(f.groundY)
-      // 每个实物均有可执行动作，包括地垫、挂灯与墙饰。
-      expect(scene.callCatToSpot(cat.id,f.item.name,height,0)?.preferPose).toBe(f.item.pose)
+      expect(f.x - f.w / 2).toBeGreaterThanOrEqual(wide.x - 2)
+      expect(f.x + f.w / 2).toBeLessThanOrEqual(wide.x + wide.w + 2)
+      const foot = isoToWorld(spec.diamond, f.iso!.u, f.iso!.v, box.w, box.h)
+      expect(f.groundY, f.item.name).toBeCloseTo(box.y + foot.y, 4)
+      if (f.support === 'wall' || f.support === 'beam') {
+        expect(f.sortY).toBeLessThan(f.floor)
+      } else if (f.support === 'rug') {
+        expect(f.sortY).toBeLessThan(f.floor)
+      } else if (f.support === 'floor') {
+        expect(f.sortY).toBe(f.groundY)
+      }
+      expect(scene.callCatToSpot(cat.id, f.item.name, height, 0)?.preferPose).toBe(f.item.pose)
     }
   }
 })
 
-it.each([600,844])('高度 %i 搁盘跟随在摆茶几升降，实际绘制在茶几之后',height=>{
-  const decor: Save['room']={play:'下午茶点心盘'}
-  const scene=room(decor,{},3)
-  const ground=scene.slotGeometry('play',height)!
-  decor.table='树桩茶几与坐垫'
-  const tray=scene.slotGeometry('play',height)!, table=scene.slotGeometry('table',height)!
+it.each([600, 844])('高度 %i，4F 下午茶点心盘随树桩茶几升降且不悬空', height => {
+  const decor: Save['room'] = { play: '下午茶点心盘' }
+  const scene = room(decor, 3)
+  const ground = scene.slotGeometry('play', height)!
+  decor.table = '树桩茶几与坐垫'
+  const tray = scene.slotGeometry('play', height)!
+  const table = scene.slotGeometry('table', height)!
   expect(Math.abs(tray.x - table.x)).toBeLessThan(table.w * 0.25)
   expect(tray.y).toBeLessThan(ground.y)
   expect(tray.sortY).toBeGreaterThan(table.sortY)
-  const draw=vi.spyOn(art,'roomArt')
-  scene.draw(canvas().ctx,height,{x:0,y:0,w:390,h:height},0)
-  expect(draw.mock.calls.map(c=>c[1])).toEqual(['树桩茶几与坐垫','下午茶点心盘'])
-  // 收回茶几后，即使仍然拥有，也必须落回地面原位。
+
+  const draw = vi.spyOn(art, 'roomArt')
+  scene.draw(canvas().ctx, height, { x: 0, y: 0, w: 390, h: height }, 0)
+  expect(draw.mock.calls.map(c => c[1])).toEqual(['树桩茶几与坐垫', '下午茶点心盘'])
+
   delete decor.table
-  expect(scene.slotGeometry('play',height)).toEqual(ground)
+  const returned = scene.slotGeometry('play', height)!
+  expect(returned.y).toBeCloseTo(ground.y, 4)
+  expect(returned.support).toBe('floor')
 })
 
-it.each([600, 844])('高度 %i，全景猫屋的家具与行走线对齐原画，满装时门垫避开外梯', height => {
-  const save = newSave()
-  save.cats = [cat]
-  save.tutorials.homeGuideDone = true
-  save.floorRooms = [0, 1, 2, 3].map(floor => Object.fromEntries(
-    roomItems.filter(item => item.floor === floor).map(item => [item.slot, item.name])
-  ))
-  const house = { width: 720, height: 1280 } as HTMLImageElement
-  setTreehouseAsset('house-bg', house)
-  const c = canvas()
-  const frames = new Map<string, { left: number; right: number; top: number; foot: number }>()
-  vi.spyOn(art, 'roomArt').mockImplementation((_ctx, name, x, y, sx, sy = sx) => {
-    // 记录经过画布平移的真实精灵边缘，让校验覆盖全景调用处的像素偏移。
-    const size = art.roomArtSize(name)
-    const a = c.at(x - size.w * sx / 2, y - size.h * sy / 2)
-    const b = c.at(x + size.w * sx / 2, y + size.h * sy / 2)
-    frames.set(name, { left: a.x, right: b.x, top: a.y, foot: b.y })
-  })
-  new CatHomeScene(save, 0).draw(c.ctx, height, { x: 0, y: 0, w: 390, h: height }, 0)
-  const [, x, y, w, h] = c.commands.drawImage.mock.calls.find(([img]) => img === house)!
-  const zones = [[.814,.838,.856], [.671,.692,.708], [.520,.540,.556], [.374,.390,.402]]
-  expect(frames.size).toBe(28)
-  for (const [floor, [back, walk, bottom]] of zones.entries()) {
+it('固定 45° 方案 2A 按屏高 Cover 宽幅平移：roomScrollX 在 [0, maxScrollX] 平滑移动，28 件家具世界坐标 100% 焊死零漂移', () => {
+  const expectedRoomW = roomStageWidth(h)
+  const expectedMax = expectedRoomW - 390
+  const expectedCenter = Math.round(expectedMax * 0.5)
+  for (let floor = 0; floor < 4; floor++) {
+    setTreehouseAsset(roomIds[floor], roomImage)
     const pieces = roomItems.filter(item => item.floor === floor)
-    const boxes = pieces.map(item => frames.get(item.name)!)
-    const roomW = w * .536
-    expect(new CatTowerRoam(0, floor, 0).pose(0, 4, true).ny).toBe(walk)
-    // 任一边回到后墙或缩成小点，都不能满足全景可读性与左右覆盖。
-    const centers = boxes.map(b => ((b.left + b.right) / 2 - x - w * .232) / roomW)
-    expect(Math.min(...centers)).toBeLessThanOrEqual(.26)
-    expect(Math.max(...centers)).toBeGreaterThanOrEqual(.74)
-    expect(Math.max(...boxes.map(b => (b.right - b.left) / roomW))).toBeGreaterThanOrEqual(36 / 220)
-    for (const [i, item] of pieces.entries()) {
-      const box = boxes[i]
-      if (item.slot !== 'wallArt' && !['编织猫吊床', '复古挂式马灯', '下午茶点心盘'].includes(item.name)) {
-        const depth = ((box.foot - y) / h - back) / (bottom - back)
-        expect(depth, item.name).toBeGreaterThanOrEqual(.28)
-        expect(depth, item.name).toBeLessThan(1)
-        const inset = .15 - .09 * depth
-        expect(box.left, item.name).toBeGreaterThan(x + w * .232 + roomW * inset)
-        expect(box.right, item.name).toBeLessThan(x + w * .232 + roomW * (1 - inset))
-      }
-      for (const other of pieces.slice(i + 1)) {
-        if (item.slot === 'table' && other.name === '下午茶点心盘') continue
-        const b = frames.get(other.name)!
-        const overlap = Math.min(box.right - b.left, b.right - box.left, box.foot - b.top, b.foot - box.top)
-        expect(overlap, item.name + ' / ' + other.name).toBeLessThanOrEqual(0)
-      }
+    const decor = Object.fromEntries(pieces.map(item => [item.slot, item.name]))
+    const scene = room(decor, floor)
+    expect(scene.roomWidth(h)).toBe(expectedRoomW)
+    expect(scene.maxRoomScrollX(h)).toBe(expectedMax)
+
+    const before = pieces.map(p => {
+      const g = scene.slotGeometry(p.slot, h)!
+      return { name: p.name, x: g.x, y: g.y, w: g.w, h: g.h }
+    })
+
+    // 首次绘制进入默认居中位 roomScrollX = expectedCenter
+    const isoSpy = vi.spyOn(art, 'drawIsoFurniture')
+    const isoAtlas = { width: 830, height: 160, naturalWidth: 830, naturalHeight: 160 } as HTMLImageElement
+    art.setIsoFurnitureAtlas(isoAtlas, `iso${floor + 1}f` as 'iso1f' | 'iso2f' | 'iso3f' | 'iso4f')
+    scene.draw(canvas().ctx, h, bounds, 0)
+    expect(scene.roomScrollX).toBe(expectedCenter)
+    expect(scene.roomScrollY).toBe(0)
+    expect(scene.roomZoom).toBe(1)
+    const centerDraws = isoSpy.mock.calls.map(([, name, x, y, w, bh]) => ({ name, x, y, w, h: bh }))
+
+    // 向右拖动、尝试竖向位移与缩放、惯性滑动：仅 roomScrollX 在 [0, expectedMax] 变化，严禁俯仰/缩放
+    scene.scrollRoomBy(40, h, -180)
+    expect(scene.roomScrollX).toBe(expectedCenter + 40)
+    expect(scene.roomScrollY).toBe(0)
+    scene.setRoomZoom(1.4, h)
+    expect(scene.roomZoom).toBe(1)
+    scene.flingRoom(900, -400)
+    let t = Date.now()
+    for (let i = 0; i < 12; i++) {
+      t += 32
+      scene.stepScroll(t, h)
+    }
+    expect(scene.roomScrollX).toBeGreaterThan(expectedCenter + 40)
+    expect(scene.roomScrollX).toBeLessThanOrEqual(expectedMax)
+    expect(scene.roomScrollY).toBe(0)
+
+    isoSpy.mockClear()
+    scene.scrollRoomBy(-(expectedMax + 100), h, 220)
+    expect(scene.roomScrollX).toBe(0)
+    expect(scene.roomScrollY).toBe(0)
+    scene.draw(canvas().ctx, h, bounds, 2400)
+    const leftDraws = isoSpy.mock.calls.map(([, name, x, y, w, bh]) => ({ name, x, y, w, h: bh }))
+
+    const after = pieces.map(p => {
+      const g = scene.slotGeometry(p.slot, h)!
+      return { name: p.name, x: g.x, y: g.y, w: g.w, h: g.h }
+    })
+    expect(after).toEqual(before)
+    expect(centerDraws).toHaveLength(7)
+    expect(leftDraws).toEqual(centerDraws)
+  }
+})
+
+it('方案 2A：960×1280 宽幅原画按屏高 Cover 铺满整屏与安全区，彻底消除全面屏上下 V 字镜像假地板', () => {
+  setTreehouseAsset('room-1f', roomImage)
+  const scene = room({}, 0)
+  const roomW = roomStageWidth(h)
+  const maxScroll = roomW - 390
+  const centerScroll = Math.round(maxScroll * 0.5)
+  const expectedWide = wideRoomRect(roomW, h)
+  expect(expectedWide).toEqual({ x: 0, y: -48, w: roomW, h: h + 96 })
+
+  // 1) 四种代表屏高（含 390×600 矮屏）标准安全区 [-44..h+44] 内完全由原画直接覆盖，零上下镜像折返条！
+  for (const height of [600, 844, 880, 900]) {
+    const rw = roomStageWidth(height)
+    const wide = wideRoomRect(rw, height)
+    const phoneBounds = { x: 0, y: -44, w: 390, h: height + 88 }
+    const s = room({}, 0)
+    const cPhone = canvas()
+    s.draw(cPhone.ctx, height, phoneBounds, 0)
+    const phoneDraws = cPhone.drawCalls.filter(call => call.img === roomImage)
+    expect(phoneDraws, `390×${height} 应仅 1 次原画绘制，零上下镜像`).toHaveLength(1)
+    expect(phoneDraws[0].args, `390×${height} wideRect`).toEqual([wide.x, wide.y, wide.w, wide.h])
+  }
+
+  // 2) 滚至最左（0）与最右（maxScroll），即便超大安全区 bounds=(-20,-50,430,944) 也 100% 覆盖无黑边
+  for (const scrollX of [0, maxScroll]) {
+    scene.scrollRoomBy(scrollX - scene.roomScrollX, h)
+    const c = canvas()
+    scene.draw(c.ctx, h, bounds, 0)
+    const draws = c.drawCalls.filter(call => call.img === roomImage)
+    expect(Math.min(...draws.map(d => d.box.x0))).toBeLessThanOrEqual(bounds.x + 1e-4)
+    expect(Math.max(...draws.map(d => d.box.x1))).toBeGreaterThanOrEqual(bounds.x + bounds.w - 1e-4)
+    expect(Math.min(...draws.map(d => d.box.y0))).toBeLessThanOrEqual(bounds.y + 1e-4)
+    expect(Math.max(...draws.map(d => d.box.y1))).toBeGreaterThanOrEqual(bounds.y + bounds.h - 1e-4)
+  }
+
+  // 3) 兼容旧 720×1280 窄图：绘制在中央 dioramaRect 并自动补齐安全区镜像
+  setTreehouseAsset('room-1f', narrowRoomImage)
+  scene.scrollRoomBy(centerScroll - scene.roomScrollX, h)
+  const cNarrow = canvas()
+  scene.draw(cNarrow.ctx, h, bounds, 0)
+  const narrowDraws = cNarrow.drawCalls.filter(call => call.img === narrowRoomImage)
+  const expectedCore = dioramaRect(roomW, h)
+  expect(narrowDraws.find(d => d.args.length === 4)?.args).toEqual([expectedCore.x, expectedCore.y, expectedCore.w, expectedCore.h])
+})
+
+it('占位假图不会替代真实 720×1280 盒景原画，且同光源分层家具图集优先绘制', () => {
+  const placeholder = { width: 540, height: 960 } as HTMLImageElement
+  setTreehouseAsset('room-1f', placeholder)
+  const litterItem = roomItems.find(item => item.name === '猫耳造型猫砂盆')!
+  const scene = room({ [litterItem.slot]: litterItem.name }, 0)
+  const c1 = canvas()
+  scene.draw(c1.ctx, h, bounds, 0)
+  expect(c1.drawCalls.some(d => d.img === placeholder)).toBe(false)
+
+  const isoAtlas = { width: 827, height: 160, naturalWidth: 827, naturalHeight: 160 } as HTMLImageElement
+  art.setIsoFurnitureAtlas(isoAtlas, 'iso1f')
+  const fallbackSpy = vi.spyOn(art, 'roomArt')
+  const c2 = canvas()
+  scene.draw(c2.ctx, h, bounds, 0)
+  expect(c2.drawCalls.some(d => d.img === isoAtlas)).toBe(true)
+  expect(fallbackSpy).not.toHaveBeenCalled()
+})
+
+it('左/中/右三种平移位置下，点击静态家具与 4F 观景窗均可精确反解世界坐标命中', () => {
+  setTreehouseAsset('room-4f', roomImage)
+  const pieces = roomItems.filter(item => item.floor === 3)
+  const decor = Object.fromEntries(pieces.map(item => [item.slot, item.name]))
+  const scene = room(decor, 3)
+  scene.callCatToSpot(cat.id, '阶梯多层花架', h, 0)
+  scene.draw(canvas().ctx, h, bounds, 4000)
+
+  const roomW = roomStageWidth(h)
+  const maxScroll = roomW - 390
+  const centerScroll = Math.round(maxScroll * 0.5)
+  const core = dioramaRect(roomW, h)
+  const telescope = scene.slotGeometry('lamp', h)!
+  const winWorld = { x: core.x + core.w * 0.372, y: core.y + core.h * 0.558 }
+  const stumpRimWorld = { x: core.x + core.w * 0.855, y: core.y + core.h * 0.805 }
+
+  for (const scrollX of [0, centerScroll, maxScroll]) {
+    scene.scrollRoomBy(scrollX - scene.roomScrollX, h)
+    scene.draw(canvas().ctx, h, bounds, 4000)
+    const pt = scene.worldToScreen(telescope.x, telescope.y, h)
+    if (pt.x > 66 && pt.x < 322) {
+      expect(scene.actionAt(pt, h, 4000), `scrollX=${scrollX}`).toBe('spot-' + telescope.item.name)
+    }
+    const winPt = scene.worldToScreen(winWorld.x, winWorld.y, h)
+    if (winPt.x > 66 && winPt.x < 322) {
+      expect(scene.actionAt(winPt, h, 4000), `window scrollX=${scrollX}`).toBe('spot-window')
+    }
+    const stumpPt = scene.worldToScreen(stumpRimWorld.x, stumpRimWorld.y, h)
+    if (stumpPt.x > 66 && stumpPt.x < 322) {
+      expect(scene.actionAt(stumpPt, h, 4000), `table scrollX=${scrollX}`).toBe('spot-树桩茶几与坐垫')
     }
   }
-  // 1F 扶手伸入门内，4F 拱窗从原图 y≈328px 开始，两处均须露出完整轮廓。
-  expect(frames.get('进门爪印垫')!.left).toBeGreaterThan(x + w * 244 / 720)
-  expect(frames.get('复古挂式马灯')!.foot).toBeLessThan(y + h * 328 / 1280)
-  const table = frames.get('树桩茶几与坐垫')!, tray = frames.get('下午茶点心盘')!
-  expect(tray.left + tray.right).toBeCloseTo(table.left + table.right)
-  expect(tray.foot).toBeCloseTo(table.top + (table.foot - table.top) * 32 / 102)
+
+  // 即使模拟拖动，也不出现旋转回正按钮
+  scene.scrollRoomBy(180, h, 80)
+  expect(scene.actionAt({ x: 352, y: 201 }, h, 100)).not.toBe('reset-orbit')
 })
 
-it('老存档携带越界或旋转/翻转的 floorRoomPos 时，渲染严格回归固定合理位置且零旋转', () => {
-  setTreehouseAsset('room-surfaces', roomImage)
-  const decor: Save['room'] = {
-    rug: '进门爪印垫',
-    play: '猫碗与罐头组',
-    cabinet: '猫粮储物货架',
-    furniture: '猫耳造型猫砂盆',
-    table: '双碗自动饮水台'
-  }
-  const cleanScene = room(decor, {}, 0)
-  const legacyScene = room(decor, {
-    rug: { nx: 0.96, ny: 0.12, rot: 90, flip: true },
-    play: { nx: 0.04, ny: 0.25, rot: -45, flip: true },
-    cabinet: { nx: 0.95, ny: 0.18, rot: 135, flip: true },
-    furniture: { nx: 0.05, ny: 0.10, rot: 60 },
-    table: { nx: 0.50, ny: 0.92, rot: 180, flip: true }
-  }, 0)
-
-  for (const slot of ['rug', 'play', 'cabinet', 'furniture', 'table'] as const) {
-    expect(legacyScene.slotGeometry(slot, h)).toEqual(cleanScene.slotGeometry(slot, h))
-  }
-
-  // 验证实际绘制传递给 roomArt 的坐标与清洁布局完全一致且无旋转变换
-  const drawSpy = vi.spyOn(art, 'roomArt')
-  cleanScene.setRoomZoom(1, h)
-  legacyScene.setRoomZoom(1, h)
-  cleanScene.draw(canvas().ctx, h, bounds, 0)
-  const cleanCalls = drawSpy.mock.calls.map(c => [c[1], c[2], c[3], c[4], c[5]])
-  drawSpy.mockClear()
-  legacyScene.draw(canvas().ctx, h, bounds, 0)
-  const legacyCalls = drawSpy.mock.calls.map(c => [c[1], c[2], c[3], c[4], c[5]])
-  expect(legacyCalls).toEqual(cleanCalls)
-})
-
-it('在房间内长按家具（>= 600ms）并拖动不会进入拖动摆放态，也不修改任何家具坐标', async () => {
+it('惯性滚动中聚焦猫咪，平滑回中并使聚焦猫稳稳停在屏幕 x=195', () => {
   vi.useFakeTimers()
-  const save = newSave()
-  save.cats = [cat]
-  save.selectedCatId = cat.id
-  save.completedLevels = [1]
-  save.unlockedLevel = 2
-  save.tutorials.homeGuideDone = true
-  save.inventory = { 猫碗与罐头组: 1, 猫粮储物货架: 1 }
-  save.floorRooms[0] = { play: '猫碗与罐头组', cabinet: '猫粮储物货架' }
-  const storage = new Map([[saveKey, JSON.stringify(save)]])
-  let input!: (event: Input) => void
-  let frame!: () => void
-  const labels: string[] = []
-  const play = vi.fn()
-  const ctx = new Proxy({} as CanvasRenderingContext2D, {
-    get(_, prop) {
-      if (prop === 'setTransform') return () => { labels.length = 0 }
-      if (prop === 'fillText') return (s: string) => { labels.push(s) }
-      if (prop === 'createLinearGradient' || prop === 'createRadialGradient') return () => ({ addColorStop() {} })
-      return () => {}
-    }
-  })
-  new GameApp({
-    canvas: { width: 390, height: h, getContext: () => ctx },
-    screen: () => ({ width: 390, height: h, dpr: 1, left: 0, top: 0, right: 390, bottom: h }),
-    onInput(fn) { input = fn }, frame(fn) { frame = fn }, onShow() {}, onHide() {}, onResize() {},
-    read: k => storage.get(k), write(k, v) { storage.set(k, v) },
-    loadImage: async path => ({ width: path.includes('/room-') ? 720 : 540, height: path.includes('/room-') ? 1280 : 960 }) as HTMLImageElement,
-    play, setMuted() {}, vibrate() {}, unlockAudio() {}, promptText: async () => undefined,
-    rewardedVideo: async () => false, sidebarStatus: async () => ({ fromSidebar: false, supported: false }),
-    navigateToSidebar: async () => false, startRecord: async () => false, stopRecord: async () => undefined,
-    share: async () => false
-  })
-  const step = (ms = 0) => { vi.advanceTimersByTime(ms); frame() }
-  const send = (kind: Input['kind'], x: number, y: number) => input({ kind, x, y, id: 1 })
-  await vi.advanceTimersByTimeAsync(0)
-  step()
-  send('down', 325, 810); send('up', 325, 810); step()
-  await vi.advanceTimersByTimeAsync(0)
-  step(200)
-  // 点击 1F · 生活层进入房间
-  send('down', 195, 670); send('up', 195, 670); step(100)
-
-  // 计算 1F 猫碗与罐头组在初始视野的屏幕坐标，长按 700ms 并大幅拖动
-  const refScene = room({ play: '猫碗与罐头组', cabinet: '猫粮储物货架' }, {}, 0)
-  setTreehouseAsset('room-surfaces', roomImage)
-  const bowlGeo = refScene.slotGeometry('play', h)!
-  const bowlScreen = refScene.worldToScreen(bowlGeo.x, bowlGeo.y, h)
-  play.mockClear()
-  send('down', bowlScreen.x, bowlScreen.y)
-  step(700)
-  expect(play).not.toHaveBeenCalledWith('lift')
-  expect(labels).not.toContain('拖动自由摆放 · 松手放下（靠边自动滑房）')
-  expect(labels).not.toContain('✓ 确认摆放')
-  send('move', bowlScreen.x + 80, bowlScreen.y - 40); step(40)
-  send('up', bowlScreen.x + 80, bowlScreen.y - 40); step(40)
-  expect(play).not.toHaveBeenCalledWith('drop')
-  const latestSave = JSON.parse(storage.get(saveKey)!) as Save
-  expect(latestSave.floorRoomPos?.[0]?.play).toBeUndefined()
-})
-
-it.each([600, 844, 920])('高度 %i 贴图加载前后保持同一投影，旧版占位图不参与采样', height => {
-  const scene = room({ cabinet: '猫粮储物货架' })
-  scene.scrollRoomBy(42, height, 75)
-  const c = canvas(), position = scene.slotGeometry('cabinet', height)
-  const placeholder = { width: 720, height: 1280 } as HTMLImageElement
-  setTreehouseAsset('room-surfaces', placeholder)
-  scene.draw(c.ctx, height, bounds, 0)
-  expect(c.commands.drawImage.mock.calls.some(([img]) => img === placeholder)).toBe(false)
-  setTreehouseAsset('room-surfaces', roomImage)
-  scene.draw(c.ctx, height, bounds, 60)
-  expect(c.commands.drawImage.mock.calls.some(([img]) => img === roomImage)).toBe(true)
-  expect(scene.slotGeometry('cabinet', height)).toEqual(position)
-})
-
-it('猫咪从后往前逐段变大，超出两端的深度钳制到端点', () => {
-  const sizes = Array.from({ length: 21 }, (_, i) => depthScale(i / 20))
-  for (let i = 1; i < sizes.length; i++) expect(sizes[i]).toBeGreaterThan(sizes[i - 1])
-  expect(depthScale(-1)).toBe(sizes[0])
-  expect(depthScale(2)).toBe(sizes[20])
-})
-
-it.each([0, 1, 2, 3])('楼层索引 %i 横纵转镜与松手后，家具画面、触区和存档一致', floor => {
-  const item = roomItems.find(i => i.floor === floor && i.slot === 'furniture')!
-  const decor = { furniture: item.name }
-  const scene = room(decor, {}, floor)
-  const piece = () => scene.slotGeometry('furniture', h)!
-  const start = piece()
-  const c = canvas()
-  // 绘制中心直接对应触点，挂件也不能再叠加时间偏移。
-  const draw = vi.spyOn(PlayroomView.prototype, 'drawFurniture')
-  scene.scrollRoomBy(-40, h, 95)
-  scene.flingRoom(1200, 900)
-  scene.stepScroll(500, h)
-  scene.draw(c.ctx, h, bounds, 500)
-  const [, f] = draw.mock.calls.at(-1)!
-  expect(Math.abs(start.x - f.x)).toBeGreaterThan(5)
-  expect(f.groundY).toBeLessThan(start.groundY)
-  expect(scene.actionAt(scene.worldToScreen(f.x, f.y, h), h, 500)).toBe('spot-' + item.name)
-  scene.scrollRoomBy(-680, h, -95)
-  expect(piece().x).toBeCloseTo(start.x)
-  expect(piece().groundY).toBeCloseTo(start.groundY)
-  expect(decor).toEqual({ furniture: item.name })
-})
-
-it.each([.55, 1, 1.2])('手动缩放 %f 仍锁定满屏，转镜不平移视口', zoom => {
-  const scene = room()
-  scene.setRoomZoom(zoom, h)
-  scene.scrollRoomBy(180, h, 60)
-  scene.draw(canvas().ctx, h, bounds, 500)
-  expect(scene.roomZoom).toBe(1)
-  expect(scene.worldToScreen(0, 0, h)).toEqual({ x: 0, y: 0 })
-  expect(scene.worldToScreen(390, h, h)).toEqual({ x: 390, y: h })
-})
-
-it('门垫旋转四分之一圈后长边与触区一同转向', () => {
-  const scene = room({ rug: '进门爪印垫' })
-  scene.scrollRoomBy(180, h)
-  const mat = scene.slotGeometry('rug', h)!
-  // 以真实地板上的长短边取点，侧看时屏幕纵深已经透视缩短。
-  const { u, v } = mat.iso!
-  const view = new PlayroomView(h, -Math.PI / 2)
-  expect(view.hitsFurniture(mat, view.project(u, v + .11))).toBe(false)
-  expect(view.hitsFurniture(mat, view.project(u + .11, v))).toBe(true)
-})
-
-it('四楼窗台触区随拱窗转动，背向镜头时消失', () => {
-  const scene = room({}, {}, 3)
-  const point = { x: 195, y: 371 }
-  // 下三层相同位置是墙面，不能触发阁楼窗台互动。
-  for (const floor of [0, 1, 2]) expect(room({}, {}, floor).actionAt(point, h, 0)).not.toBe('spot-window')
-  expect(scene.actionAt(point, h, 0)).toBe('spot-window')
-  scene.scrollRoomBy(70, h)
-  expect(scene.actionAt(point, h, 0)).not.toBe('spot-window')
-  const view = new PlayroomView(h, -70 * Math.PI / 360, 0, 3)
-  expect(scene.actionAt(view.project(.51, 0, .5), h, 0)).toBe('spot-window')
-  scene.scrollRoomBy(290, h)
-  expect(scene.actionAt(point, h, 0)).not.toBe('spot-window')
-})
-
-it('正视时前排食盆按脚点遮住后排货架', () => {
-  setTreehouseAsset('room-surfaces', roomImage)
-  const scene = room({ cabinet: '猫粮储物货架', play: '猫碗与罐头组' }, {}, 0)
-  const backShelf = scene.slotGeometry('cabinet', h)!
-  const frontBowl = scene.slotGeometry('play', h)!
-  expect(frontBowl.sortY).toBeGreaterThan(backShelf.sortY)
-})
-
-it('点击固定位食盆后，猫咪走近切入进食的那一帧仍在可行走梯形边界内', () => {
-  setTreehouseAsset('room-surfaces', roomImage)
-  const scene = room({ cabinet: '猫粮储物货架' }, {}, 0)
-  const poses = vi.spyOn(CatRoam.prototype, 'pose')
-  scene.callCatToSpot(cat.id, '猫粮储物货架', h, 0)
-  scene.draw(canvas().ctx, h, bounds, 1600)
-  const pose = poses.mock.results[0].value
-  const stage = poses.mock.calls[0][3]!
-  expect(pose.mode).toBe('eat')
-  expect(pose.x).toBeGreaterThanOrEqual(stage.xBoundsAtDepth!(pose.depth).minX)
-  expect(pose.x).toBeLessThanOrEqual(stage.xBoundsAtDepth!(pose.depth).maxX)
-})
-
-it('全景中后排货架、行走的猫和前排食盆按脚点交错绘制', () => {
-  const save = newSave()
-  save.cats = [cat]
-  save.tutorials.homeGuideDone = true
-  save.floorRooms[0] = { cabinet: '猫粮储物货架', play: '猫碗与罐头组' }
-  const order: string[] = []
-  vi.spyOn(art, 'roomArt').mockImplementation((_ctx, name) => { order.push(name) })
-  vi.spyOn(catArt, 'drawCat').mockImplementation(() => { order.push('猫') })
-  new CatHomeScene(save, 0).draw(canvas().ctx, h, bounds, 0)
-  expect(order).toEqual(['猫粮储物货架', '猫', '猫碗与罐头组'])
-})
-
-it.each([600, 844])('玩耍层高度 %i 转动镜头后，点按真实画面中的跳台仍命中原槽位', height => {
-  setTreehouseAsset('room-surfaces', roomImage)
-  const scene = room({ wallArt: '壁挂猫跳台' }, {}, 1)
-  const c = canvas()
-  let screen = { x: 0, y: 0 }
-  // 从实际画布变换反推触点，避免正反变换同时漏掉视差却误通过。
-  vi.spyOn(PlayroomView.prototype, 'drawFurniture').mockImplementation((_ctx, f) => {
-    screen = c.at(f.x, f.y)
-  })
-  scene.draw(c.ctx, height, bounds, 500)
-  const before = screen.x
-  scene.scrollRoomBy(60, height, 20)
-  scene.draw(c.ctx, height, bounds, 550)
-  expect(screen.x).toBeLessThan(before - 3)
-  expect(scene.actionAt(screen, height, 550)).toBe('spot-壁挂猫跳台')
-})
-
-it.each([600, 844])('二楼高度 %i 的俯仰有上下限，斜滑后仍能点击跳台，松手不回弹', height => {
-  const scene = room({ wallArt: '壁挂猫跳台' }, {}, 1)
-  const shelf = () => scene.slotGeometry('wallArt', height)!
-  const start = shelf()
-  const c = canvas()
-  scene.scrollRoomBy(40, height, height)
-  const high = shelf()
-  expect(high.groundY).toBeLessThan(start.groundY)
-  expect(high.x).toBeLessThan(start.x)
-  scene.scrollRoomBy(0, height, height)
-  expect(shelf().groundY).toBeCloseTo(high.groundY)
-  scene.flingRoom(10, 1000)
-  scene.stepScroll(1200, height)
-  scene.draw(c.ctx, height, bounds, 1200)
-  expect(scene.actionAt(high, height, 1200)).toBe('spot-壁挂猫跳台')
-  scene.scrollRoomBy(0, height, -height)
-  const low = shelf()
-  expect(low.groundY).toBeGreaterThan(start.groundY)
-  expect(low.h).toBeGreaterThan(high.h)
-  scene.scrollRoomBy(0, height, -height)
-  expect(shelf().groundY).toBeCloseTo(low.groundY)
-  scene.draw(c.ctx, height, bounds, 1400)
-  expect(scene.actionAt(low, height, 1400)).toBe('spot-壁挂猫跳台')
-})
-
-it.each([[0, 600, .58, -1], [1, 844, 0, 0], [1, 844, -1.17, 1], [2, 844, 2.65, .4], [3, 844, 0, 0], [3, 844, -1.17, 1]])(
-  '楼层索引 %i、高度 %i、环视 %f、俯仰 %f 时屋檐与相邻墙顶共用角点', (floor, height, yaw, tilt) => {
-    const c = canvas()
-    const roof: Point[] = [], wall: Point[] = []
-    // 同一图集两层的墙面上下排列，天花左右排列。
-    const slot = floor % 2
-    c.commands.drawImage.mockImplementation((_, x, y, w, h) => {
-      // 去掉采样外扩的 1 像素。屋面左下角和相邻墙面右上角都在三角形的公共对角线上。
-      if (x === 1 + slot * 540 && Math.round(y + h - 1) === 1502) roof.push(c.at(0, h - 2))
-      const right = Math.round(x + w - 1)
-      const row = y - slot * 640
-      if ((row === 1 || row === 321) && (right === 538 || right === 1078)) wall.push(c.at(w - 2, 0))
-    })
-    const view = new PlayroomView(height, yaw, tilt, floor)
-    view.draw(c.ctx, { x: 0, y: 0, w: 390, h: height }, roomImage)
-    const visible = wall.filter(p => p.x > 0 && p.x < 390)
-    expect(visible.length).toBeGreaterThan(0)
-    for (const p of visible) expect(roof.some(q => Math.hypot(p.x - q.x, p.y - q.y) < .01)).toBe(true)
-    if (yaw === 0) {
-      // 正面保留两侧墙，后墙至少占 390 逻辑宽度中的 300，屋顶不再占据上三分之一。
-      const xs = visible.map(p => p.x)
-      expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThanOrEqual(300)
-      expect(visible[0].y).toBeLessThan(height * .27)
-    }
-  })
-
-it('二楼七件家具摆满后仍留出中央活动区', () => {
-  const pieces = roomItems.filter(item => item.floor === 1)
-  const scene = room(Object.fromEntries(pieces.map(item => [item.slot, item.name])), {}, 1)
-  for (const item of pieces) {
-    // 按避障半径检查净空，避免只缩小画面却仍让猫绕远路。
-    const { u, v, radius } = scene.slotGeometry(item.slot, h)!.iso!
-    expect(Math.hypot(u - .5, v - .5) - radius, item.name).toBeGreaterThan(.15)
-  }
-})
-
-it('同一视角连续换层时，墙和天花只使用本层图集中的对应区域', () => {
-  const scene = room()
-  const c = canvas()
-  const upper = { ...roomImage } as HTMLImageElement
-  setTreehouseAsset('room-surfaces', roomImage)
-  // 上层图集迟到时也不能临时借用下层的墙。
-  scene.enterFloor(3, 0)
-  scene.draw(c.ctx, h, bounds, 0)
-  expect(c.commands.drawImage.mock.calls.some(([img]) => img === roomImage)).toBe(false)
-  setTreehouseAsset('room-upper-surfaces', upper)
-  for (const floor of [0, 1, 2, 3, 0]) {
-    scene.switchFloor(1, 100)
-    c.commands.drawImage.mockClear()
-    scene.draw(c.ctx, h, bounds, 100)
-    const tiles = c.commands.drawImage.mock.calls.filter(([img]) => img === roomImage || img === upper)
-    const slot = floor % 2
-    expect(tiles.every(([img]) => img === (floor < 2 ? roomImage : upper))).toBe(true)
-    // 正面后墙的第一格、屋顶的左沿都带一像素的采样余量。
-    expect(tiles.some(([, x, y]) => x === 1 && y === 1 + slot * 640)).toBe(true)
-    expect(tiles.some(([, x, y]) => x === 1 + slot * 540 && y >= 1280 && y < 1504)).toBe(true)
-  }
-})
-
-it('二楼水彩贴图只在视角变化时重绘，转镜复用离屏画布', () => {
-  const save = newSave()
-  save.cats = [cat]
-  save.tutorials.homeGuideDone = true
-  const offscreen = canvas(), main = canvas()
-  const factory = vi.fn((width: number, height: number) => ({ width, height, getContext: () => offscreen.ctx }))
-  const scene = new CatHomeScene(save, 0, false, factory)
-  scene.enterFloor(1, 0)
-  const atlas = { width: 1080, height: 1920 } as HTMLImageElement
-  setTreehouseAsset('room-surfaces', atlas)
-  scene.draw(main.ctx, h, bounds, 500)
-  // 环视时屋顶、墙面和地板由三个独立的纹理区投影，缝边采样也不得越界。
-  const images = offscreen.commands.drawImage.mock.calls.filter(([img]) => img === atlas)
-  expect(images.some(([, , y]) => y >= 640 && y < 1280)).toBe(true)
-  expect(images.some(([, , y]) => y >= 1280 && y < 1504)).toBe(true)
-  expect(images.some(([, , y]) => y >= 1504)).toBe(true)
-  expect(images.every(([, x, y, w, height]) =>
-    x >= 0 && y >= 0 && x + w <= atlas.width && y + height <= atlas.height)).toBe(true)
-  offscreen.commands.drawImage.mockClear()
-  scene.draw(main.ctx, h, bounds, 520)
-  expect(offscreen.commands.drawImage).not.toHaveBeenCalled()
-  scene.scrollRoomBy(0, h, 160)
-  scene.draw(main.ctx, h, bounds, 540)
-  expect(offscreen.commands.drawImage).toHaveBeenCalled()
-  expect(factory).toHaveBeenCalledTimes(1)
-})
-
-it.each([0, 1, 2, 3])('楼层索引 %i 空房没有额外摆件或隐形障碍，装上和收起只影响本层', floor => {
-  const decor: Save['room'] = {}
-  const scene = room(decor, {}, floor)
-  const c = canvas()
-  const draw = vi.spyOn(PlayroomView.prototype, 'drawFurniture')
-  const poses = vi.spyOn(CatRoam.prototype, 'pose')
-  const item = roomItems.find(i => i.floor === floor && i.slot === 'cabinet') ?? roomItems.find(i => i.floor === floor)!
-  // 仅加载房屋表面和全景所需资源，空房不得偷偷合入另一套摆件。
-  expect(TREEHOUSE_ASSETS.map(a => a.id).sort()).toEqual(['basket-back','basket-front','house-bg','room-surfaces','room-upper-surfaces'])
-  scene.draw(c.ctx, h, bounds, 0)
-  expect(draw).not.toHaveBeenCalled()
-  expect(poses.mock.calls.at(-1)![3]!.floorMap!.obstacles).toEqual([])
-  decor[item.slot] = item.name
-  scene.draw(c.ctx, h, bounds, 100)
-  expect(draw.mock.calls.map(([, f]) => f.item.name)).toEqual([item.name])
-  delete decor[item.slot]
-  draw.mockClear()
-  scene.draw(c.ctx, h, bounds, 200)
-  expect(draw).not.toHaveBeenCalled()
-  expect(poses.mock.calls.at(-1)![3]!.floorMap!.obstacles).toEqual([])
-})
-
-it('二楼转半圈交换前后遮挡，松手保留角度，整圈回到原位', () => {
-  // 不依赖原画加载成功，避免冷启动期间镜头和命中区域跳动。
-  const scene = room({ wallArt: '壁挂猫跳台', bed: '趣味穿行猫隧道' }, {}, 1)
-  const shelf = () => scene.slotGeometry('wallArt', h)!
-  const tunnel = () => scene.slotGeometry('bed', h)!
-  const start = shelf()
-  expect(start.sortY).toBeLessThan(tunnel().sortY)
-  scene.scrollRoomBy(360, h)
-  const opposite = shelf()
-  expect(opposite.x).toBeLessThan(start.x)
-  expect(opposite.sortY).toBeGreaterThan(tunnel().sortY)
-  expect(opposite.w).toBeGreaterThan(start.w)
-  scene.flingRoom(900)
-  scene.stepScroll(1600, h)
-  expect(shelf().x).toBeCloseTo(opposite.x)
-  scene.scrollRoomBy(360, h)
-  expect(shelf().x).toBeCloseTo(start.x)
-  expect(shelf().groundY).toBeCloseTo(start.groundY)
-})
-
-it('玩耍层穿过隧道时管身挡住猫，出洞后经低台跳上猫爬架', () => {
-  setTreehouseAsset('room-surfaces', roomImage)
-  const scene = room({ bed: '趣味穿行猫隧道', furniture: '多层实木猫爬架' }, {}, 1)
-  const c = canvas()
-  const poses = vi.spyOn(CatRoam.prototype, 'pose')
-  const pipe = scene.slotGeometry('bed', h)!
-  const tree = scene.slotGeometry('furniture', h)!.iso!
+  vi.setSystemTime(new Date(2026, 5, 1, 12))
+  setTreehouseAsset('room-1f', roomImage)
+  const scene = room({}, 0)
   const cats = vi.spyOn(catArt, 'drawCat')
-  const view = new PlayroomView(h, 0)
-  let entered = false, hidden = false, emerged = false, low = false, high = false
-  for (let now = 0; now <= 7600; now += 80) {
-    scene.draw(c.ctx, h, bounds, now)
-    const pose = poses.mock.results.at(-1)!.value
-    // 脚点从画布实绘参数读取，不能拿寻路平面的坐标直接与屏幕比较。
-    const [,,, x, y, scale] = cats.mock.calls.at(-1)!
-    const feet = y + 62 * scale
-    if (pose.mode === 'peek') {
-      if (pose.spotProgress < .1) entered = x > pipe.x
-      if (!hidden && pose.spotProgress > .47 && pose.spotProgress < .53) {
-        const p = scene.worldToScreen(pipe.x, pipe.y, h)
-        expect(scene.actionAt(p, h, now)).toBe('spot-趣味穿行猫隧道')
-        hidden = true
-      }
-      if (pose.spotProgress > .9) emerged = x < pipe.x
-    }
-    if (pose.mode === 'jump' && pose.lift === 0 && pose.rise === lowStep) {
-      const foot = view.project(tree.u + .05, tree.v)
-      expect(feet).toBeCloseTo(foot.y - lowStep * foot.scale)
-      low = true
-    }
-    if (pose.mode === 'perch' && pose.rise === highStep) {
-      const foot = view.project(tree.u - .05, tree.v)
-      expect(feet).toBeCloseTo(foot.y - highStep * foot.scale)
-      high = true
-    }
+  const expectedCenter = Math.round((roomStageWidth(h) - 390) * 0.5)
+  scene.draw(canvas().ctx, h, bounds, 0)
+  scene.scrollRoomBy(80, h)
+  scene.flingRoom(900)
+  expect(scene.roomScrollX).toBe(expectedCenter + 80)
+
+  scene.focusCat(cat.id, h, 1000)
+  for (let t = 1000; t <= 1400; t += 32) {
+    scene.stepScroll(t, h)
   }
-  expect({ entered, hidden, emerged, low, high }).toEqual({ entered: true, hidden: true, emerged: true, low: true, high: true })
+  expect(scene.roomScrollX).toBe(expectedCenter)
+  cats.mockClear()
+  scene.draw(canvas().ctx, h, bounds, 1400)
+  expect(cats.mock.calls[0][3]).toBeCloseTo(195, 0)
 })
 
-it('旋转或俯仰偏离正视角后露出回正罗盘钮，点击后 320ms 丝滑回正并自动隐藏', () => {
-  const scene = room({ furniture: '猫耳造型猫砂盆' }, {}, 0)
-  const resetCenter = { x: 352, y: 201 }
-  // 默认正视角不显示回正钮
-  expect(scene.isOrbitOffset).toBe(false)
-  expect(scene.actionAt(resetCenter, h, 0)).not.toBe('reset-orbit')
-  // 环视与俯仰偏离后露出回正钮
-  scene.scrollRoomBy(120, h, 80)
-  expect(scene.isOrbitOffset).toBe(true)
-  expect(scene.actionAt(resetCenter, h, 100)).toBe('reset-orbit')
-  // 触发平滑回正并在 320ms 后严格归零
-  scene.resetOrbit(100)
-  expect(scene.stepScroll(260, h)).toBe(true)
-  expect(scene.stepScroll(460, h)).toBe(false)
-  expect(scene.isOrbitOffset).toBe(false)
-  expect(scene.actionAt(resetCenter, h, 460)).not.toBe('reset-orbit')
-})
-
-it.each([2, 3])('楼层索引 %i 挂件、绳结和摆放反馈在不同时刻使用相同的画布坐标', floor => {
-  const pieces = roomItems.filter(item => item.floor === floor)
-  const scene = room(Object.fromEntries(pieces.map(item => [item.slot, item.name])), {}, floor)
-  const atlas = { width: 540, height: 540 } as HTMLImageElement
-  art.setFurnitureAtlas(atlas, floor === 2 ? 'f3f' : 'f4f')
-  scene.highlightSlot(floor === 2 ? 'furniture' : 'lamp', 100)
-  scene.scrollRoomBy(38, h, 67)
-  // 捕获目标矩形经真实画布变换后的角点，避免只验证布局、遗漏绘制时的额外拉伸。
-  const frame = (now: number) => {
-    const c = canvas()
-    const points: Point[] = []
-    c.commands.drawImage.mockImplementation((image, _x, _y, _w, _h, x, y, w, height) => {
-      if (image === atlas) points.push(c.at(x, y), c.at(x + w, y + height))
-    })
-    scene.draw(c.ctx, h, bounds, now)
-    return points
+it('猫咪在 45° 菱形地板内自由漫步与跨层全景树屋巡逻保持稳定', () => {
+  const roam = new CatRoam(0, 0)
+  const stage = { floorTop: 460, floorBottom: 680, spots: [], minX: 80, maxX: 310 }
+  for (let t = 0; t <= 5000; t += 250) {
+    const p = roam.pose(t, cat, false, stage)
+    expect(p.x).toBeGreaterThanOrEqual(79)
+    expect(p.x).toBeLessThanOrEqual(311)
   }
-  const start = frame(100)
-  expect(start.length).toBeGreaterThan(10)
-  expect(frame(255)).toEqual(start)
-  expect(frame(1450)).toEqual(start)
+
+  const tower = new CatTowerRoam(0, 0, 0, cat.id)
+  const tp = tower.pose(1200, 4, false)
+  expect(tp.floor).toBeGreaterThanOrEqual(0)
+  expect(tp.floor).toBeLessThan(4)
 })
 
-it('聚焦放大过程中手动转镜会锁住上一帧倍率和偏移，退出后恢复当前角度', () => {
-  const scene = room({ cabinet: '猫粮储物货架' })
-  const c = canvas()
-  scene.focusCat(cat.id, h, 0)
-  scene.draw(c.ctx, h, bounds, 80)
-  const origin = scene.worldToScreen(0, 0, h)
-  const end = scene.worldToScreen(390, h, h)
-  expect(end.x - origin.x).toBeGreaterThan(390)
-  scene.scrollRoomBy(80, h, 40)
-  scene.draw(c.ctx, h, bounds, 900)
-  expect(scene.worldToScreen(0, 0, h)).toEqual(origin)
-  expect(scene.worldToScreen(390, h, h)).toEqual(end)
-  const piece = scene.slotGeometry('cabinet', h)
-  scene.clearCatFocus()
-  scene.draw(c.ctx, h, bounds, 2100)
-  expect(scene.worldToScreen(390, h, h)).toEqual({ x: 390, y: h })
-  expect(scene.slotGeometry('cabinet', h)).toEqual(piece)
-})
+it('满摆时透明像素不抢占点击：390×844 下 4F 观景窗/茶几桌沿与 1F 猫砂盆精准命中', () => {
+  const roomW = roomStageWidth(h)
+  const maxScroll = roomW - 390
+  const centerScroll = Math.round(maxScroll * 0.5)
+  const core = dioramaRect(roomW, h)
 
-it('壁挂饰与后墙共面，侧视时按投影边界命中，背面无隐形触区', () => {
-  const scene = room({ wallArt: '编织壁挂饰' }, {}, 2)
-  for (const dx of [0, 83, 360]) {
-    // 分别从正视、斜视与背面检查墙体正反向，避免错误沿用屏幕矩形。
-    scene.enterFloor(2, 0)
-    scene.scrollRoomBy(dx, h, 50)
-    const view = new PlayroomView(h, -dx * Math.PI / 360, 50 / (h * .28), 2)
-    const art = scene.slotGeometry('wallArt', h)!
-    const { u, width } = art.iso!
-    const left = view.project(u - width / 828, 0, h * .435 * .78 / 414)
-    // 乘除顺序不同会产生浮点尾差，按远小于一个像素的误差判断。
-    expect(art.quad![0].x).toBeCloseTo(left.x, 8)
-    expect(art.quad![0].y).toBeCloseTo(left.y, 8)
-    expect(view.hitsFurniture(art, art)).toBe(dx !== 360)
+  // 4F 满摆
+  setTreehouseAsset('room-4f', roomImage)
+  const pieces4f = roomItems.filter(item => item.floor === 3)
+  const decor4f = Object.fromEntries(pieces4f.map(item => [item.slot, item.name]))
+  const scene4f = room(decor4f, 3)
+  scene4f.callCatToSpot(cat.id, '阶梯多层花架', h, 0)
+  scene4f.draw(canvas().ctx, h, bounds, 4000)
+
+  const winPt = scene4f.worldToScreen(core.x + core.w * 0.372, core.y + core.h * 0.558, h)
+  expect(scene4f.actionAt(winPt, h, 4000)).toBe('spot-window')
+  // 树桩茶几右缘靠右，先右滑到可见安全区内验证透明点心盘角落不抢占茶几点击
+  scene4f.scrollRoomBy(maxScroll - scene4f.roomScrollX, h)
+  scene4f.draw(canvas().ctx, h, bounds, 4000)
+  const stumpPt = scene4f.worldToScreen(core.x + core.w * 0.855, core.y + core.h * 0.805, h)
+  expect(scene4f.actionAt(stumpPt, h, 4000)).toBe('spot-树桩茶几与坐垫')
+
+  // 1F 满摆（左/中/右三种平移位置下 24×24 掩码均精准命中猫砂盆）
+  setTreehouseAsset('room-1f', roomImage)
+  const pieces1f = roomItems.filter(item => item.floor === 0)
+  const decor1f = Object.fromEntries(pieces1f.map(item => [item.slot, item.name]))
+  const scene1f = room(decor1f, 0)
+  scene1f.callCatToSpot(cat.id, '进门爪印垫', h, 0)
+  scene1f.scrollRoomBy(0, h)
+  const litterEdgeWorld = { x: core.x + core.w * 0.684, y: core.y + core.h * 0.587 }
+  for (const scrollX of [0, centerScroll, maxScroll]) {
+    scene1f.scrollRoomBy(scrollX - scene1f.roomScrollX, h)
+    scene1f.draw(canvas().ctx, h, bounds, 4000)
+    const pt = scene1f.worldToScreen(litterEdgeWorld.x, litterEdgeWorld.y, h)
+    if (pt.x > 66 && pt.x < 322) {
+      expect(scene1f.actionAt(pt, h, 4000), `1F scrollX=${scrollX}`).toBe('spot-猫耳造型猫砂盆')
+    }
   }
 })
 
-it.each([0, 1, 2, 3])('楼层索引 %i 全部七件家具在整圈环视和俯仰极值下不偏离各自地板锚点', floor => {
-  const pieces = roomItems.filter(item => item.floor === floor)
-  const scene = room(Object.fromEntries(pieces.map(item => [item.slot, item.name])), {}, floor)
-  for (const tilt of [-1, 0, 1]) {
-    scene.enterFloor(floor, 0)
-    scene.scrollRoomBy(0, h, tilt * h)
-    const start = pieces.map(item => scene.slotGeometry(item.slot, h)!)
-    for (let step = 1; step <= 24; step++) {
-      scene.scrollRoomBy(30, h)
-      const view = new PlayroomView(h, -step * Math.PI / 12, tilt, floor)
-      for (const original of start) {
-        const f = scene.slotGeometry(original.item.slot, h)!
-        const { u, v, width, rise } = f.iso!
-        const foot = view.project(u, v)
-        expect(f.groundY).toBeCloseTo(foot.y, 7)
-        if (step === 24) {
-          for (const key of ['x', 'y', 'w', 'h'] as const) expect(f[key]).toBeCloseTo(original[key], 7)
+it('4F 单摆下午茶点心盘时 floorMap 生成 0.115 避障且 CatRoam 实际漫步全程不进入 0.09 半径区，合摆茶几时不重复', () => {
+  const decor: Save['room'] = { play: '下午茶点心盘' }
+  const scene = room(decor, 3)
+  const soloMap = scene.roomFloorMap(h)
+  const trayObs = soloMap.obstacles.find(o => o.name === '下午茶点心盘')
+  expect(trayObs).toBeDefined()
+  expect(trayObs!.radius).toBeGreaterThanOrEqual(0.115)
+  expect(soloMap.key).toContain('下午茶点心盘')
+
+  // 1) 等距规划校验：起点到终点直穿茶盘中心 (u=0.9397, v=0.5551) 时，planIsoPath 须绕行而非直穿
+  const from = { u: 0.90, v: 0.40 }
+  const to = { u: 0.90, v: 0.72 }
+  const route = planIsoPath(from, to, soloMap.obstacles)
+  expect(route.length).toBeGreaterThan(1)
+  const waypoints = [from, ...route]
+  for (let i = 1; i < waypoints.length; i++) {
+    const a = waypoints[i - 1], b = waypoints[i]
+    const du = b.u - a.u, dv = b.v - a.v
+    const len2 = du * du + dv * dv || 1
+    const t = Math.max(0, Math.min(1, ((trayObs!.u - a.u) * du + (trayObs!.v - a.v) * dv) / len2))
+    const dist = Math.hypot(a.u + du * t - trayObs!.u, a.v + dv * t - trayObs!.v)
+    expect(dist).toBeGreaterThanOrEqual(trayObs!.radius - 1e-6)
+  }
+
+  // 2) 实际 CatRoam 漫步轨迹校验：沿贴近茶盘的对角路线全程采样，世界坐标反解 (u, v) 均严格 >= 0.09
+  const box = soloMap.box
+  const floorTop = Math.round(box.y + soloMap.diamond.top.y * box.h + (soloMap.diamond.bottom.y - soloMap.diamond.top.y) * box.h * 0.14)
+  const floorBottom = Math.round(box.y + soloMap.diamond.bottom.y * box.h - (soloMap.diamond.bottom.y - soloMap.diamond.top.y) * box.h * 0.10)
+  const span = Math.max(40, floorBottom - floorTop)
+  const roamStage = {
+    floorTop,
+    floorBottom,
+    spots: [],
+    floorMap: soloMap,
+    minX: box.x + 24,
+    maxX: box.x + box.w - 24
+  }
+  const roam = new CatRoam(0, 0)
+  // 模拟从左下方走到右上方（经过茶盘附近的典型路径），验证 100% 采样点距离茶盘 >= 0.09
+  const startPt = { x: box.x + 205, y: 675 }
+  const targetSpot = {
+    id: 'probe', kind: 'play' as const, x: box.x + 305, y: 570,
+    scale: 0.52, preferPose: 'play' as const, approach: 'walk' as const
+  }
+  roam.placeAt(startPt.x, (startPt.y - floorTop) / span, roamStage, 0, 0)
+  roam.goToSpot(targetSpot, roamStage, 0)
+  let minIsoDist = Infinity
+  for (let ms = 0; ms <= 2000; ms += 4) {
+    const p = roam.pose(ms, cat, false, roamStage)
+    const uv = worldToIso(soloMap.diamond, p.x - box.x, p.y - box.y, box.w, box.h)
+    minIsoDist = Math.min(minIsoDist, Math.hypot(uv.u - trayObs!.u, uv.v - trayObs!.v))
+  }
+  expect(minIsoDist).toBeGreaterThanOrEqual(0.09)
+
+  // 合摆树桩茶几后，茶盘位于桌面（support === 'table'），不重复生成地面障碍
+  decor.table = '树桩茶几与坐垫'
+  const stackedMap = scene.roomFloorMap(h)
+  expect(stackedMap.obstacles.some(o => o.name === '下午茶点心盘')).toBe(false)
+  expect(stackedMap.obstacles.some(o => o.name === '树桩茶几与坐垫')).toBe(true)
+})
+
+it('回归：4F 单摆下午茶点心盘在固定随机序列与三种屏高下，10000ms 全程采样均严格 >= 0.09', () => {
+  const randomSeq = [0.9, 0.97337, 0.42, 0.69, 0.48901, 0.97575, 0.23]
+  for (const height of [600, 844, 900]) {
+    let idx = 0
+    const randSpy = vi.spyOn(Math, 'random').mockImplementation(() => randomSeq[idx++ % randomSeq.length])
+    try {
+      const scene = room({ play: '下午茶点心盘' }, 3)
+      const soloMap = scene.roomFloorMap(height)
+      const trayObs = soloMap.obstacles.find(o => o.name === '下午茶点心盘')
+      expect(trayObs, `h=${height} tray obstacle`).toBeDefined()
+      const box = soloMap.box
+      const floor = Math.round(box.y + soloMap.diamond.top.y * box.h)
+      const bottom = Math.round(box.y + soloMap.diamond.bottom.y * box.h)
+      const floorSpan = Math.max(80, bottom - floor)
+      const floorTop = floor + Math.round(floorSpan * 0.14)
+      const floorBottom = Math.max(floorTop + 44, bottom - Math.round(floorSpan * 0.10))
+      const mid = isoBoundsAtDepth(soloMap.diamond, 0.5, box.w, box.h, 0.14)
+      const roamStage = {
+        floorTop,
+        floorBottom,
+        spots: [],
+        floorMap: soloMap,
+        minX: box.x + mid.minX,
+        maxX: box.x + mid.maxX,
+        xBoundsAtDepth: (depth: number) => {
+          const y = floorTop + (floorBottom - floorTop) * depth
+          const d = (y - floor) / (bottom - floor)
+          const b = isoBoundsAtDepth(soloMap.diamond, d, box.w, box.h, 0.07)
+          return { minX: box.x + b.minX, maxX: box.x + b.maxX }
         }
-        // 平面、爬架与隧道有独立的投影包围盒，其余道具按脚点和托面校验。
-        if (f.quad || f.item.name === '趣味穿行猫隧道' || f.item.name === '多层实木猫爬架' || f.item.name === '壁挂猫跳台') continue
-        expect(f.x).toBeCloseTo(foot.x, 7)
-        expect(f.w).toBeCloseTo(width * foot.scale, 7)
-        if (f.support === 'table') expect(f.y + f.h * .36).toBeCloseTo(view.project(u, v, 48 / 414).y)
-        if (rise) expect(f.y + f.h * (f.support === 'beam' ? .29 : .08)).toBeCloseTo(view.project(u, v, rise / 414).y)
       }
+      const roam = new CatRoam(0, 0)
+      let minIsoDist = Infinity
+      for (let ms = 0; ms <= 10000; ms += 16) {
+        const p = roam.pose(ms, cat, false, roamStage)
+        const uv = worldToIso(soloMap.diamond, p.x - box.x, p.y - box.y, box.w, box.h)
+        minIsoDist = Math.min(minIsoDist, Math.hypot(uv.u - trayObs!.u, uv.v - trayObs!.v))
+      }
+      expect(minIsoDist, `390×${height} minIsoDist`).toBeGreaterThanOrEqual(0.09)
+    } finally {
+      randSpy.mockRestore()
+    }
+  }
+})
+
+it('方案 1A：cathome 分包加载中时，全景页显示温馨绘本加载卡片且不绘制裸露棕底爪印占位方块', () => {
+  const save = newSave()
+  save.cats = [cat]
+  save.tutorials.homeGuideDone = true
+  const scene = new CatHomeScene(save, 0)
+  scene.catHomeLoading = true
+  const texts: string[] = []
+  const fallbackSpy = vi.spyOn(art, 'roomArt')
+  const noop = () => {}
+  const ctx = new Proxy({
+    fillText(s: string) { texts.push(s) },
+    measureText: (s: string) => ({ width: s.length * 10 }),
+    createLinearGradient: () => ({ addColorStop: noop }),
+    createRadialGradient: () => ({ addColorStop: noop })
+  }, {
+    get(target, key) { return Reflect.get(target, key) ?? noop }
+  }) as unknown as CanvasRenderingContext2D
+
+  scene.draw(ctx, h, bounds, 500)
+  expect(texts.some(t => t.startsWith('正在布置温馨猫屋'))).toBe(true)
+  expect(fallbackSpy).not.toHaveBeenCalled()
+
+  // 边界回归：当树屋底图先于家具图集解码完成（catHomeLoading 仍为 true），绝不闪现 28 个棕色爪印占位块！
+  setTreehouseAsset('house-bg', { width: 1080, height: 1920, naturalWidth: 1080, naturalHeight: 1920 } as HTMLImageElement)
+  scene.draw(ctx, h, bounds, 800)
+  expect(fallbackSpy).not.toHaveBeenCalled()
+})
+
+it('抖音真机 Helium Canvas 气泡不透明回归：渐变填充前必须先执行纯色不透明 hex 底填充', () => {
+  const check = (label: string, drawFn: (ctx: CanvasRenderingContext2D) => void) => {
+    const fills: string[] = []
+    let currentFill: unknown = '#000000'
+    const noop = () => {}
+    const ctx = new Proxy({
+      get fillStyle() { return currentFill },
+      set fillStyle(v: unknown) { currentFill = v },
+      fill() {
+        if (typeof currentFill === 'string') fills.push(currentFill)
+        else fills.push('GRADIENT')
+      },
+      measureText: (s: string) => ({ width: s.length * 12 }),
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop })
+    }, {
+      get(target, key) {
+        if (key in target) return Reflect.get(target, key)
+        return noop
+      },
+      set(target, key, value) {
+        if (key in target) { Reflect.set(target, key, value); return true }
+        return true
+      }
+    }) as unknown as CanvasRenderingContext2D
+    drawFn(ctx)
+    const gradIdx = fills.indexOf('GRADIENT')
+    expect(gradIdx, `${label} 应包含渐变填充`).toBeGreaterThan(0)
+    const prev = fills[gradIdx - 1]
+    expect(prev, `${label} 渐变前须先用不透明 #hex 铺底重置 Helium 透明度`).toMatch(/^#[0-9A-Fa-f]{6}$/)
+  }
+
+  check('drawSpeechBubble', ctx => drawSpeechBubble(ctx, { cx: 195, bottomY: 360, text: '呼噜呼噜真舒服～', mood: 'happy', now: 1000, ageMs: 300, tailTargetX: 195 }))
+  check('drawRibbonToast', ctx => drawRibbonToast(ctx, 195, 104, '已请汤圆去垫子上踩奶～', 214, 1000, 300))
+  check('drawStatPopBubble', ctx => drawStatPopBubble(ctx, 195, 340, '心情 +15', 300))
+})
+
+it('1F 进门爪印垫/储物木箱/猫碗与罐头组落位不被旧对称扫描线向内挤偏', () => {
+  setTreehouseAsset('room-1f', roomImage)
+  const pieces = roomItems.filter(item => item.floor === 0)
+  const decor = Object.fromEntries(pieces.map(item => [item.slot, item.name]))
+  const scene = room(decor, 0)
+  const mat = scene.slotGeometry('rug', h)!
+  const cats = vi.spyOn(catArt, 'drawCat')
+
+  scene.callCatToSpot(cat.id, '进门爪印垫', h, 0)
+  for (let t = 60; t <= 2400; t += 60) {
+    scene.draw(canvas().ctx, h, bounds, t)
+  }
+  cats.mockClear()
+  scene.draw(canvas().ctx, h, bounds, 2460)
+  const matScreen = scene.worldToScreen(mat.x, mat.y, h)
+  // 爪印垫位于宽幅左翼门前，召回后猫咪应稳稳踩在完整垫子中心（x 偏差 <= 4px，绝不被狭框夹偏）
+  expect(Math.abs(cats.mock.calls[0][3] - matScreen.x)).toBeLessThanOrEqual(4)
+})
+
+it('3F 藤编睡眠篮与 4F 下午茶点心盘互动时，猫咪绝不被篮子/茶几盖住或被底沿裁剪', () => {
+  for (const [floor, targetName, furnNames] of [
+    [2, '藤编睡眠篮与软枕', ['藤编睡眠篮与软枕']],
+    [3, '下午茶点心盘', ['树桩茶几与坐垫', '下午茶点心盘']]
+  ] as const) {
+    setTreehouseAsset(`room-${floor + 1}f` as TreehouseAsset, roomImage)
+    const pieces = roomItems.filter(item => item.floor === floor)
+    const decor = Object.fromEntries(pieces.map(item => [item.slot, item.name]))
+    const scene = room(decor, floor)
+    scene.callCatToSpot(cat.id, targetName, h, 0)
+    for (let t = 60; t <= 2400; t += 60) {
+      scene.draw(canvas().ctx, h, bounds, t)
+    }
+    const order: string[] = []
+    const isoSpy = vi.spyOn(art, 'drawIsoFurniture').mockImplementation((_c, name) => {
+      order.push('furn:' + name)
+      return true
+    })
+    const catSpy = vi.spyOn(catArt, 'drawCat').mockImplementation(() => {
+      order.push('cat')
+    })
+    scene.draw(canvas().ctx, h, bounds, 2460)
+    isoSpy.mockRestore()
+    catSpy.mockRestore()
+    const catIdx = order.indexOf('cat')
+    expect(catIdx, `${targetName} 猫咪须绘制`).toBeGreaterThan(-1)
+    for (const fn of furnNames) {
+      const furnIndices = order.map((v, idx) => (v === 'furn:' + fn ? idx : -1)).filter(idx => idx >= 0)
+      expect(furnIndices, `${targetName} 不应对 ${fn} 叠绘底沿覆盖猫咪`).toHaveLength(1)
+      expect(catIdx, `${targetName} 猫咪须绘制在 ${fn} 之上`).toBeGreaterThan(furnIndices[0])
     }
   }
 })

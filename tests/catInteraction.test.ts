@@ -247,10 +247,11 @@ it.each([1, 2])('%i 只猫时点击头像，猫身对准屏幕中心并留在地
   g.focus(count - 1)
   const b = g.body(cats[count - 1].breed)
   expect(b.x).toBeCloseTo(195, 0)
-  // 头像召回时猫脚应留在环视房间的地板上，并高于快捷托盘。
-  expect(b.feet).toBeGreaterThanOrEqual(420)
-  expect(b.feet).toBeLessThanOrEqual(610)
-  expect(Math.abs(b.y - 455), '猫身中心 y=' + b.y).toBeLessThanOrEqual(75 * b.scale)
+  // 头像召回时猫脚应稳稳站在方案 2A 宽幅 45° 木地板开阔处，并高于底部快捷托盘 (y=710)。
+  expect(b.feet).toBeGreaterThanOrEqual(520)
+  expect(b.feet).toBeLessThanOrEqual(660)
+  expect(b.y, '猫身中心 y=' + b.y).toBeGreaterThanOrEqual(450)
+  expect(b.y, '猫身中心 y=' + b.y).toBeLessThanOrEqual(600)
 })
 
 it.each([
@@ -424,7 +425,7 @@ it.each([0, 1, 2, 3])('楼层 %i 拖动镜头后聚焦，落脚留在地板内�
   const scene = new CatHomeScene(save, 0)
   scene.enterFloor(floor, 0)
   // 加载当前楼层对应的图集，让聚焦测试覆盖实际贴图绘制。
-  setTreehouseAsset(floor < 2 ? 'room-surfaces' : 'room-upper-surfaces', { width: 1080, height: 1920 } as HTMLImageElement)
+  setTreehouseAsset(`room-${floor + 1}f` as 'room-1f' | 'room-2f' | 'room-3f' | 'room-4f', { width: 720, height: 1280 } as HTMLImageElement)
   const { ctx } = canvas()
   const cats = vi.spyOn(art, 'drawCat')
   const buttons = vi.spyOn(bubbles, 'drawQuickActionBtn')
@@ -443,7 +444,7 @@ it.each([0, 1, 2, 3])('楼层 %i 拖动镜头后聚焦，落脚留在地板内�
       expect(feet.y).toBeGreaterThan(420)
       expect(feet.y).toBeLessThan(640)
       expect(feet.x).toBeGreaterThan(80)
-      expect(feet.x).toBeLessThan(310)
+      expect(feet.x).toBeLessThan(scene.roomWidth(h) - 80)
       expect(buttons.mock.calls).toHaveLength(2)
       for (const [, r, kind] of buttons.mock.calls) {
         expect(r.x).toBeGreaterThan(66)

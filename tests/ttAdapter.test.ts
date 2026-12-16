@@ -565,3 +565,94 @@ it('远程图自动设 crossOrigin、超时必释放不悬挂、直连失败/0�
     vi.useRealTimers()
   }
 })
+
+it('分包请求若宿主无回调，25s 自动超时释放占位并支持后续重试成功', async () => {
+  vi.useFakeTimers()
+  try {
+    const api = host()
+    let attempt = 0
+    api.loadSubpackage = vi.fn(({ success }) => {
+      attempt++
+      // 第 1 次模拟宿主彻底不触发 success / fail，第 2 次正常成功。
+      if (attempt >= 2) success?.()
+    })
+    api.createImage = () => {
+      const img: { width: number; height: number; src?: string; onload?: () => void } = { width: 960, height: 1280 }
+      Object.defineProperty(img, 'src', {
+        set() { queueMicrotask(() => img.onload?.()) }
+      })
+      return img as unknown as HTMLImageElement
+    }
+    const adapter = createTTAdapter(api)
+    const hung = adapter.loadImage('cats/sub/house-bg.jpg')
+    const caught = hung.catch((e: Error) => e.message)
+    await vi.advanceTimersByTimeAsync(25_050)
+    expect(await caught).toContain('分包加载超时')
+
+    // 超时后缓存已清除，再次请求可以重新拉起分包并加载成功。
+    const recovered = await adapter.loadImage('cats/sub/house-bg.jpg')
+    expect(recovered.width).toBe(960)
+    expect(api.loadSubpackage).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('录屏启动、停止与分享若宿主不触发回调，均自动超时解锁且防止延迟 onStart 幽灵录屏', async () => {
+  vi.useFakeTimers()
+  try {
+    let onStart!: () => void
+    let onStop!: (res: { videoPath?: string }) => void
+    let onHide!: () => void
+    let onShow!: (info: { launch_from?: string; location?: string }) => void
+    const manager = {
+      start: vi.fn(),
+      stop: vi.fn(),
+      onStart(fn: typeof onStart) { onStart = fn },
+      onStop(fn: typeof onStop) { onStop = fn },
+      onError() {}
+    }
+    const api = host()
+    api.getGameRecorderManager = vi.fn(() => manager)
+    api.onHide = vi.fn(fn => { onHide = fn })
+    api.onShow = vi.fn(fn => { onShow = fn })
+    api.shareAppMessage = vi.fn() // 模拟宿主丢弃 success/fail 回调
+
+    const adapter = createTTAdapter(api)
+
+    // 1) startRecord 无回调时 2.5s 自动超时返回 false，且延迟到达的 onStart 会立即 stop 防止锁死。
+    const pStart = adapter.startRecord()
+    await vi.advanceTimersByTimeAsync(2550)
+    expect(await pStart).toBe(false)
+    const stopsAfterTimeout = manager.stop.mock.calls.length
+    onStart()
+    expect(manager.stop.mock.calls.length).toBe(stopsAfterTimeout + 1)
+
+    // 2) 超时恢复后可重新正常启动；若 stopRecord 无回调，3s 后自动超时返回 undefined。
+    const pStart2 = adapter.startRecord()
+    onStart()
+    expect(await pStart2).toBe(true)
+    const pStop = adapter.stopRecord()
+    await vi.advanceTimersByTimeAsync(3050)
+    expect(await pStop).toBeUndefined()
+
+    // 3) share 停留前台无响应时 5s 自动超时返回 false。
+    const pShare1 = adapter.share({ title: '晒猫' })
+    await vi.advanceTimersByTimeAsync(5050)
+    expect(await pShare1).toBe(false)
+
+    // 4) share 切后台（用户在抖音编辑文案）期间不误超时，回前台后若漏发回调 2s 自动解锁。
+    const pShare2 = adapter.share({ title: '晒猫', videoPath: 'ttfile://cat.mp4' })
+    onHide()
+    await vi.advanceTimersByTimeAsync(15_000)
+    let settled = false
+    void pShare2.then(() => { settled = true })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    onShow({})
+    await vi.advanceTimersByTimeAsync(2050)
+    expect(await pShare2).toBe(false)
+  } finally {
+    vi.useRealTimers()
+  }
+})

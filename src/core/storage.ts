@@ -12,7 +12,7 @@ export const newSave = (today = todayKey()): Save => ({
   levelOrderVersion: 2, daily: freshDaily(today), stamina: freshStamina(), checkIn: { claimedDays: 0, lastDate: null },
   unlockAll: freshUnlockAll(),
   tutorials: { puzzleDone: false, hintIntroDone: false, homeGuideDone: false },
-  coins: 0, room: {}, floorRooms: [{}, {}, {}, {}], inventory: {}, cats: [], unlockedLevel: 1, completedLevels: [], hintsLeft: 3, magnetsLeft: 1,
+  coins: 0, room: {}, floorRooms: [{}, {}, {}, {}], inventory: {}, cats: [], adoptionAdProgress: 0, unlockedLevel: 1, completedLevels: [], hintsLeft: 3, magnetsLeft: 1,
   muted: false, musicMuted: false, sfxMuted: false
 })
 const counter = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0
@@ -60,6 +60,7 @@ export function readSave(raw: string | undefined, total: number, today = todayKe
       save.unlockAll = { adsWatched: expiresAt ? UNLOCK_ALL_REQUIRED_ADS : adsWatched, expiresAt }
     }
     if (counter(data.coins)) save.coins = data.coins
+    if (counter(data.adoptionAdProgress)) save.adoptionAdProgress = Math.min(3, data.adoptionAdProgress)
     if (counter(data.hintsLeft)) save.hintsLeft = data.hintsLeft
     if (counter(data.magnetsLeft)) save.magnetsLeft = data.magnetsLeft
     const legacyMuted = data.muted === true

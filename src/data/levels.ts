@@ -9,12 +9,12 @@ export const chapters = [
 ]
 
 // 按星级难度与 9×9 大盘规格分三档限时：
-// - 普通关（1–3★）：210 秒（3 分半 / 03:30）
-// - 困难/超难关（4–5★，非 9×9）：240 秒（4 分钟 / 04:00）
-// - 困难/超难 9×9 关（4–5★ 且 9×9）：300 秒（5 分钟 / 05:00）
-export const NORMAL_LEVEL_TIME_SEC = 210
-export const MEDIUM_LEVEL_TIME_SEC = 240
-export const HARD_LEVEL_TIME_SEC = 300
+// - 普通关（1–3★）：180 秒（3 分钟 / 03:00）
+// - 困难/超难关（4–5★，非 9×9）：210 秒（3 分半 / 03:30）
+// - 困难/超难 9×9 关（4–5★ 且 9×9）：270 秒（4 分半 / 04:30）
+export const NORMAL_LEVEL_TIME_SEC = 180
+export const MEDIUM_LEVEL_TIME_SEC = 210
+export const HARD_LEVEL_TIME_SEC = 270
 export const DEFAULT_LEVEL_TIME_SEC = NORMAL_LEVEL_TIME_SEC
 
 export type LevelDifficulty = 'normal' | 'hard' | 'superHard'

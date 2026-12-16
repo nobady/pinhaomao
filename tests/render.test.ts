@@ -12,6 +12,8 @@ it('渲染层禁止虚线，拼图场景禁止调用木框',()=>{
   for (const file of readdirSync(dir).filter(name=>name.endsWith('.ts'))) {
     const source=readFileSync(new URL(file,dir),'utf8')
     expect(source,file).not.toMatch(/\b(?:stitch|setLineDash|roundRect)\s*\(/)
+    // 领养页和爱心页会重绘背后的场景，兼容性检查覆盖整个渲染层。
+    expect(source,file).not.toMatch(/\.(?:shadowBlur|filter)\s*=/)
     if (file==='puzzleScene.ts') expect(source).not.toMatch(/\boakFrame\b/)
   }
 })

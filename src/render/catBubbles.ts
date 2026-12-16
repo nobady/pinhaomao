@@ -274,7 +274,8 @@ export function drawSpeechBubble(c: Ctx, opts: SpeechBubbleOptions): Rect {
     }
   }
 
-  // 3) 气泡主体三段水彩渐变 + 描边 + 内白高光
+  // 3) 先填实心不透明底色重置抖音 Helium 画布 alpha 状态（防止继承上方 rgba 投影透明度导致气泡变透明），再叠水彩渐变 + 描边 + 内白高光
+  box(c, bx, by, bw, bh, r, theme.top)
   const grad = c.createLinearGradient(0, by, 0, by + bh)
   grad.addColorStop(0, theme.top)
   grad.addColorStop(0.55, theme.mid)
@@ -373,6 +374,8 @@ export function drawStatPopBubble(c: Ctx, cx: number, cy: number, text: string, 
   c.translate(-cx, -cy)
 
   box(c, x, y + 2, w, h, h / 2, isHunger ? 'rgba(208,136,84,.20)' : 'rgba(110,176,128,.20)')
+  // 先铺不透明底色重置抖音 Helium 画布 alpha 状态，防止渐变胶囊继承半透明投影导致发灰。
+  box(c, x, y, w, h, h / 2, isHunger ? '#FFFBF0' : '#F6FEF8')
   const grad = enamel(c, y, h, isHunger ? '#FFFBF0' : '#F6FEF8', isHunger ? '#FDD9BC' : '#CFF0DA')
   const rim = isHunger ? '#DF976B' : '#73B987'
   box(c, x, y, w, h, h / 2, grad, rim, 1.35)
@@ -403,14 +406,14 @@ export function drawRibbonToast(c: Ctx, cx: number, cy: number, text: string, wi
     c.translate(-cx, -cy)
   }
 
-  // 左右俏皮小丝带尾翼
+  // 左右俏皮小丝带尾翼（紧凑宽度，避免与左侧「装扮」和右侧「领养中心」重叠）
   for (const dir of [-1, 1] as const) {
     const edgeX = dir < 0 ? x + 6 : x + w - 6
     c.beginPath()
     c.moveTo(edgeX, y + 6)
-    c.lineTo(edgeX + dir * 13, y + 5)
-    c.lineTo(edgeX + dir * 9, y + h / 2)
-    c.lineTo(edgeX + dir * 13, y + h - 5)
+    c.lineTo(edgeX + dir * 10, y + 5)
+    c.lineTo(edgeX + dir * 7, y + h / 2)
+    c.lineTo(edgeX + dir * 10, y + h - 5)
     c.lineTo(edgeX, y + h - 6)
     c.closePath()
     c.fillStyle = '#FBD5E3'
@@ -423,8 +426,9 @@ export function drawRibbonToast(c: Ctx, cx: number, cy: number, text: string, wi
   // 一对迷你圆猫耳
   drawMiniCatEars(c, x + 22, x + w - 22, y + 2, '#DF9AB2', '#FFF6F9', '#FABFD2', 0.56)
 
-  // 主体粉奶渐变胶囊 + 投影 + 内白高光
+  // 主体先铺不透明奶油实底（修复抖音 Helium 画布 rgba 后紧接 gradient 变透明问题），再叠粉奶渐变 + 描边 + 内白高光
   box(c, x, y + 2.4, w, h, h / 2, 'rgba(186,118,144,.20)')
+  box(c, x, y, w, h, h / 2, '#FFFDFC')
   const grad = enamel(c, y, h, '#FFFDFC', '#FCE6F0')
   box(c, x, y, w, h, h / 2, grad, '#DF9AB2', 1.35)
   box(c, x + 2, y + 2, w - 4, h - 4, h / 2 - 2, '', 'rgba(255,255,255,.86)', 1)

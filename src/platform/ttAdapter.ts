@@ -52,6 +52,8 @@ export interface MiniGame {
     success(): void; fail(): void }): void
   // 宿主图片可直接传给其二维画布的 drawImage。
   createImage(): HTMLImageElement
+  // 部分基础库没有字体注册能力，成功时名称由宿主分配。
+  loadFont?(path: string): string | undefined
   createCanvas(): PlatformAdapter['canvas']
   getSystemInfoSync?(): { windowWidth?: number; windowHeight?: number; pixelRatio?: number
     statusBarHeight?: number
@@ -92,6 +94,10 @@ export interface MiniGame {
 const BGM_VOLUME = 0.18
 const SFX_VOLUME = 0.68
 const IMAGE_LOAD_TIMEOUT_MS = 12_000
+const RECORD_START_TIMEOUT_MS = 2_500
+const RECORD_STOP_TIMEOUT_MS = 3_000
+const SHARE_FG_TIMEOUT_MS = 5_000
+const SHARE_RESUME_GRACE_MS = 2_000
 const sidebarEntry = (info?: Launch) => info?.launch_from === 'homepage' && info.location === 'sidebar_card'
 const isRemoteUrl = (url: string) => /^https?:\/\//i.test(url)
 
@@ -133,6 +139,7 @@ export function createTTAdapter(
   let started: ((ok: boolean) => void) | undefined
   let stopped: ((path?: string) => void) | undefined
   let autoStop: ((path?: string) => void) | undefined
+  let recordTimer: ReturnType<typeof setTimeout> | undefined
   let recording = false
   let lastPath: string | undefined
 
@@ -275,14 +282,25 @@ export function createTTAdapter(
     ensureRewardedAd()
   }
 
+  function clearRecordTimer() {
+    if (recordTimer !== undefined) {
+      clearTimeout(recordTimer)
+      recordTimer = undefined
+    }
+  }
+
   function endRecord(path?: string) {
     // 主动停止交给等待者；超时停止保留路径，并通知场景更新计时按钮。
+    clearRecordTimer()
     recording = false
     lastPath = path
-    started?.(false)
-    if (stopped) stopped(path)
-    else autoStop?.(path)
+    const onStartDone = started
+    const onStopDone = stopped
+    const onAutoStop = autoStop
     started = stopped = autoStop = undefined
+    onStartDone?.(false)
+    if (onStopDone) onStopDone(path)
+    else onAutoStop?.(path)
   }
   const loadedSubpackages = new Map<string, Promise<void>>()
   const runtimeAssetHashes: Record<string, string> = { ...cdnAssetHashes }
@@ -320,16 +338,29 @@ export function createTTAdapter(
     let pending = loadedSubpackages.get(pack)
     if (!pending) {
       pending = new Promise<void>((resolve, reject) => {
+        let settled = false
+        const timer = setTimeout(() => {
+          if (settled) return
+          settled = true
+          reject(new Error('分包加载超时 ' + pack))
+        }, 25_000)
+        const finish = (fn: () => void) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          fn()
+        }
         try {
           api.loadSubpackage!({
             name: pack,
-            success: () => resolve(),
-            fail: err => reject(err ?? new Error('分包加载失败 ' + pack))
+            success: () => finish(() => resolve()),
+            fail: err => finish(() => reject(err ?? new Error('分包加载失败 ' + pack)))
           })
         } catch (err) {
-          reject(err)
+          finish(() => reject(err))
         }
       }).catch(err => {
+        try { console.warn('[pinhaomao] loadSubpackage fail:', pack, err) } catch {}
         loadedSubpackages.delete(pack)
         throw err
       })
@@ -447,6 +478,16 @@ export function createTTAdapter(
         } catch {
           throw reqErr
         }
+      }
+    },
+    loadFont(src) {
+      try {
+        // 字体随主包发布，直接传包内路径。不能用文件名推断宿主生成的字体族。
+        const family = api.loadFont?.(src)
+        return Promise.resolve(family || undefined)
+      } catch {
+        // 旧基础库或字体解码失败时仍允许首屏正常绘制。
+        return Promise.resolve(undefined)
       }
     },
     async loadImage(src) {
@@ -721,15 +762,40 @@ export function createTTAdapter(
       try {
         if (!recorder) {
           const manager = api.getGameRecorderManager()
-          manager.onStart(() => { recording = true; started?.(true); started = undefined })
+          if (!manager || typeof manager.start !== 'function') return false
+          manager.onStart(() => {
+            clearRecordTimer()
+            if (!started) {
+              // 启动超时放弃后才到达的延迟 onStart，立即停止避免后台幽灵录屏锁死下次启动。
+              try { manager.stop() } catch { /* 忽略宿主停止异常 */ }
+              return
+            }
+            recording = true
+            const done = started
+            started = undefined
+            done(true)
+          })
           manager.onStop(res => endRecord(res?.videoPath))
-          manager.onError(() => endRecord())
+          manager.onError(err => {
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn('[pinhaomao] recorder onError:', err)
+            }
+            endRecord()
+          })
           recorder = manager
         }
         lastPath = undefined
         autoStop = onAutoStop
         return await new Promise<boolean>(resolve => {
           started = resolve
+          clearRecordTimer()
+          recordTimer = setTimeout(() => {
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn('[pinhaomao] startRecord timeout')
+            }
+            endRecord()
+            try { recorder?.stop() } catch { /* 忽略宿主停止异常 */ }
+          }, RECORD_START_TIMEOUT_MS)
           recorder!.start({ duration: 300 })
         })
       } catch { endRecord(); return false }
@@ -739,16 +805,60 @@ export function createTTAdapter(
       try {
         return await new Promise<string | undefined>(resolve => {
           stopped = resolve
+          clearRecordTimer()
+          recordTimer = setTimeout(() => {
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn('[pinhaomao] stopRecord timeout')
+            }
+            endRecord()
+          }, RECORD_STOP_TIMEOUT_MS)
           recorder!.stop()
         })
       } catch { endRecord(); return undefined }
     },
-    share: ({ title, videoPath }) => hostResult((success, fail) => {
-      if (!api.shareAppMessage) return fail()
-      // 普通战绩没有视频字段，录屏分享才附加本地路径及话题。
-      api.shareAppMessage({ title, success, fail, ...(videoPath ? {
-        channel: 'video' as const, extra: { videoPath, videoTopics: ttConfig.videoTopics }
-      } : {}) })
+    share: ({ title, videoPath }) => new Promise<boolean>(resolve => {
+      if (!api.shareAppMessage) { resolve(false); return }
+      bindShow()
+      bindHide()
+      let settled = false
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const clearShareTimer = () => {
+        if (timer !== undefined) { clearTimeout(timer); timer = undefined }
+      }
+      const onShareHide = () => { clearShareTimer() }
+      const onShareShow = () => {
+        if (settled) return
+        clearShareTimer()
+        // 从分享面板回到前台后若宿主漏发 success/fail 回调，宽限期后自动解锁避免界面卡死。
+        timer = setTimeout(() => finish(false), SHARE_RESUME_GRACE_MS)
+      }
+      const finish = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        clearShareTimer()
+        const hi = hideListeners.indexOf(onShareHide)
+        if (hi >= 0) hideListeners.splice(hi, 1)
+        const si = showListeners.indexOf(onShareShow)
+        if (si >= 0) showListeners.splice(si, 1)
+        resolve(ok)
+      }
+      hideListeners.push(onShareHide)
+      showListeners.push(onShareShow)
+      timer = setTimeout(() => finish(false), SHARE_FG_TIMEOUT_MS)
+      try {
+        // 普通战绩没有视频字段，录屏分享才附加本地路径及话题。
+        api.shareAppMessage({
+          title,
+          success: () => finish(true),
+          fail: () => finish(false),
+          ...(videoPath ? {
+            channel: 'video' as const,
+            extra: { videoPath, videoTopics: ttConfig.videoTopics }
+          } : {})
+        })
+      } catch {
+        finish(false)
+      }
     })
   }
 }

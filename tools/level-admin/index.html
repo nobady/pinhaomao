@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover" />
   <title>《拼好猫》远端热更关卡管理后台</title>
   <style>
     :root {
@@ -114,17 +114,20 @@
       font-size: 10.5px; padding: 2px 6px; border-radius: 8px;
     }
     .q-fields { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-    .name-row { display: flex; gap: 6px; align-items: center; }
+    .name-row { display: flex; gap: 6px; align-items: center; padding-right: 30px; }
     .name-row input { flex: 1; min-width: 0; }
     .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .pill.ai-on { background: #eef6ff; border-color: #a9d0f5; color: #245f9c; }
     .pill.ai-off { background: #fff8eb; border-color: #f0d29c; color: #9c6620; }
-    .meta-hint { font-size: 11.5px; color: var(--muted); }
+    .meta-hint { font-size: 11.5px; color: var(--muted); line-height: 1.45; word-break: break-word; }
     .meta-hint.warn { color: #c77624; font-weight: 600; }
     .meta-hint.ok { color: var(--mint); font-weight: 600; }
+    .retry-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
+    .btn.retry { background: linear-gradient(180deg, #fff5dc, #ffd485); color: #7a4412; border-color: #d68f3c; }
     .q-remove {
-      position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+      position: absolute; top: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%;
       border: none; background: #fce6ec; color: var(--ink); font-weight: 700; cursor: pointer;
+      display: grid; place-items: center; font-size: 16px; line-height: 1;
     }
 
     /* Existing levels */
@@ -159,12 +162,97 @@
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
     .hidden { display: none !important; }
     .toast {
-      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-      background: #4e2b36; color: #fff; padding: 10px 18px; border-radius: 999px;
+      position: fixed; bottom: max(20px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%);
+      background: #4e2b36; color: #fff; padding: 10px 18px; border-radius: 18px;
       font-size: 13.5px; font-weight: 600; z-index: 80; display: none;
+      max-width: calc(100vw - 28px); text-align: center; line-height: 1.4;
       box-shadow: 0 8px 24px rgba(50, 20, 30, .28);
     }
     .toast.show { display: block; }
+    .queue-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .wm-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      margin-top: 10px; padding: 9px 14px; border-radius: 14px;
+      background: #fff; border: 1.5px solid var(--border); font-size: 13px; color: var(--text);
+    }
+    .wm-toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; user-select: none; }
+    .wm-toggle input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--pink-dark); cursor: pointer; }
+    .q-thumb .q-wm-tag {
+      position: absolute; left: 4px; top: 4px; font-size: 10px; font-weight: 700;
+      background: rgba(47, 158, 91, .9); color: #fff; padding: 2px 6px; border-radius: 8px;
+    }
+    .edit-wm-box {
+      background: #fff9fb; border: 1.5px solid var(--border); border-radius: 14px;
+      padding: 10px 12px; margin-bottom: 10px;
+    }
+    .edit-wm-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px;
+      font-size: 12.5px; font-weight: 700; color: var(--text);
+    }
+    .edit-wm-preview {
+      position: relative; width: 100%; height: 112px; border-radius: 10px; overflow: hidden;
+      background: #231a1e; border: 1px solid var(--border); margin-bottom: 8px;
+      display: flex; align-items: center; justify-content: center;
+    }
+    .edit-wm-preview img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .edit-wm-badge {
+      position: absolute; left: 6px; top: 6px; font-size: 11px; font-weight: 700;
+      padding: 2px 8px; border-radius: 999px; background: rgba(35, 22, 28, .78); color: #fff;
+    }
+    .edit-wm-badge.ok { background: rgba(47, 158, 91, .92); }
+    .edit-wm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .edit-wm-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    /* ── 移动端深度自适应（<= 720px） ── */
+    @media (max-width: 720px) {
+      .wrap { padding: 12px 12px calc(32px + env(safe-area-inset-bottom)); }
+      .topbar { padding: 12px 14px; border-radius: 18px; gap: 10px; }
+      .brand { width: 100%; }
+      .brand-icon { width: 34px; height: 34px; border-radius: 11px; font-size: 17px; flex-shrink: 0; }
+      .brand h1 { font-size: 16px; }
+      .brand p { display: none; }
+      .stats { width: 100%; gap: 6px; }
+      .pill { font-size: 12px; padding: 4px 10px; }
+      .btn { min-height: 40px; padding: 8px 14px; font-size: 14px; }
+      .btn.sm { min-height: 36px; padding: 6px 11px; font-size: 12.5px; }
+      /* 防止 iOS 移动端点击输入框时自动放大页面 */
+      input[type="password"], input[type="text"], select { font-size: 16px; min-height: 40px; padding: 8px 10px; }
+      .login-box { margin: 8vh 14px 0; padding: 24px 18px; }
+      .tabs { gap: 8px; margin: 12px 0; }
+      .tab { max-width: none; padding: 10px 8px; font-size: 13.5px; border-radius: 14px; }
+      .dropzone { padding: 20px 14px; border-radius: 18px; }
+      .dropzone .big { font-size: 30px; }
+      .dropzone strong { font-size: 15px; }
+      .dropzone span { font-size: 12px; line-height: 1.5; display: block; }
+      .wm-bar { padding: 9px 12px; font-size: 12.5px; }
+      .queue-bar { flex-direction: column; align-items: stretch; gap: 10px; margin: 14px 0 10px; }
+      .queue-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .queue-actions #newChapterInput { grid-column: 1 / -1; width: 100% !important; }
+      .queue-actions #publishBtn { grid-column: 1 / -1; width: 100%; min-height: 46px; font-size: 15px; }
+      .queue-actions #retryFailedAiBtn { grid-column: 1 / -1; width: 100%; }
+      .queue-grid { grid-template-columns: 1fr; gap: 12px; }
+      .q-card { grid-template-columns: 84px 1fr; gap: 10px; padding: 12px; border-radius: 16px; }
+      .q-thumb { width: 84px; }
+      .q-remove { top: 8px; right: 8px; width: 30px; height: 30px; }
+      .name-row { padding-right: 34px; }
+      .filter-bar { flex-direction: column; align-items: stretch; gap: 8px; }
+      .filter-bar input { max-width: none; width: 100%; }
+      .filter-bar .btn { width: 100%; }
+      .lvl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .lvl-body { padding: 7px 8px 9px; }
+      .lvl-title { font-size: 13px; }
+      .lvl-sub { font-size: 11px; }
+      .modal-mask { align-items: flex-end; padding: 0; }
+      .modal {
+        max-width: none; border-radius: 22px 22px 0 0; border-bottom: none;
+        padding: 18px 16px calc(18px + env(safe-area-inset-bottom));
+        max-height: 88dvh; overflow-y: auto;
+      }
+      .modal-actions { flex-wrap: wrap; }
+      .modal-actions .btn { flex: 1; min-width: 92px; }
+      .edit-wm-grid { grid-template-columns: 1fr; }
+      .edit-wm-actions .btn { flex: 1; }
+    }
   </style>
 </head>
 <body>
@@ -210,14 +298,23 @@
         <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" />
       </div>
 
+      <div class="wm-bar">
+        <label class="wm-toggle">
+          <input type="checkbox" id="autoRemoveWmCheck" checked />
+          <span>🧠 识图时自动用 LaMa 神经网络无痕去除「豆包 AI 生成」等四角水印</span>
+        </label>
+        <span class="meta-hint">Muse 同级深度修复引擎，仅修补角标区，其余画面 100% 原画无损</span>
+      </div>
+
       <div class="queue-bar hidden" id="queueBar">
         <div>
           <strong id="queueTitle">待发布 0 关</strong>
           <span class="meta-hint" id="queueChapterHint" style="margin-left:8px"></span>
         </div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <div class="queue-actions">
           <input id="newChapterInput" type="text" placeholder="新章节名（跨满10关时使用）" style="width:185px" class="hidden" />
-          <button class="btn secondary sm" id="reCaptionAllBtn">✨ 全部重新看图起名</button>
+          <button class="btn retry sm hidden" id="retryFailedAiBtn">🔄 重试失败 AI (0)</button>
+          <button class="btn secondary sm" id="reCaptionAllBtn">✨ 全部重新起名</button>
           <button class="btn secondary sm" id="clearQueueBtn">清空队列</button>
           <button class="btn yellow" id="publishBtn">🚀 一键发布并热更上线</button>
         </div>
@@ -242,10 +339,11 @@
       <input type="hidden" id="editLevelId" />
       <div class="field">
         <label>关卡名称（1–24字）</label>
-        <div class="name-row">
+        <div class="name-row" style="padding-right:0">
           <input id="editName" type="text" maxlength="24" />
           <button class="btn secondary sm" id="editAiNameBtn" type="button">✨ 看图起名</button>
         </div>
+        <div class="meta-hint" id="editAiHint" style="margin-top:4px"></div>
       </div>
       <div class="row2">
         <div class="field">
@@ -267,6 +365,40 @@
         <label>所属章节名称</label>
         <input id="editChapter" type="text" maxlength="16" />
       </div>
+      <div class="edit-wm-box" id="editWmWrap">
+        <div class="edit-wm-head">
+          <span>🧹 关卡去水印（实时局部放大预览）</span>
+          <span class="meta-hint" id="editWmStatus"></span>
+        </div>
+        <div class="edit-wm-preview">
+          <img id="editWmPreviewImg" alt="角落预览" />
+          <span class="edit-wm-badge" id="editWmBadge">当前原图右下角</span>
+        </div>
+        <div class="edit-wm-grid">
+          <select id="editWmCorner" title="水印位置">
+            <option value="bottom-right">右下角（豆包默认）</option>
+            <option value="auto">AI 自动定位角标</option>
+            <option value="bottom-left">左下角</option>
+            <option value="top-right">右上角</option>
+            <option value="top-left">左上角</option>
+          </select>
+          <select id="editWmMode" title="修复模式">
+            <option value="lama">🧠 LaMa 神经网络无痕修复（Muse 同级 · 推荐）</option>
+            <option value="full">⚡ 极速补丁修补（传统算法 · 约1秒）</option>
+            <option value="stroke">✨ 精细笔画修复（保留字间纹理）</option>
+          </select>
+          <select id="editWmSpan" title="区域宽度" style="grid-column:1 / -1">
+            <option value="normal">标准范围（适配豆包 AI 生成）</option>
+            <option value="narrow">稍窄范围（保护水印左侧物体）</option>
+            <option value="wide">加宽范围（覆盖大字/长水印）</option>
+          </select>
+        </div>
+        <div class="edit-wm-actions">
+          <button class="btn yellow sm" id="editWmRunBtn" type="button">🧹 去除水印（预览）</button>
+          <button class="btn secondary sm hidden" id="editWmCompareBtn" type="button">👁️ 对比原图</button>
+          <button class="btn secondary sm hidden" id="editWmResetBtn" type="button">↩️ 放弃修补</button>
+        </div>
+      </div>
       <div class="field" id="editReplaceWrap">
         <label>替换原画（可选，自动重算 CDN 哈希穿透缓存）</label>
         <input id="editReplaceFile" type="file" accept="image/jpeg,image/png,image/webp" />
@@ -286,7 +418,7 @@
       <div class="field">
         <label>模型服务商预设</label>
         <select id="aiPreset">
-          <option value="gemini">Google Gemini 3.5 Flash Lite（推荐 · 1秒精准识图）</option>
+          <option value="gemini">Google Gemini 3.5 Flash Lite（推荐 · 7 模型自动容灾）</option>
           <option value="zhipu">智谱 GLM-4V-Flash（免费识图）</option>
           <option value="dashscope">阿里通义千问 Qwen-VL</option>
           <option value="siliconflow">硅基流动 Qwen2.5-VL</option>
@@ -306,15 +438,17 @@
         <input id="aiBaseUrl" type="text" placeholder="https://open.bigmodel.cn/api/paas/v4" />
       </div>
       <div class="field">
-        <label>模型名称（Model / Endpoint ID）</label>
-        <input id="aiModel" type="text" placeholder="glm-4v-flash" />
+        <label>模型名称（支持逗号分隔填多个备用模型；Gemini 自动内置多档容灾）</label>
+        <input id="aiModel" type="text" placeholder="gemini-3.5-flash-lite" />
       </div>
       <div class="field">
         <label>API Key（仅安全保存在服务器 600 权限文件中；留空表示保持原 Key 不变）</label>
         <input id="aiApiKey" type="password" placeholder="粘贴 API Key，配置后选图即自动看图命名" autocomplete="off" />
       </div>
+      <div class="meta-hint" id="aiTestResult" style="margin-top:4px"></div>
       <div class="modal-actions">
         <button class="btn danger sm hidden" id="aiClearKeyBtn" type="button">清除 Key</button>
+        <button class="btn yellow sm hidden" id="aiTestBtn" type="button">🧪 测试连通</button>
         <button class="btn secondary sm" id="aiCancelBtn" type="button">取消</button>
         <button class="btn sm" id="aiSaveBtn" type="button">保存配置</button>
       </div>
@@ -353,9 +487,9 @@
     }
 
     function calcTime(side, stars) {
-      if (stars <= 3) return '03:30';
-      if (side >= 9) return '05:00';
-      return '04:00';
+      if (stars <= 3) return '03:00';
+      if (side >= 9) return '04:30';
+      return '03:30';
     }
 
     function calcCoins(stars, side) {
@@ -473,11 +607,31 @@
       $('aiBaseUrl').value = aiConfig?.baseUrl || '';
       $('aiModel').value = aiConfig?.model || '';
       $('aiApiKey').value = '';
+      $('aiTestResult').textContent = '';
       $('aiClearKeyBtn').classList.toggle('hidden', !aiConfig?.configured);
+      $('aiTestBtn').classList.toggle('hidden', !aiConfig?.configured);
       $('aiStatusHint').textContent = aiConfig?.configured
-        ? `当前已配置真实 AI 视觉识图（Key: ${aiConfig.maskedKey}），选图即自动识别画面内容并起名。`
-        : '尚未配置外部 AI Key：当前使用「本地画面色调+复杂度智能起名」兜底；填入任意免费视觉模型 Key（如智谱 GLM-4V-Flash / Gemini Flash）即可精准识别画面内容起名。';
+        ? `当前已配置真实 AI 视觉识图（Key: ${aiConfig.maskedKey}），遇到 503/繁忙时会自动切换备用模型重试。`
+        : '尚未配置外部 AI Key：当前使用「本地画面色调+复杂度智能起名」兜底；填入任意免费视觉模型 Key（如 Gemini / 智谱 GLM-4V-Flash）即可精准识别画面内容起名。';
       $('aiModalMask').classList.add('open');
+    };
+    $('aiTestBtn').onclick = async () => {
+      const btn = $('aiTestBtn');
+      btn.disabled = true;
+      btn.textContent = '测试中…';
+      $('aiTestResult').textContent = '⏳ 正在检测视觉模型与容灾链路…';
+      $('aiTestResult').className = 'meta-hint';
+      try {
+        const res = await api('/api/ai/test', { method: 'POST' });
+        $('aiTestResult').className = 'meta-hint ok';
+        $('aiTestResult').textContent = `✅ 连通正常！可用模型：${res.model}（耗时 ${(res.elapsedMs / 1000).toFixed(1)}s${res.fallbackUsed ? '，已自动切换备用模型' : ''}）`;
+      } catch (err) {
+        $('aiTestResult').className = 'meta-hint warn';
+        $('aiTestResult').textContent = '❌ 测试失败：' + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🧪 测试连通';
+      }
     };
     $('aiCancelBtn').onclick = () => $('aiModalMask').classList.remove('open');
     $('aiSaveBtn').onclick = async () => {
@@ -551,7 +705,11 @@
     async function captionQueueItem(item, avoidCurrent = false) {
       if (item.status === 'done' || item.status === 'uploading') return;
       item.naming = true;
-      item.aiHint = '✨ 正在看图智能起名…';
+      item.aiFailed = false;
+      const wantAutoWm = $('autoRemoveWmCheck').checked && !item.watermarkRemoved;
+      item.aiHint = wantAutoWm
+        ? '✨ 正在看图起名并检测豆包/AI 水印…'
+        : '✨ 正在看图智能起名（遇繁忙将自动切换备用模型）…';
       renderQueue();
       try {
         const extraAvoidNames = queue.filter(q => q !== item && q.name).map(q => q.name);
@@ -561,21 +719,106 @@
           body: JSON.stringify({
             imageDataUrl: item.dataUrl,
             avoidName: avoidCurrent ? item.name : '',
-            extraAvoidNames
+            extraAvoidNames,
+            autoRemoveWatermark: wantAutoWm
           })
         });
         item.name = res.name;
         item.stars = res.stars;
         item.side = res.side;
         item.aiMode = res.mode;
-        item.aiHint = res.mode === 'ai'
-          ? `✨ AI 识图：${res.reason || '已根据画面内容命名'}`
-          : `🎨 ${res.reason}${res.aiError ? `（AI 暂不可用：${res.aiError}）` : ''}`;
+        item.aiFailed = res.mode !== 'ai';
+        if (res.watermarkRemoved && res.cleanedImageDataUrl) {
+          item.dataUrl = res.cleanedImageDataUrl;
+          item.watermarkRemoved = true;
+          item.watermarkText = res.watermarkText || '角标水印';
+          const engLabel = res.watermarkEngine === 'lama' ? 'LaMa 神经网络' : '传统修补';
+          item.watermarkHint = `🧠 已用 ${engLabel}无痕去除「${item.watermarkText}」(${(Number(res.watermarkElapsedMs || 0) / 1000).toFixed(1)}s)`;
+        }
+        if (res.mode === 'ai') {
+          const tag = res.fallbackUsed ? `已自动切备用 ${res.model}` : (res.model || 'AI');
+          item.aiHint = `✨ AI 识图（${tag}）：${res.reason || '已根据画面内容命名'}`;
+        } else {
+          item.aiHint = res.aiError
+            ? `⚠️ AI 暂不可用，已先本地兜底（${res.aiError}）`
+            : `🎨 ${res.reason}`;
+        }
       } catch (err) {
-        item.aiHint = '⚠️ 自动命名失败：' + err.message;
+        item.aiMode = 'error';
+        item.aiFailed = true;
+        item.aiHint = '⚠️ AI 识图失败：' + err.message;
       } finally {
         item.naming = false;
         renderQueue();
+      }
+    }
+
+    async function cleanWatermarkItem(item, corner = 'bottom-right') {
+      if (!item || item.status === 'done' || item.status === 'uploading' || item.wmBusy) return;
+      item.wmBusy = true;
+      item.watermarkHint = '🧹 正在无痕去除右下角水印…';
+      renderQueue();
+      try {
+        const res = await api('/api/image/remove-watermark', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            imageDataUrl: item.origDataUrl || item.dataUrl,
+            corner
+          })
+        });
+        item.dataUrl = res.cleanedImageDataUrl;
+        item.watermarkRemoved = true;
+        item.watermarkText = '右下角水印';
+        const engLabel = res.mode === 'lama' ? 'LaMa 神经网络' : '传统修补';
+        item.watermarkHint = `🧠 已用 ${engLabel}无痕去除右下角水印 (${(Number(res.elapsedMs || 0) / 1000).toFixed(1)}s)`;
+        toast(`✅ 已用 ${engLabel}去除右下角水印，可看缩略图确认效果`);
+      } catch (err) {
+        item.watermarkHint = '⚠️ 去水印失败：' + err.message;
+        toast('❌ 去水印失败：' + err.message);
+      } finally {
+        item.wmBusy = false;
+        renderQueue();
+      }
+    }
+
+    function restoreOrigImage(item) {
+      if (!item || !item.origDataUrl || item.status === 'done') return;
+      item.dataUrl = item.origDataUrl;
+      item.watermarkRemoved = false;
+      item.watermarkText = '';
+      item.watermarkHint = '↩️ 已还原为原始上传图片';
+      renderQueue();
+      toast('已还原原图');
+    }
+
+    async function publishSingleItem(item) {
+      if (!item || item.status === 'done' || item.status === 'uploading') return false;
+      const customChapter = $('newChapterInput').value.trim();
+      item.status = 'uploading';
+      item.msg = '⏳ 正在 1080×1920 4:2:0 转码并写入 CDN…';
+      renderQueue();
+      try {
+        const res = await api('/api/levels/add', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: item.name,
+            side: item.side,
+            stars: item.stars,
+            chapterName: customChapter || undefined,
+            imageDataUrl: item.dataUrl
+          })
+        });
+        item.status = 'done';
+        item.msg = `✅ 已上线第 ${res.levelId} 关（#${res.picture} · 原画 ${(res.puzzleBytes/1024).toFixed(0)}KB · 卡图 ${(res.cardBytes/1024).toFixed(0)}KB · 4:2:0）`;
+        renderQueue();
+        return true;
+      } catch (err) {
+        item.status = 'fail';
+        item.msg = '❌ ' + err.message;
+        renderQueue();
+        return false;
       }
     }
 
@@ -593,6 +836,11 @@
           stars: 3,
           side: 7,
           dataUrl,
+          origDataUrl: dataUrl,
+          watermarkRemoved: false,
+          watermarkText: '',
+          watermarkHint: '',
+          wmBusy: false,
           w: dim.w,
           h: dim.h,
           status: 'pending',
@@ -613,8 +861,12 @@
 
     function renderQueue() {
       const pending = queue.filter(q => q.status !== 'done');
+      const failedAi = pending.filter(q => q.aiFailed && !q.naming);
       $('queueBar').classList.toggle('hidden', queue.length === 0);
       $('queueTitle').textContent = `队列共 ${queue.length} 张（待发布 ${pending.length} 张）`;
+      const retryBtn = $('retryFailedAiBtn');
+      retryBtn.classList.toggle('hidden', failedAi.length === 0);
+      if (failedAi.length > 0) retryBtn.textContent = `🔄 重试失败 AI (${failedAi.length})`;
       const baseTotal = manifest ? manifest.total : 200;
       const nextChapterNeeded = Math.ceil((baseTotal + pending.length) / 10) > (manifest ? manifest.chapters.length : 20);
       $('newChapterInput').classList.toggle('hidden', !nextChapterNeeded);
@@ -634,10 +886,14 @@
         const lowRes = item.w > 0 && (item.w < 1080 || item.h < 1920);
         const sides = allowedSides(item.stars);
         if (!sides.includes(item.side)) item.side = sides[sides.length - 1];
+        const showAiRetry = item.status !== 'done' && item.aiFailed;
+        const showPubRetry = item.status === 'fail';
+        const showWmActions = item.status !== 'done';
         card.innerHTML = `
           <button class="q-remove" title="移出队列">×</button>
           <div class="q-thumb">
             <img src="${item.dataUrl}" alt="" />
+            ${item.watermarkRemoved ? '<span class="q-wm-tag">已去水印</span>' : ''}
             <span class="q-badge">${item.w}×${item.h}</span>
           </div>
           <div class="q-fields">
@@ -654,7 +910,14 @@
               </select>
             </div>
             <div class="meta-hint">限时 ${calcTime(item.side, item.stars)} · 奖励 ${calcCoins(item.stars, item.side)} 鱼干</div>
-            ${item.aiHint ? `<div class="meta-hint ${item.aiMode === 'ai' ? 'ok' : ''}">${item.aiHint}</div>` : ''}
+            ${item.aiHint ? `<div class="meta-hint ${item.aiMode === 'ai' ? 'ok' : item.aiFailed ? 'warn' : ''}">${item.aiHint}</div>` : ''}
+            ${item.watermarkHint ? `<div class="meta-hint ${item.watermarkRemoved ? 'ok' : ''}">${item.watermarkHint}</div>` : ''}
+            ${(showAiRetry || showPubRetry || showWmActions) ? `<div class="retry-row">
+              ${showAiRetry ? `<button type="button" class="btn retry sm q-retry-ai" ${item.naming ? 'disabled' : ''}>${item.naming ? '重试中…' : '🔄 重试 AI 起名'}</button>` : ''}
+              ${showPubRetry ? `<button type="button" class="btn yellow sm q-retry-pub">🔄 重试发布</button>` : ''}
+              ${showWmActions && !item.watermarkRemoved ? `<button type="button" class="btn secondary sm q-clean-wm" ${item.wmBusy || item.naming ? 'disabled' : ''}>${item.wmBusy ? '去水印中…' : '🧹 去右下角水印'}</button>` : ''}
+              ${showWmActions && item.watermarkRemoved ? `<button type="button" class="btn secondary sm q-restore-wm">↩️ 还原原图</button>` : ''}
+            </div>` : ''}
             ${lowRes ? `<div class="meta-hint warn">⚠️ 原图低于 1080×1920，将自动居中放大裁切</div>` : ''}
             ${item.msg ? `<div class="meta-hint ${item.status === 'done' ? 'ok' : 'warn'}">${item.msg}</div>` : ''}
           </div>
@@ -662,6 +925,17 @@
         card.querySelector('.q-remove').onclick = () => { queue.splice(idx, 1); renderQueue(); };
         card.querySelector('.q-name').oninput = e => { item.name = e.target.value; };
         card.querySelector('.q-renamer').onclick = () => captionQueueItem(item, true);
+        const aiRetryBtn = card.querySelector('.q-retry-ai');
+        if (aiRetryBtn) aiRetryBtn.onclick = () => captionQueueItem(item, false);
+        const pubRetryBtn = card.querySelector('.q-retry-pub');
+        if (pubRetryBtn) pubRetryBtn.onclick = async () => {
+          const ok = await publishSingleItem(item);
+          if (ok) { await loadManifest(); toast('✅ 重试发布成功！'); }
+        };
+        const cleanWmBtn = card.querySelector('.q-clean-wm');
+        if (cleanWmBtn) cleanWmBtn.onclick = () => cleanWatermarkItem(item, 'bottom-right');
+        const restoreWmBtn = card.querySelector('.q-restore-wm');
+        if (restoreWmBtn) restoreWmBtn.onclick = () => restoreOrigImage(item);
         card.querySelector('.q-stars').onchange = e => {
           item.stars = Number(e.target.value);
           const ok = allowedSides(item.stars);
@@ -674,6 +948,16 @@
     }
 
     $('clearQueueBtn').onclick = () => { queue = []; renderQueue(); };
+    $('retryFailedAiBtn').onclick = async () => {
+      const targets = queue.filter(q => q.status !== 'done' && q.aiFailed);
+      if (!targets.length) return;
+      for (const item of targets) {
+        if (!queue.includes(item)) continue;
+        await captionQueueItem(item, false);
+      }
+      const stillFailed = queue.filter(q => q.status !== 'done' && q.aiFailed).length;
+      toast(stillFailed === 0 ? '✅ 失败项已全部重新 AI 起名成功！' : `重试完成，仍有 ${stillFailed} 项失败可再次点击重试`);
+    };
     $('reCaptionAllBtn').onclick = async () => {
       const pending = queue.filter(q => q.status !== 'done');
       if (!pending.length) return;
@@ -689,31 +973,8 @@
       if (!pending.length) return;
       $('publishBtn').disabled = true;
       let okCount = 0;
-      const customChapter = $('newChapterInput').value.trim();
       for (const item of pending) {
-        item.status = 'uploading';
-        item.msg = '⏳ 正在 1080×1920 4:2:0 转码并写入 CDN…';
-        renderQueue();
-        try {
-          const res = await api('/api/levels/add', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              name: item.name,
-              side: item.side,
-              stars: item.stars,
-              chapterName: customChapter || undefined,
-              imageDataUrl: item.dataUrl
-            })
-          });
-          item.status = 'done';
-          item.msg = `✅ 已上线第 ${res.levelId} 关（#${res.picture} · 原画 ${(res.puzzleBytes/1024).toFixed(0)}KB · 卡图 ${(res.cardBytes/1024).toFixed(0)}KB · 4:2:0）`;
-          okCount++;
-        } catch (err) {
-          item.status = 'fail';
-          item.msg = '❌ ' + err.message;
-        }
-        renderQueue();
+        if (await publishSingleItem(item)) okCount++;
       }
       await loadManifest();
       toast(`发布完成：成功上线 ${okCount} 关，线上已实时生效！`);
@@ -797,13 +1058,47 @@
             <div class="lvl-title">第 ${l.id} 关 · ${l.name}</div>
             <div class="lvl-sub"><span>${l.side}×${l.side} · ${'★'.repeat(l.stars)}</span><span>#${l.picture}</span></div>
             <div class="lvl-sub"><span>${l.chapterName}</span><span>${l.rewardCoins}鱼干</span></div>
-            <button class="btn secondary sm" style="margin-top:4px;width:100%" data-edit="${l.id}">编辑 / 换图</button>
+            <button class="btn secondary sm" style="margin-top:4px;width:100%" data-edit="${l.id}">编辑 / 去水印</button>
           </div>
         </div>
       `).join('');
       grid.querySelectorAll('[data-edit]').forEach(btn => {
         btn.onclick = () => openEditModal(Number(btn.dataset.edit));
       });
+    }
+
+    let editWmState = {
+      levelId: 0,
+      previewToken: '',
+      origCornerUrl: '',
+      cleanedCornerUrl: '',
+      showingOrig: false
+    };
+
+    const CORNER_LABELS = {
+      'bottom-right': '右下角',
+      'bottom-left': '左下角',
+      'top-right': '右上角',
+      'top-left': '左上角',
+      'auto': '右下角'
+    };
+
+    function refreshEditCornerPreview() {
+      const lvId = editWmState.levelId;
+      if (!lvId) return;
+      const cornerVal = $('editWmCorner').value;
+      const previewCorner = cornerVal === 'auto' ? 'bottom-right' : cornerVal;
+      const url = `${BASE}/api/levels/corner-preview?levelId=${lvId}&corner=${encodeURIComponent(previewCorner)}&t=${Date.now()}`;
+      editWmState.previewToken = '';
+      editWmState.origCornerUrl = url;
+      editWmState.cleanedCornerUrl = '';
+      editWmState.showingOrig = false;
+      $('editWmPreviewImg').src = url;
+      $('editWmBadge').textContent = `当前原图${CORNER_LABELS[previewCorner] || '右下角'}`;
+      $('editWmBadge').className = 'edit-wm-badge';
+      $('editWmStatus').textContent = '';
+      $('editWmCompareBtn').classList.add('hidden');
+      $('editWmResetBtn').classList.add('hidden');
     }
 
     function openEditModal(levelId) {
@@ -817,9 +1112,89 @@
       $('editChapter').value = lv.chapterName;
       $('editReplaceFile').value = '';
       $('editReplaceWrap').classList.toggle('hidden', lv.picture <= 10);
+      $('editWmWrap').classList.toggle('hidden', lv.picture <= 10);
+      $('editWmCorner').value = 'bottom-right';
+      $('editWmMode').value = 'lama';
+      $('editWmSpan').value = 'normal';
+      editWmState = { levelId: lv.id, previewToken: '', origCornerUrl: '', cleanedCornerUrl: '', showingOrig: false };
+      if (lv.picture > 10) refreshEditCornerPreview();
+      $('editAiHint').textContent = '';
+      $('editAiHint').className = 'meta-hint';
+      $('editAiNameBtn').textContent = '✨ 看图起名';
+      $('editAiNameBtn').className = 'btn secondary sm';
       updateEditHint();
       $('editModalMask').classList.add('open');
     }
+
+    $('editWmCorner').onchange = () => {
+      if (!$('editReplaceFile').files[0]) refreshEditCornerPreview();
+    };
+
+    $('editWmRunBtn').onclick = async () => {
+      const btn = $('editWmRunBtn');
+      const status = $('editWmStatus');
+      btn.disabled = true;
+      btn.textContent = '⏳ 修补中…';
+      status.className = 'meta-hint';
+      status.textContent = '正在无痕修补角落水印…';
+      try {
+        const file = $('editReplaceFile').files[0];
+        const imageDataUrl = file ? await readFileAsDataUrl(file) : undefined;
+        const res = await api('/api/levels/remove-watermark-preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            levelId: Number($('editLevelId').value),
+            imageDataUrl,
+            corner: $('editWmCorner').value,
+            mode: $('editWmMode').value,
+            span: $('editWmSpan').value
+          })
+        });
+        editWmState.previewToken = res.previewToken;
+        editWmState.origCornerUrl = res.origCornerDataUrl;
+        editWmState.cleanedCornerUrl = res.cleanedCornerDataUrl;
+        editWmState.showingOrig = false;
+        $('editWmPreviewImg').src = res.cleanedCornerDataUrl;
+        $('editWmBadge').textContent = `✅ 去水印预览（${CORNER_LABELS[res.corner] || res.corner} · 点保存生效）`;
+        $('editWmBadge').className = 'edit-wm-badge ok';
+        status.className = 'meta-hint ok';
+        const modeLabel = res.mode === 'lama' ? '🧠 LaMa 神经网络修复' : res.mode === 'full' ? '⚡ 极速补丁修补' : '✨ 精细笔画修复';
+        status.textContent = `${modeLabel}完成 (${(Number(res.elapsedMs || 0) / 1000).toFixed(1)}s)${res.watermarkText ? ' · ' + res.watermarkText : ''}`;
+        $('editWmCompareBtn').textContent = '👁️ 对比原图';
+        $('editWmCompareBtn').classList.remove('hidden');
+        $('editWmResetBtn').classList.remove('hidden');
+        toast('✅ 预览已生成，满意请点「保存并热更」');
+      } catch (err) {
+        status.className = 'meta-hint warn';
+        status.textContent = '❌ ' + err.message;
+        toast('❌ 去水印失败：' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🧹 去除水印（预览）';
+      }
+    };
+
+    $('editWmCompareBtn').onclick = () => {
+      if (!editWmState.cleanedCornerUrl) return;
+      editWmState.showingOrig = !editWmState.showingOrig;
+      if (editWmState.showingOrig) {
+        $('editWmPreviewImg').src = editWmState.origCornerUrl;
+        $('editWmBadge').textContent = '👁️ 正在对比原图';
+        $('editWmBadge').className = 'edit-wm-badge';
+        $('editWmCompareBtn').textContent = '✨ 查看修复后';
+      } else {
+        $('editWmPreviewImg').src = editWmState.cleanedCornerUrl;
+        $('editWmBadge').textContent = '✅ 去水印预览（点保存生效）';
+        $('editWmBadge').className = 'edit-wm-badge ok';
+        $('editWmCompareBtn').textContent = '👁️ 对比原图';
+      }
+    };
+
+    $('editWmResetBtn').onclick = () => {
+      refreshEditCornerPreview();
+      toast('已放弃本次去水印预览');
+    };
 
     function updateEditHint() {
       const st = Number($('editStars').value);
@@ -834,8 +1209,11 @@
     $('editCancelBtn').onclick = () => $('editModalMask').classList.remove('open');
     $('editAiNameBtn').onclick = async () => {
       const btn = $('editAiNameBtn');
+      const hint = $('editAiHint');
       btn.disabled = true;
       btn.textContent = '识别中…';
+      hint.className = 'meta-hint';
+      hint.textContent = '✨ 正在看图起名（遇繁忙将自动切换备用模型）…';
       try {
         const file = $('editReplaceFile').files[0];
         const imageDataUrl = file ? await readFileAsDataUrl(file) : undefined;
@@ -849,12 +1227,27 @@
           })
         });
         $('editName').value = res.name;
-        toast(res.mode === 'ai' ? `✨ AI 起名：${res.name}` : `🎨 推荐名：${res.name}`);
+        if (res.mode === 'ai') {
+          hint.className = 'meta-hint ok';
+          hint.textContent = `✨ AI 起名成功（${res.model}）：${res.reason || res.name}`;
+          btn.textContent = '✨ 换个名字';
+          btn.className = 'btn secondary sm';
+          toast(`✨ AI 起名：${res.name}`);
+        } else {
+          hint.className = 'meta-hint warn';
+          hint.textContent = `⚠️ AI 暂不可用，已先用本地推荐名（${res.aiError || '请点重试'}）`;
+          btn.textContent = '🔄 重试 AI';
+          btn.className = 'btn retry sm';
+          toast('⚠️ AI 暂不可用，可点击「重试 AI」');
+        }
       } catch (err) {
+        hint.className = 'meta-hint warn';
+        hint.textContent = '⚠️ 起名失败：' + err.message;
+        btn.textContent = '🔄 重试 AI';
+        btn.className = 'btn retry sm';
         toast('❌ ' + err.message);
       } finally {
         btn.disabled = false;
-        btn.textContent = '✨ 看图起名';
       }
     };
 
@@ -863,7 +1256,8 @@
       btn.disabled = true;
       try {
         const file = $('editReplaceFile').files[0];
-        const imageDataUrl = file ? await readFileAsDataUrl(file) : undefined;
+        const usePreview = !!editWmState.previewToken;
+        const imageDataUrl = (!usePreview && file) ? await readFileAsDataUrl(file) : undefined;
         await api('/api/levels/update', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -873,12 +1267,14 @@
             stars: Number($('editStars').value),
             side: Number($('editSide').value),
             chapterName: $('editChapter').value,
-            imageDataUrl
+            imageDataUrl,
+            wmPreviewToken: usePreview ? editWmState.previewToken : undefined
           })
         });
+        editWmState.previewToken = '';
         $('editModalMask').classList.remove('open');
         await loadManifest();
-        toast('✅ 已保存并热更上线！');
+        toast(usePreview ? '✅ 已去水印并热更上线（CDN 缓存已刷新）！' : '✅ 已保存并热更上线！');
       } catch (err) {
         toast('❌ ' + err.message);
       } finally {

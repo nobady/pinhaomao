@@ -1,51 +1,74 @@
-// 室内与装扮面板共用 roomArt 图集。这里只定义摆放、碰撞与互动，避免把旧原画的像素坐标带进环视镜头。
-export interface RoomPlacement {
+// 自动生成：由 1F–4F 满屏实景 45° 室内宽幅舒展布局提取的 28 件精准分层家具切片、互动锚点与碰撞掩码
+export type IsoAtlasKey = 'iso1f' | 'iso2f' | 'iso3f' | 'iso4f'
+export type IsoSupport = 'floor' | 'rug' | 'wall' | 'beam' | 'table'
+export type IsoSpotLayer = 'auto' | 'above' | 'rim'
+export const ISO_HIT_MASK_SIZE = 24
+
+export interface IsoFurnitureSlice {
   readonly name: string
+  readonly floor: number
+  readonly atlas: IsoAtlasKey
+  /** 源图集像素区域 [sx, sy, sw, sh] */
+  readonly src: readonly [number, number, number, number]
+  /** 在 720×1280 满屏室内核心画框中的归一化精准贴合框 [nx, ny, nw, nh]（宽幅 960×1280 房间可用 [-0.167..1.167]） */
+  readonly dst: readonly [number, number, number, number]
+  /** 地面落脚点归一化坐标 [nx, ny]（用于等距深度排序） */
+  readonly foot: readonly [number, number]
+  /** 45° 室内木地板坐标 (u, v) */
   readonly u: number
   readonly v: number
-  /** 镜头中心的逻辑宽度，避障半径则以地板边长为单位。 */
-  readonly width: number
+  /** 避障半径（菱形网格单位；壁挂/吊灯/地毯可为 0 或极小） */
   readonly radius: number
-  readonly support: 'floor' | 'rug' | 'wall' | 'beam' | 'table'
+  readonly support: IsoSupport
+  /** 猫咪互动专属落位 (u, v)、抬升高度（相对画布高度）、朝向与前后遮挡层级 */
   readonly spotU: number
   readonly spotV: number
-  /** 台面离地高度，供猫的跳跃与家具绘制共用。 */
-  readonly rise: number
+  readonly spotLift: number
   readonly spotFace: 1 | -1
+  readonly spotLayer: IsoSpotLayer
+  /** 24×24 不透明像素位图命中掩码（每行 24-bit 整数，严格跳过透明角落，零运行时 Canvas 依赖） */
+  readonly hitMask: readonly number[]
 }
 
-export const ROOM_PLACEMENTS: Readonly<Record<string, RoomPlacement>> = {
-  // 生活层将吃喝和清洁用品分开，门垫靠前。
-  '猫粮储物货架': { name: '猫粮储物货架', u: 0.16, v: 0.12, width: 89, radius: 0.105, support: 'floor', spotU: 0.273, spotV: 0.28, rise: 0, spotFace: -1 },
-  '双碗自动饮水台': { name: '双碗自动饮水台', u: 0.425, v: 0.13, width: 79, radius: 0.09, support: 'floor', spotU: 0.5, spotV: 0.29, rise: 0, spotFace: -1 },
-  '猫耳造型猫砂盆': { name: '猫耳造型猫砂盆', u: 0.694, v: 0.15, width: 89, radius: 0.105, support: 'floor', spotU: 0.694, spotV: 0.15, rise: 0, spotFace: 1 },
-  '清洁铲与小扫帚': { name: '清洁铲与小扫帚', u: 0.824, v: 0.34, width: 49, radius: 0.055, support: 'floor', spotU: 0.685, spotV: 0.36, rise: 0, spotFace: 1 },
-  '储物木箱': { name: '储物木箱', u: 0.22, v: 0.54, width: 68, radius: 0.08, support: 'floor', spotU: 0.375, spotV: 0.55, rise: 0, spotFace: 1 },
-  '进门爪印垫': { name: '进门爪印垫', u: 0.3, v: 0.793, width: 106, radius: 0, support: 'rug', spotU: 0.3, spotV: 0.793, rise: 0, spotFace: -1 },
-  '猫碗与罐头组': { name: '猫碗与罐头组', u: 0.647, v: 0.787, width: 85, radius: 0.085, support: 'floor', spotU: 0.495, spotV: 0.755, rise: 0, spotFace: 1 },
-  // 玩耍层的高台靠后，给隧道两端留出通道。
-  '多层实木猫爬架': { name: '多层实木猫爬架', u: 0.15, v: 0.24, width: 84, radius: 0.11, support: 'floor', spotU: 0.23, spotV: 0.35, rise: 0, spotFace: 1 },
-  '壁挂猫跳台': { name: '壁挂猫跳台', u: 0.78, v: 0.068, width: 84, radius: 0.0, support: 'wall', spotU: 0.72, spotV: 0.2, rise: 0, spotFace: -1 },
-  '悬挂毛球玩具': { name: '悬挂毛球玩具', u: 0.246, v: 0.558, width: 49, radius: 0.085, support: 'floor', spotU: 0.4, spotV: 0.53, rise: 0, spotFace: -1 },
-  '盆栽猫草': { name: '盆栽猫草', u: 0.828, v: 0.30, width: 39, radius: 0.08, support: 'floor', spotU: 0.68, spotV: 0.33, rise: 0, spotFace: 1 },
-  '滚动毛线球与玩具鼠': { name: '滚动毛线球与玩具鼠', u: 0.265, v: 0.787, width: 74, radius: 0.09, support: 'floor', spotU: 0.41, spotV: 0.67, rise: 0, spotFace: -1 },
-  '趣味穿行猫隧道': { name: '趣味穿行猫隧道', u: 0.548, v: 0.804, width: 86, radius: 0.11, support: 'floor', spotU: 0.56, spotV: 0.68, rise: 0, spotFace: -1 },
-  '剑麻猫抓柱': { name: '剑麻猫抓柱', u: 0.741, v: 0.62, width: 38, radius: 0.075, support: 'floor', spotU: 0.59, spotV: 0.59, rise: 0, spotFace: 1 },
-  // 休息层的吊床悬在左后方，睡窝分布在地毯周围。
-  '甜甜圈毛绒猫窝': { name: '甜甜圈毛绒猫窝', u: 0.265, v: 0.764, width: 88, radius: 0.105, support: 'floor', spotU: 0.265, spotV: 0.764, rise: 0, spotFace: 1 },
-  '编织猫吊床': { name: '编织猫吊床', u: 0.212, v: 0.153, width: 94, radius: 0, support: 'beam', spotU: 0.212, spotV: 0.153, rise: 94, spotFace: 1 },
-  '猫头保暖睡窝': { name: '猫头保暖睡窝', u: 0.666, v: 0.157, width: 96, radius: 0.107, support: 'floor', spotU: 0.666, spotV: 0.157, rise: 0, spotFace: -1 },
-  '云朵毛绒地毯': { name: '云朵毛绒地毯', u: 0.543, v: 0.558, width: 135, radius: 0, support: 'rug', spotU: 0.543, spotV: 0.558, rise: 0, spotFace: 1 },
-  '蘑菇小夜灯': { name: '蘑菇小夜灯', u: 0.814, v: 0.406, width: 49, radius: 0.055, support: 'floor', spotU: 0.66, spotV: 0.398, rise: 0, spotFace: 1 },
-  // 背板与后墙共面，猫的互动站位仍留在墙前。
-  '编织壁挂饰': { name: '编织壁挂饰', u: 0.846, v: 0, width: 54, radius: 0, support: 'wall', spotU: 0.85, spotV: 0.176, rise: 0, spotFace: 1 },
-  '藤编睡眠篮与软枕': { name: '藤编睡眠篮与软枕', u: 0.728, v: 0.758, width: 86, radius: 0.1, support: 'floor', spotU: 0.728, spotV: 0.758, rise: 0, spotFace: -1 },
-  // 观景层让出拱窗，点心盘与茶几共用一个地面锚点。
-  '观景软榻卧椅': { name: '观景软榻卧椅', u: 0.385, v: 0.145, width: 136, radius: 0.138, support: 'floor', spotU: 0.385, spotV: 0.145, rise: 33, spotFace: 1 },
-  '观星黄铜望远镜': { name: '观星黄铜望远镜', u: 0.758, v: 0.164, width: 72, radius: 0.08, support: 'floor', spotU: 0.598, spotV: 0.226, rise: 0, spotFace: 1 },
-  '阶梯多层花架': { name: '阶梯多层花架', u: 0.191, v: 0.482, width: 78, radius: 0.09, support: 'floor', spotU: 0.347, spotV: 0.48, rise: 0, spotFace: -1 },
-  '树桩茶几与坐垫': { name: '树桩茶几与坐垫', u: 0.696, v: 0.726, width: 114, radius: 0.114, support: 'floor', spotU: 0.5, spotV: 0.734, rise: 0, spotFace: 1 },
-  '复古挂式马灯': { name: '复古挂式马灯', u: 0.164, v: 0.05, width: 43, radius: 0, support: 'beam', spotU: 0.158, spotV: 0.235, rise: 0, spotFace: 1 },
-  '悬挂藤蔓与盆栽': { name: '悬挂藤蔓与盆栽', u: 0.801, v: 0.26, width: 64, radius: 0, support: 'beam', spotU: 0.754, spotV: 0.381, rise: 0, spotFace: 1 },
-  '下午茶点心盘': { name: '下午茶点心盘', u: 0.696, v: 0.726, width: 40, radius: 0.047, support: 'table', spotU: 0.528, spotV: 0.63, rise: 0, spotFace: 1 },
+export function hitIsoFurnitureMask(
+  slice: Pick<IsoFurnitureSlice, 'hitMask'>,
+  normX: number,
+  normY: number
+): boolean {
+  if (normX < 0 || normX >= 1 || normY < 0 || normY >= 1) return false
+  const col = Math.min(ISO_HIT_MASK_SIZE - 1, Math.max(0, Math.floor(normX * ISO_HIT_MASK_SIZE)))
+  const row = Math.min(ISO_HIT_MASK_SIZE - 1, Math.max(0, Math.floor(normY * ISO_HIT_MASK_SIZE)))
+  const bits = slice.hitMask[row] ?? 0
+  return ((bits >>> col) & 1) !== 0
+}
+
+export const ISO_FURNITURE_SLICES: Readonly<Record<string, IsoFurnitureSlice>> = {
+  "猫粮储物货架": { name: "猫粮储物货架", floor: 0, atlas: 'iso1f', src: [4, 4, 134, 229], dst: [0.175, 0.484, 0.186, 0.179], foot: [0.27, 0.648], u: 0.0675, v: 0.5275, radius: 0.12, support: 'floor', spotU: 0.1993, spotV: 0.5693, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [270848,524272,524284,1048572,16777214,8388606,8388607,8388607,16777215,8388607,8388607,16777215,8388607,16777215,8388607,16777215,16777215,16777215,16777215,16777215,16777215,8388607,262143,8184] },
+  "双碗自动饮水台": { name: "双碗自动饮水台", floor: 0, atlas: 'iso1f', src: [229, 237, 116, 129], dst: [0.35, 0.541, 0.161, 0.101], foot: [0.425, 0.625], u: 0.1015, v: 0.2515, radius: 0.1, support: 'floor', spotU: 0.2438, spotV: 0.3738, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [65536,114688,523776,523776,524032,524160,524224,524224,1048512,1048512,6291424,8388592,8388604,8388606,8388607,8388607,8388607,8388607,4194303,524287,655359,40958,81952,8192] },
+  "猫耳造型猫砂盆": { name: "猫耳造型猫砂盆", floor: 0, atlas: 'iso1f', src: [232, 4, 143, 164], dst: [0.504, 0.517, 0.199, 0.128], foot: [0.6, 0.632], u: 0.3242, v: 0.1242, radius: 0.13, support: 'floor', spotU: 0.2925, spotV: 0.1165, spotLift: 0.008, spotFace: 1, spotLayer: 'rim', hitMask: [64,17888,524284,524280,5242872,8388604,8388600,16777208,16777212,16777212,16777215,16777215,16777214,16777214,16777214,16777214,8388606,8388606,8388604,4194302,4194300,4194296,261936,134144] },
+  "清洁铲与小扫帚": { name: "清洁铲与小扫帚", floor: 0, atlas: 'iso1f', src: [142, 4, 86, 180], dst: [0.678, 0.516, 0.119, 0.141], foot: [0.735, 0.64], u: 0.5356, v: 0.0656, radius: 0.09, support: 'floor', spotU: 0.5912, spotV: 0.1812, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [0,8257536,8257536,8257536,8257536,8323072,8323096,8323128,8355896,8363640,8372088,8388600,8388600,8388600,16777212,16777212,16777214,16777214,16777214,16777215,16777184,16777144,16758784,7872512] },
+  "储物木箱": { name: "储物木箱", floor: 0, atlas: 'iso1f', src: [379, 4, 159, 153], dst: [0.779, 0.556, 0.221, 0.12], foot: [0.88, 0.665], u: 0.8316, v: 0.0716, radius: 0.12, support: 'floor', spotU: 0.7954, spotV: 0.1854, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [458752,491520,8355840,8355840,8358080,8384452,8388605,8388607,8388607,16777215,16777215,8388607,8388607,16777215,16777215,16777215,16777215,16777215,16777215,16777215,16777215,16777208,1048448,130048] },
+  "进门爪印垫": { name: "进门爪印垫", floor: 0, atlas: 'iso1f', src: [4, 237, 221, 140], dst: [-0.02, 0.662, 0.278, 0.099], foot: [0.119, 0.712], u: 0.1655, v: 0.9275, radius: 0.04, support: 'rug', spotU: 0.1735, spotV: 0.9355, spotLift: 0.0, spotFace: 1, spotLayer: 'above', hitMask: [0,0,0,28672,63488,130560,261888,1048512,2097136,4194296,4194296,4194288,2097136,1048560,524256,131040,65472,16320,8064,3968,768,0,0,0] },
+  "猫碗与罐头组": { name: "猫碗与罐头组", floor: 0, atlas: 'iso1f', src: [349, 237, 146, 100], dst: [0.775, 0.692, 0.195, 0.075], foot: [0.87, 0.747], u: 1.0348, v: 0.2948, radius: 0.1, support: 'floor', spotU: 0.9192, spotV: 0.3892, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [1920,8184,16380,262142,4194302,8388606,8388606,4194302,4194302,4194302,4194302,1048574,1048575,1048574,8388604,8388604,16777200,8388356,8388352,8388352,4193280,3275776,1093632,10240] },
+  "多层实木猫爬架": { name: "多层实木猫爬架", floor: 1, atlas: 'iso2f', src: [4, 4, 322, 536], dst: [-0.075, 0.352, 0.36, 0.337], foot: [0.115, 0.667], u: 0.0619, v: 0.8319, radius: 0.14, support: 'floor', spotU: 0.033, spotV: 0.921, spotLift: 0.29, spotFace: 1, spotLayer: 'above', hitMask: [65520,65532,32764,32764,32736,4064,1048544,1048560,524280,524284,4194300,8388604,8388606,8388607,16777215,16777214,8388606,4194303,8388607,16777215,16777215,8388607,524286,131064] },
+  "壁挂猫跳台": { name: "壁挂猫跳台", floor: 1, atlas: 'iso2f', src: [4, 830, 330, 197], dst: [0.56, 0.285, 0.38, 0.128], foot: [0.75, 0.63], u: 0.5, v: 0.0, radius: 0.0, support: 'wall', spotU: 0.4883, spotV: 0.0043, spotLift: 0.268, spotFace: -1, spotLayer: 'above', hitMask: [248,511,511,511,508,508,508,248,65472,65472,65472,65408,65280,130816,130816,0,8372224,8384512,16773120,16769024,16760832,16744448,16744448,16711680] },
+  "悬挂毛球玩具": { name: "悬挂毛球玩具", floor: 1, atlas: 'iso2f', src: [363, 544, 227, 259], dst: [0.44, 0.488, 0.245, 0.157], foot: [0.565, 0.628], u: 0.2474, v: 0.1174, radius: 0.11, support: 'floor', spotU: 0.3613, spotV: 0.2513, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [48,791544,2097144,2097144,2096120,2071544,2097144,8388600,8388088,8378872,8388088,8388088,8388092,8372988,8306812,8323576,16647164,16662527,16777215,16777199,16776832,8386560,5234688,114688] },
+  "盆栽猫草": { name: "盆栽猫草", floor: 1, atlas: 'iso2f', src: [338, 830, 139, 196], dst: [0.875, 0.556, 0.158, 0.125], foot: [0.955, 0.665], u: 0.9356, v: 0.0256, radius: 0.09, support: 'floor', spotU: 0.8253, spotV: 0.1153, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [3075,32711,229375,262143,524287,1048575,2097151,16777215,16777215,16777215,16777215,16777215,16777214,16777214,16777212,16777212,16777212,16777212,8388592,16777200,16777200,2097120,262080,0] },
+  "滚动毛线球与玩具鼠": { name: "滚动毛线球与玩具鼠", floor: 1, atlas: 'iso2f', src: [4, 1031, 215, 154], dst: [-0.065, 0.742, 0.232, 0.094], foot: [0.055, 0.798], u: 0.3477, v: 1.2377, radius: 0.09, support: 'floor', spotU: 0.4454, spotV: 1.0754, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [131168,295288,2093560,2097136,8388600,16777208,8388604,8388604,16777212,16777213,8388606,4194303,131071,524287,524287,524284,131064,16352,4064,2016,1920,3968,1920,0] },
+  "趣味穿行猫隧道": { name: "趣味穿行猫隧道", floor: 1, atlas: 'iso2f', src: [4, 544, 355, 282], dst: [0.245, 0.755, 0.355, 0.159], foot: [0.425, 0.865], u: 0.7634, v: 0.9134, radius: 0.12, support: 'floor', spotU: 0.6922, spotV: 1.1222, spotLift: 0.0, spotFace: 1, spotLayer: 'above', hitMask: [15728640,8257536,8355840,8372224,8384512,16776192,16776960,16777152,16777208,8388600,8388606,8388606,4194302,2097150,1048574,524284,131068,65534,32767,8191,4095,2047,510,254] },
+  "剑麻猫抓柱": { name: "剑麻猫抓柱", floor: 1, atlas: 'iso2f', src: [330, 4, 203, 354], dst: [0.82, 0.695, 0.205, 0.201], foot: [0.925, 0.855], u: 1.3207, v: 0.4707, radius: 0.1, support: 'floor', spotU: 1.2076, spotV: 0.5776, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [409536,1048512,1048448,1048448,1048512,1048512,1048512,262112,262112,130816,130560,130560,130560,261632,524160,4194288,4194296,16777212,8388604,4194302,2097150,65023,255,63] },
+  "编织壁挂饰": { name: "编织壁挂饰", floor: 2, atlas: 'iso3f', src: [246, 4, 213, 341], dst: [0.01, 0.215, 0.245, 0.22], foot: [0.132, 0.665], u: -0.0624, v: 0.6736, radius: 0.0, support: 'wall', spotU: 0.1049, spotV: 0.8349, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [30720,65024,126848,508896,1016062,2097151,16777215,16777214,8388600,2097144,2097144,4194296,2097144,2097144,2097144,4194296,4194296,4194296,4194296,4194296,2097144,524224,130816,31744] },
+  "编织猫吊床": { name: "编织猫吊床", floor: 2, atlas: 'iso3f', src: [4, 4, 238, 560], dst: [0.675, 0.055, 0.278, 0.368], foot: [0.815, 0.665], u: 0.5936, v: -0.0364, radius: 0.0, support: 'beam', spotU: 0.5642, spotV: -0.0258, spotLift: 0.305, spotFace: -1, spotLayer: 'above', hitMask: [15872,7680,7680,15872,7680,16128,7936,16128,32512,65408,131008,7602144,8124400,4158320,4187064,4194300,8388606,16777215,16777215,16777215,16777214,16777214,16777182,16776204] },
+  "猫头保暖睡窝": { name: "猫头保暖睡窝", floor: 2, atlas: 'iso3f', src: [4, 828, 250, 211], dst: [0.155, 0.562, 0.272, 0.129], foot: [0.295, 0.672], u: 0.0587, v: 0.4687, radius: 0.11, support: 'floor', spotU: 0.0704, spotV: 0.4464, spotLift: 0.008, spotFace: 1, spotLayer: 'rim', hitMask: [524288,1982464,4194176,4194176,4194176,8388600,8388600,8388604,8388604,16777212,16777214,16777214,16777214,16777215,16777215,16777215,16777215,16777215,16777215,16777215,16777215,4194300,524256,0] },
+  "蘑菇小夜灯": { name: "蘑菇小夜灯", floor: 2, atlas: 'iso3f', src: [258, 828, 153, 199], dst: [0.515, 0.555, 0.168, 0.123], foot: [0.6, 0.662], u: 0.2927, v: 0.0927, radius: 0.08, support: 'floor', spotU: 0.3413, spotV: 0.3313, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [24576,876544,2089472,16776704,16777120,16777184,16777184,16777184,16777184,16777184,16777208,16777208,16777208,16777188,16777212,16777208,16777152,16777212,16777215,4194303,2097151,524287,131071,65535] },
+  "甜甜圈毛绒猫窝": { name: "甜甜圈毛绒猫窝", floor: 2, atlas: 'iso3f', src: [4, 1246, 274, 179], dst: [-0.085, 0.72, 0.292, 0.107], foot: [0.06, 0.798], u: 0.2974, v: 1.1774, radius: 0.11, support: 'floor', spotU: 0.2961, spotV: 1.1721, spotLift: 0.012, spotFace: 1, spotLayer: 'above', hitMask: [57344,261888,1048512,2097120,4194288,8388600,8388604,8388606,8388606,16777214,16777212,16777212,16777214,16777215,8388607,8388607,8388607,8388607,4194303,2097151,1048574,1048572,262136,131040] },
+  "云朵毛绒地毯": { name: "云朵毛绒地毯", floor: 2, atlas: 'iso3f', src: [4, 1043, 416, 199], dst: [0.27, 0.8, 0.43, 0.116], foot: [0.485, 0.862], u: 0.7888, v: 0.8188, radius: 0.04, support: 'rug', spotU: 0.7956, spotV: 0.8256, spotLift: 0.0, spotFace: 1, spotLayer: 'above', hitMask: [66560,97792,524224,1048560,1048560,2097144,8388604,8388606,16777215,16777215,16777215,16777215,16777215,16777215,16777215,8388607,8388607,4194302,4194300,2097144,2097136,131040,64640,14336] },
+  "藤编睡眠篮与软枕": { name: "藤编睡眠篮与软枕", floor: 2, atlas: 'iso3f', src: [4, 568, 288, 256], dst: [0.765, 0.67, 0.308, 0.154], foot: [0.915, 0.785], u: 1.1105, v: 0.2805, radius: 0.12, support: 'floor', spotU: 1.0625, spotV: 0.3025, spotLift: 0.05, spotFace: -1, spotLayer: 'above', hitMask: [240,32760,262140,1048574,2097151,2097151,2097151,2097151,2097151,2097151,8388607,8388604,16777212,16777214,16777214,16777212,16777212,8388604,16777152,16776704,16776704,16775168,8384512,2064384] },
+  "复古挂式马灯": { name: "复古挂式马灯", floor: 3, atlas: 'iso4f', src: [195, 4, 170, 400], dst: [0.625, 0.055, 0.222, 0.294], foot: [0.735, 0.665], u: 0.3294, v: -0.0057, radius: 0.0, support: 'beam', spotU: 0.4775, spotV: 0.1286, spotLift: 0.0, spotFace: 1, spotLayer: 'auto', hitMask: [130944,130944,32512,7936,15360,15360,32512,16128,32512,65408,65408,16128,64768,65280,524286,4194301,4194303,16777215,8388607,16777215,16777215,16777214,16777212,4063224] },
+  "悬挂藤蔓与盆栽": { name: "悬挂藤蔓与盆栽", floor: 3, atlas: 'iso4f', src: [4, 4, 187, 478], dst: [-0.09, 0.375, 0.224, 0.322], foot: [0.07, 0.68], u: -0.1527, v: 0.7621, radius: 0.0, support: 'wall', spotU: -0.0403, spotV: 0.7713, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [960,992,992,247792,249848,524284,524287,2097151,4194303,4194302,8388606,8388094,2096636,2095612,2093056,966656,0,0,4190208,16776192,16776960,16777088,16777088,16776960] },
+  "阶梯多层花架": { name: "阶梯多层花架", floor: 3, atlas: 'iso4f', src: [369, 4, 206, 360], dst: [-0.085, 0.71, 0.224, 0.22], foot: [0.03, 0.88], u: 0.4306, v: 1.3327, radius: 0.11, support: 'floor', spotU: 0.5116, spotV: 1.1655, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [65472,65472,65520,131064,131064,131064,262136,524280,524284,524280,2097148,1048572,2097148,4194300,8388604,16777212,16777212,16777214,8388606,4194303,4194303,524287,229375,8191] },
+  "观景软榻卧椅": { name: "观景软榻卧椅", floor: 3, atlas: 'iso4f', src: [216, 486, 348, 252], dst: [0.215, 0.565, 0.392, 0.16], foot: [0.41, 0.695], u: 0.1175, v: 0.4029, radius: 0.13, support: 'floor', spotU: 0.1049, spotV: 0.4189, spotLift: 0.037, spotFace: 1, spotLayer: 'above', hitMask: [0,4177920,16769024,16773120,16775168,16776704,16777088,16777152,16777152,16777184,16777212,16777215,16777215,16777215,16777215,16777215,16777215,8388607,4194303,2097151,524287,131071,16382,4080] },
+  "观星黄铜望远镜": { name: "观星黄铜望远镜", floor: 3, atlas: 'iso4f', src: [4, 486, 208, 332], dst: [0.81, 0.505, 0.232, 0.208], foot: [0.925, 0.692], u: 0.813, v: 0.0004, radius: 0.1, support: 'floor', spotU: 0.9832, spotV: 0.0663, spotLift: 0.0, spotFace: -1, spotLayer: 'auto', hitMask: [60,252,59388,262140,1048512,1048448,2096896,2072448,16777100,16728028,15761404,15761404,16318204,16318460,16383998,8388350,8380414,16764927,16752639,2067711,4194302,16776704,16776704,134656] },
+  "树桩茶几与坐垫": { name: "树桩茶几与坐垫", floor: 3, atlas: 'iso4f', src: [4, 822, 437, 251], dst: [0.515, 0.745, 0.455, 0.147], foot: [0.742, 0.835], u: 0.9997, v: 0.5157, radius: 0.13, support: 'floor', spotU: 0.8796, spotV: 0.7165, spotLift: 0.0, spotFace: 1, spotLayer: 'above', hitMask: [65280,262080,524256,524280,1048574,1048574,1048575,1048575,2097151,2097151,4194303,4194302,8388604,8388604,16777212,16777214,16777214,16777214,16777214,16777214,8388604,8263672,1967088,448] },
+  "下午茶点心盘": { name: "下午茶点心盘", floor: 3, atlas: 'iso4f', src: [445, 822, 178, 118], dst: [0.658, 0.728, 0.186, 0.069], foot: [0.742, 0.836], u: 1.0023, v: 0.5181, radius: 0.0, support: 'table', spotU: 0.9441, spotV: 0.6975, spotLift: 0.0, spotFace: 1, spotLayer: 'above', hitMask: [65536,229376,507904,1032192,4186112,4193280,8387584,7340000,7340016,7340024,16777214,16777215,16777215,16777215,16777215,16777215,16777215,16777214,8388604,4194300,2097144,1048560,524224,32256] },
 }

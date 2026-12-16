@@ -1,4 +1,4 @@
-import { currentCat } from '../core/catCare'
+import { canAdoptFree, currentCat } from '../core/catCare'
 import { formatHeartCountdown, MAX_HEARTS } from '../core/stamina'
 import { PuzzleEngine } from '../core/puzzleEngine'
 import { key, type Level, type MergeEdge, type MoveResult, type Piece, type Point, type Save } from '../core/types'
@@ -7,11 +7,15 @@ import { levels } from '../data/levels'
 import { catFace } from './catArt'
 import { box, enableCrispSampling, guideHand, heart, groupPath, icon, inside, kitten, label, oval, sparkle, spotlight, type Ctx, type Pose, type Rect } from './drawUtils'
 import { enamel, raised, toolArt } from './storybook'
+import { fillGradient, getTimeoutCatSprite, popupIcon, TIMEOUT_CAT_CELL } from './popupIcons'
+import { cocoa, jelly, popupButton, popupText } from './popupStyle'
 import { macaron, theme as t } from './theme'
 
 export const WIN_CELEBRATION_MS = 700
+export const EXTEND_TIME_MS = 60_000
+export const MAX_EXTEND_ADS = 2
 
-type Modal = 'original' | 'reward' | 'ad' | 'watching' | 'magnetAd' | 'magnetWatching' | 'hintIntro' | 'timeout' | 'settings'
+type Modal = 'original' | 'reward' | 'ad' | 'watching' | 'magnetAd' | 'magnetWatching' | 'hintIntro' | 'timeout' | 'settings' | 'quitConfirm'
 interface Drag { group: Piece[]; start: Point; offset: Point; since: number }
 interface Slide { group: Piece[]; offset: Point; lift: number }
 interface Transition { slides: Slide[]; edges: MergeEdge[]; movedIds: Set<number>; start: number; duration: number }
@@ -19,11 +23,12 @@ interface Ripple { x: number; y: number; start: number; duration: number }
 interface Shake { start: number; duration: number; amp: number }
 
 const settingsButton = {x:10,y:16,w:36,h:36}
-const restartButton = {x:84,y:482,w:222,h:44}
+const restartButton = {x:80,y:486,w:230,h:46}
 const rewardBack = {x:15,y:12,w:44,h:44}
 const multiButton = {x:24,y:566,w:165,h:54}
 const nextButton = {x:201,y:566,w:165,h:54}
 const shareButton = {x:108,y:642,w:174,h:50}
+const milestoneAdoptButton = {x:64,y:704,w:262,h:34}
 const tools = [
   {action:'hint', title:'提示', top:'#E3F5D5', bottom:'#BCE3A0', rim:'#7FB36B', ink:'#35543A'},
   {action:'original', title:'原图', top:'#D4EBFA', bottom:'#A8D3F0', rim:'#6BA0C7', ink:'#2B4A63'},
@@ -31,8 +36,11 @@ const tools = [
 ]
 const primary = {x:64,y:549,w:262,h:46}
 const close = {x:302,y:249,w:42,h:42}
-const timeoutBack = {x:84,y:544,w:222,h:42}
-const extendButton = {x:64,y:408,w:262,h:48}
+const timeoutBack = {x:115,y:550,w:160,h:44}
+const extendButton = {x:58,y:416,w:274,h:50}
+const quitConfirmBtn = {x:56,y:454,w:278,h:48}
+const quitCancelBtn = {x:56,y:514,w:278,h:48}
+const quitCloseBtn = {x:302,y:249,w:44,h:44}
 const settingsHearts = {x:24,y:116,w:126,h:34}
 const settingsClose = {x:326,y:120,w:42,h:42}
 const musicSwitch = {x:204,y:318,w:94,h:40}
@@ -43,6 +51,8 @@ const settingsResumeBtn = {x:112,y:616,w:166,h:52}
 const number = (v: number) => String(v).padStart(2,'0')
 const zero = {x:0, y:0}
 const progress = (elapsed: number, duration: number) => Math.max(0, Math.min(1, elapsed / duration))
+// 端点速度归零，表情和水滴在静止与运动之间不会突然跳变。
+const smoothStep = (p: number) => p * p * (3 - 2 * p)
 
 function imageSize(img: HTMLImageElement | undefined): { w: number; h: number } | undefined {
   if (!img) return undefined
@@ -83,6 +93,28 @@ function springScale(p: number, start: number, peak: number) {
   return peak - (peak - 1) * (0.5 - 0.5 * Math.cos(k * Math.PI))
 }
 
+// 失败弹窗入场专用 ease-out-back（0.35s 从 0.8 回弹至 1.0）。
+function easeOutBack(p: number): number {
+  const t = Math.max(0, Math.min(1, p))
+  const c1 = 1.70158
+  const c3 = c1 + 1
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2)
+}
+
+// 10 枚粉色爱心碎裂粒子参数（确定性分布，轻量友好，仅播放一次不循环）。
+const HEART_SHARDS: readonly { vx: number; vy: number; rot: number; spin: number; size: number; color: string }[] = [
+  { vx: -78, vy: -96, rot: -0.4, spin: -5.2, size: 5.4, color: '#FF9EAA' },
+  { vx: -36, vy: -124, rot: 0.3, spin: -4.1, size: 4.7, color: '#F36A7E' },
+  { vx: 26, vy: -130, rot: -0.2, spin: 4.6, size: 5.0, color: '#FFB8C4' },
+  { vx: 72, vy: -100, rot: 0.5, spin: 5.5, size: 5.2, color: '#F26477' },
+  { vx: -96, vy: -38, rot: 0.9, spin: -6.2, size: 4.6, color: '#FFC5CE' },
+  { vx: 94, vy: -42, rot: -0.8, spin: 6.0, size: 4.8, color: '#FF9EAA' },
+  { vx: -62, vy: 18, rot: 0.2, spin: -4.8, size: 4.4, color: '#F47183' },
+  { vx: 60, vy: 20, rot: -0.3, spin: 5.0, size: 4.4, color: '#FFB2BE' },
+  { vx: -20, vy: -72, rot: 0.6, spin: -3.6, size: 4.0, color: '#FFD4DC' },
+  { vx: 22, vy: -66, rot: -0.5, spin: 3.9, size: 4.1, color: '#F16679' }
+]
+
 export class PuzzleScene {
   readonly engine: PuzzleEngine
   board!: Pose
@@ -106,6 +138,12 @@ export class PuzzleScene {
   extraSnack?: string
   rewardNote = ''
   timeoutLoss = ''
+  timeoutOpenedAt?: number
+  timeoutHeartsBefore = MAX_HEARTS
+  timeoutHeartsAfter = MAX_HEARTS
+  timeoutHeartBroken = false
+  extendAdsUsed = 0
+  get canExtendByAd() { return this.extendAdsUsed < MAX_EXTEND_ADS }
   combo = 0
   private ripples: Ripple[] = []
   private shake?: Shake
@@ -160,7 +198,7 @@ export class PuzzleScene {
     this.shake = { start: now, duration: 240, amp: 3.2 }
   }
   animating(now: number) {
-    if (this.modal === 'reward' || this.modal === 'hintIntro' || (this.showDragGuide && this.image)) return true
+    if (this.modal === 'reward' || this.modal === 'hintIntro' || this.modal === 'timeout' || (this.showDragGuide && this.image)) return true
     if (this.modal) return false
     return !!this.transition
       || (!!this.drag && now - this.drag.since < 180)
@@ -274,6 +312,7 @@ export class PuzzleScene {
     }
   }
   private get firstAdoption() { return this.level.id===1 && this.save.cats.length===0 }
+  private get milestoneAdoption() { return !this.firstAdoption && canAdoptFree(this.save) }
   actionAt(p: Point): string | undefined {
     if (this.modal==='hintIntro') return 'dismiss-hint-intro'
     if (this.modal === 'original') return 'close'
@@ -285,6 +324,7 @@ export class PuzzleScene {
       if (inside(local,nextButton)) return this.firstAdoption?'adoption':'next'
       if (inside(local,multiButton) && this.prize && this.multiClaimedAt===undefined) return 'multi'
       if (inside(local,shareButton)) return 'share'
+      if (this.milestoneAdoption && inside(local,milestoneAdoptButton)) return 'adoption'
       return
     }
     // 弹窗在安全区垂直居中，命中与绘制使用相同的局部坐标。
@@ -295,8 +335,13 @@ export class PuzzleScene {
       if (inside(p,settingsHearts)) return 'settings-stamina'
       if (inside(p,musicSwitch)) return 'toggle-music'
       if (inside(p,sfxSwitch)) return 'toggle-sfx'
-      if (inside(p,settingsHomeBtn)) return 'levels'
+      if (inside(p,settingsHomeBtn)) return 'settings-home'
       if (inside(p,settingsRestartBtn)) return 'settings-restart'
+      return
+    }
+    if (this.modal === 'quitConfirm') {
+      if (inside(p,quitCloseBtn) || inside(p,quitCancelBtn)) return 'quit-cancel'
+      if (inside(p,quitConfirmBtn)) return 'quit-confirm'
       return
     }
     if (this.modal) {
@@ -304,7 +349,7 @@ export class PuzzleScene {
       if (this.modal==='timeout') {
         if (inside(p,restartButton)) return 'restart'
         if (inside(p,timeoutBack)) return 'levels'
-        if (inside(p,extendButton)) return 'extend'
+        if (this.canExtendByAd && inside(p,extendButton)) return 'extend'
         return
       }
       if (inside(p,primary)) {
@@ -370,11 +415,13 @@ export class PuzzleScene {
       c.strokeStyle='#FFF7D4'; c.lineWidth=3; c.stroke()
     } else {
       if (lift > 0.01) {
-        // 只有浮起的组需要柔和浮空投影，避免在密格棋盘上逐块计算模糊阴影。
+        // 复用已有连体轮廓描两层柔边，兼容 Helium 且不改变后续裁剪和纹理采样。
         c.save()
-        c.shadowColor='rgba(58,42,56,.34)'
-        c.shadowOffsetY=2 + lift * 90
-        c.shadowBlur=4 + lift * 135
+        c.lineJoin='round'
+        c.lineWidth=4 + lift * 135
+        c.strokeStyle='rgba(58,42,56,.12)'; c.stroke()
+        c.lineWidth=2 + lift * 90
+        c.strokeStyle='rgba(58,42,56,.22)'; c.stroke()
         c.fillStyle='#FFFFFF'; c.fill(); c.restore()
       }
       c.save(); c.clip()
@@ -870,7 +917,9 @@ export class PuzzleScene {
     const w=size.w*scale, h=size.h*scale
     const r={x:area.x+(area.w-w)/2,y:area.y+(area.h-h)/2,w,h}
     c.save()
-    c.shadowColor='rgba(88,63,75,.24)'; c.shadowBlur=16; c.shadowOffsetY=6
+    // 原图卡用偏移轮廓投影，保持原有画幅和裁剪边界。
+    box(c,r.x-3,r.y+4,r.w+6,r.h+6,15,'rgba(88,63,75,.10)')
+    box(c,r.x,r.y+5,r.w,r.h,12,'rgba(88,63,75,.15)')
     box(c,r.x,r.y,r.w,r.h,12,'#FFFFFF')
     c.restore()
     c.save()
@@ -968,13 +1017,14 @@ export class PuzzleScene {
     c.translate(x, y + bob); c.rotate(-0.14)
     // 金黄香脆小鱼干饼干周边
     c.save()
-    c.shadowColor = 'rgba(54,36,72,.30)'; c.shadowBlur = 8; c.shadowOffsetY = 3
+    // 结算画面可能在领养窗后重绘，鱼干贴纸也使用兼容的接触影和实底。
+    oval(c, 0, 4, 18, 10.5, 'rgba(54,36,72,.20)')
     c.beginPath()
     c.ellipse(-2, 0, 16, 10.5, 0, 0, Math.PI * 2)
     c.moveTo(11, 0); c.lineTo(22, -9); c.quadraticCurveTo(18, 0, 22, 9); c.closePath()
     const g = c.createLinearGradient(0, -11, 0, 11)
     g.addColorStop(0, '#FFF0B8'); g.addColorStop(.55, '#F9C96B'); g.addColorStop(1, '#E29E44')
-    c.fillStyle = g; c.fill()
+    fillGradient(c, '#F9C96B', g)
     c.strokeStyle = '#B9782D'; c.lineWidth = 1.4; c.stroke()
     c.restore()
     // 饼干微笑小脸与糖霜点缀
@@ -1170,7 +1220,9 @@ export class PuzzleScene {
     const zoom=springScale(progress(age,460),.78,1.035)
     c.scale(zoom,zoom)
     c.save()
-    c.shadowColor='rgba(44,28,62,.48)'; c.shadowBlur=22; c.shadowOffsetY=10
+    // 叠放两层暖暗底影，领养退场后也无需宿主模糊支持。
+    box(c,-116,-162,232,344,17,'rgba(44,28,62,.12)')
+    box(c,-112,-159,224,336,13,'rgba(44,28,62,.18)')
     box(c,-111,-167,222,334,12,'rgba(44,28,62,.35)')
     c.restore()
     c.save()
@@ -1241,7 +1293,14 @@ export class PuzzleScene {
     // 分享按钮两侧的可爱猫咪小周边：左侧粉紫毛线球、右侧金黄小鱼干饼干
     this.drawYarnProp(c, 58, 667, now)
     this.drawFishCookieProp(c, 330, 667, now)
-    if (this.rewardNote) label(c,this.rewardNote,195,718,14,macaron.lemonLight,false,'center')
+    if (this.milestoneAdoption) {
+      box(c, milestoneAdoptButton.x, milestoneAdoptButton.y, milestoneAdoptButton.w, milestoneAdoptButton.h, 17, '#FFF3D6')
+      raised(c, milestoneAdoptButton, 17, '#FFF6DA', '#FCD1DF', '#DD7F9A', 2)
+      box(c, milestoneAdoptButton.x + 2, milestoneAdoptButton.y + 2, milestoneAdoptButton.w - 4, milestoneAdoptButton.h - 4, 15, '', 'rgba(255,255,255,.78)', 1)
+      icon(c, 'paw', milestoneAdoptButton.x + 20, milestoneAdoptButton.y + 17, 13, '#E0688A')
+      label(c, `已解锁免费领养第 ${this.save.cats.length + 1} 只猫 →`, 199, milestoneAdoptButton.y + 17.5, 12.8, '#7A3048', true, 'center', 224)
+    }
+    if (this.rewardNote) label(c,this.rewardNote,195,this.milestoneAdoption?752:718,14,macaron.lemonLight,false,'center')
     c.restore()
     if (this.multiClaimedAt!==undefined) {
       // 将画作下的奖励飞向固定在安全区内的余额，短屏时也使用实际终点。
@@ -1394,13 +1453,16 @@ export class PuzzleScene {
     icon(c,'paw',195,484,15,'rgba(213,181,223,.72)')
     oval(c,222,484,4,4,macaron.mint)
 
-    // 底部三枚马卡龙水彩渐变胶囊按钮：返回首页 / 重新开始(-1❤️) / 继续游戏。
+    // 底部三枚马卡龙水彩渐变胶囊按钮：返回首页 / 重新开始（消耗一颗爱心） / 继续游戏。
     const btn=(r:Rect,title:string,top:string,bottom:string,rim:string,ink:string)=>{
       raised(c,r,16,top,bottom,rim,4)
       box(c,r.x+4,r.y+4,r.w-8,r.h-8,12.5,'','rgba(255,255,255,.68)',1.2)
       label(c,title,r.x+r.w/2,r.y+r.h/2,19,ink,true,'center',r.w-18)
     }
     btn(settingsHomeBtn,'返回首页',macaron.skyLight,macaron.sky,'#72A4CA','#2D4A63')
+    heart(c,settingsHomeBtn.x+settingsHomeBtn.w-8,settingsHomeBtn.y+4,16.5,macaron.white)
+    heart(c,settingsHomeBtn.x+settingsHomeBtn.w-8,settingsHomeBtn.y+4,14.5,macaron.coral)
+    label(c,'-1',settingsHomeBtn.x+settingsHomeBtn.w-8,settingsHomeBtn.y+3,12,macaron.white,true,'center')
     btn(settingsRestartBtn,'重新开始',macaron.mintLight,macaron.mint,'#7FB06B','#335238')
     heart(c,settingsRestartBtn.x+settingsRestartBtn.w-8,settingsRestartBtn.y+4,16.5,macaron.white)
     heart(c,settingsRestartBtn.x+settingsRestartBtn.w-8,settingsRestartBtn.y+4,14.5,macaron.coral)
@@ -1444,6 +1506,10 @@ export class PuzzleScene {
       this.drawSettings(c,now)
       return
     }
+    if (this.modal==='timeout') {
+      this.drawTimeoutModal(c, bounds, now)
+      return
+    }
     c.fillStyle='rgba(76,56,88,.58)'; c.fillRect(bounds.x,bounds.y,bounds.w,bounds.h)
     if (this.modal==='original') {
       raised(c,{x:9,y:11,w:372,h:this.height-25},20,'#FFF9F5',macaron.peachLight,'#D5AFC0',4)
@@ -1457,18 +1523,19 @@ export class PuzzleScene {
     c.translate(0,(this.height-844)/2)
     raised(c,{x:28,y:224,w:334,h:397},24,'#FFF9F5',macaron.taroLight,'#CCA9BE',5)
     box(c,33,229,324,387,20,'','rgba(255,255,255,.68)',1.2)
-    if (this.modal==='timeout') {
-      heart(c,195,274,19,'#BC5450')
-      label(c,'时间到啦',195,319,27,t.ink,true,'center')
-      label(c,this.timeoutLoss+'（剩余 '+this.save.stamina.hearts+' / 5）',195,357,15,t.ink,true,'center',298)
-      label(c,this.rewardNote,195,385,13,t.muted,false,'center')
-      raised(c,extendButton,15,'#78AA85','#467D60','#45694F',3)
-      label(c,'🎬 看广告续时 +2分钟',195,432,17,'#FFF9E7',true,'center')
-      raised(c,restartButton,15,'#FFF3D2','#EACDA3','#B58E68',3)
-      label(c,'重新挑战',195,504,16,t.ink,true,'center')
-      label(c,'返回主页',195,565,16,t.muted,true,'center')
+    if (this.modal==='quitConfirm') {
+      heart(c,195,286,21,'#D95B66')
+      label(c,'-1',195,284.5,14,'#FFFFFF',true,'center')
+      label(c,'确定退出挑战？',195,334,24,t.ink,true,'center')
+      const hearts = this.save.stamina.hearts
+      label(c, hearts > 0 ? '中途退出挑战将扣除 1 颗爱心' : '当前爱心已为 0，退出后需补充爱心', 195, 376, 15.5, '#A84852', true, 'center', 298)
+      label(c, `当前剩余爱心：${hearts} / ${MAX_HEARTS}`, 195, 408, 14, t.muted, true, 'center', 298)
+      icon(c,'close',324,271,18)
+      popupButton(c,quitConfirmBtn,{ elapsed: now, pressure: 0 },'quit-confirm','确认退出（-1 爱心）','pink',{ size: 17 })
+      popupButton(c,quitCancelBtn,{ elapsed: now, pressure: 0 },'quit-cancel','继续挑战','green',{ size: 18 })
       return
-    } else if (this.modal==='magnetAd' || this.modal==='magnetWatching') {
+    }
+    if (this.modal==='magnetAd' || this.modal==='magnetWatching') {
       c.save(); c.translate(195,326); c.scale(2.2,2.2); toolArt(c,'magnet',0,0); c.restore()
       label(c,this.modal==='magnetWatching'?'正在观看激励视频':'补充磁铁道具',195,400,24,t.ink,true,'center')
       label(c,'完成一次观看，获得 1 次磁铁（自动拼好 2 块）。',195,460,14,t.muted,false,'center',298)
@@ -1483,5 +1550,353 @@ export class PuzzleScene {
     raised(c,primary,14,watching?'#ABB59D':'#78AA85',watching?'#91A088':'#467D60','#45694F')
     const caption=watching?'观看中…':this.modal==='magnetAd'?'观看广告  +1':'观看广告  +2'
     label(c,caption,195,572,16,'#FFF9E7',true,'center')
+  }
+
+  // 独立矢量光泽爱心（粉色存活态 / 灰色失去态，先实色铺底再叠渐变，严格兼容 Helium）
+  private drawGlossyTimeoutHeart(c: Ctx, cx: number, cy: number, size: number, pink: boolean, cracked = false) {
+    c.save()
+    c.translate(cx, cy)
+    c.beginPath()
+    c.moveTo(0, size * 0.62)
+    c.bezierCurveTo(-size * 1.18, size * 0.04, -size * 1.05, -size * 0.92, -size * 0.44, -size * 0.72)
+    c.bezierCurveTo(-size * 0.16, -size * 0.62, -size * 0.04, -size * 0.42, 0, -size * 0.28)
+    c.bezierCurveTo(size * 0.04, -size * 0.42, size * 0.16, -size * 0.62, size * 0.44, -size * 0.72)
+    c.bezierCurveTo(size * 1.05, -size * 0.92, size * 1.18, size * 0.04, 0, size * 0.62)
+    c.closePath()
+    const g = c.createLinearGradient(0, -size * 0.75, 0, size * 0.65)
+    if (pink) {
+      g.addColorStop(0, '#FFABB7')
+      g.addColorStop(0.55, '#F57486')
+      g.addColorStop(1, '#DF5367')
+    } else {
+      g.addColorStop(0, '#CCC5C1')
+      g.addColorStop(0.55, '#ACA4A0')
+      g.addColorStop(1, '#8C8480')
+    }
+    fillGradient(c, pink ? '#F57486' : '#ACA4A0', g)
+    c.strokeStyle = pink ? '#9E4352' : '#6A625F'
+    c.lineWidth = 1.65
+    c.lineJoin = 'round'
+    c.stroke()
+    // 左上晶莹高光小点
+    oval(c, -size * 0.36, -size * 0.36, size * 0.19, size * 0.12, pink ? 'rgba(255,255,255,.68)' : 'rgba(255,255,255,.42)')
+    if (cracked) {
+      // 抖动结束瞬间出现锯齿裂纹，准备爆裂成 10 枚粉色碎片
+      c.beginPath()
+      c.moveTo(0, -size * 0.30)
+      c.lineTo(-size * 0.16, -size * 0.05)
+      c.lineTo(size * 0.14, size * 0.12)
+      c.lineTo(-size * 0.08, size * 0.36)
+      c.lineTo(size * 0.04, size * 0.56)
+      c.strokeStyle = '#6D2634'
+      c.lineWidth = 1.85
+      c.lineCap = 'round'
+      c.lineJoin = 'round'
+      c.stroke()
+    }
+    c.restore()
+  }
+
+  private drawTimeoutCat(c: Ctx, elapsed: number) {
+    const catW = 154, catH = 107
+    const catX = 195 - catW / 2, catY = 110
+    const catImg = getTimeoutCatSprite()
+    const size = imageSize(catImg)
+    const { w, h } = TIMEOUT_CAT_CELL
+    const sheet = size?.w === w * 2 && size.h === h * 2
+
+    // 所有相位从弹窗开启时间推算，跳帧或再次超时都不会继承上次的表情。
+    const sigh = progress(elapsed - 3850, 500)
+    const folded = smoothStep(sigh)
+    const cycle = Math.max(0, elapsed - 4350) % 2800
+    // 前 1.5 秒睁眼，接下来 1 秒含 160ms 闭眼淡切，最后 300ms 舒展睁眼。
+    const closed = elapsed < 4350
+      ? smoothStep(progress(elapsed - 1450, 160)) * (1 - folded)
+      : smoothStep(progress(cycle - 1500, 160)) * (1 - smoothStep(progress(cycle - 2500, 300)))
+    const dipping = sheet && sigh > 0 && sigh < 1
+    const dip = dipping ? 1.8 * Math.sin(Math.PI * sigh) ** 2 : 0
+    // 只压缩爪尖上方的头部，精灵第 135 行以下始终贴住胶囊，不随叹气起伏。
+    const headRows = 135
+    const headH = catH * headRows / h
+    if (catImg && sheet) {
+      enableCrispSampling(c)
+      const drawFrame = (frame: number, opacity: number) => {
+        if (opacity <= 0) return
+        const sx = (frame % 2) * w, sy = frame >= 2 ? h : 0
+        c.save()
+        c.globalAlpha *= opacity
+        if (dipping) {
+          c.drawImage(catImg, sx, sy, w, headRows, catX, catY + dip, catW, headH - dip)
+          c.drawImage(catImg, sx, sy + headRows, w, h - headRows, catX, catY + headH, catW, catH - headH)
+        } else {
+          c.drawImage(catImg, sx, sy, w, h, catX, catY, catW, catH)
+        }
+        c.restore()
+      }
+      if (dipping) {
+        // 两态耳朵轮廓不同，旧耳要渐隐；延后底层淡出，减轻叠绘时脸部透底。
+        drawFrame(1, 1 - folded ** 3)
+        drawFrame(2, folded)
+      } else {
+        // 同一耳型轮廓重合，保留不透明底图，只淡入闭眼层，避免眨眼时整张脸闪烁。
+        const openFrame = folded === 1 ? 2 : 0
+        if (closed < 1) drawFrame(openFrame, 1)
+        drawFrame(openFrame + 1, closed)
+      }
+    } else if (catImg && size) {
+      // 缓存中的旧版 320×221 只有一张脸，整图缩放，避免裁到空白区域。
+      enableCrispSampling(c)
+      c.drawImage(catImg, catX, catY, catW, catH)
+    } else {
+      // 解码前仍用原有矢量猫，保证失败提示随时可见。
+      catFace(c, this.mascotBreed(), 195, 180, 0.44, 0)
+    }
+
+    // 眼角跟随耳型和头部的压缩量，旧单帧沿用原来的眼距。
+    const eyeOffset = catH * (sheet ? 0.62 + 0.02 * folded : 0.61)
+    const eyeY = catY + eyeOffset + dip * (1 - eyeOffset / headH)
+    for (const side of [-1, 1]) {
+      const eyeX = catX + catW * (0.5 + side * (sheet ? 0.17 : 0.11))
+      if (sheet && closed > 0) {
+        // 闭眼时保留一层浅蓝泪膜，白色反光随呼吸起伏，左右略错峰。
+        const pulse = 0.5 + 0.5 * Math.sin(elapsed * Math.PI / 750 + side * 0.45)
+        c.save()
+        c.globalAlpha *= closed * (0.55 + 0.4 * pulse)
+        oval(c, eyeX, eyeY, 5.1, 1.8, 'rgba(160,222,255,.46)')
+        oval(c, eyeX - 1.2, eyeY - 0.6, 1.1, 0.85, '#FFFFFF')
+        c.restore()
+      }
+      // 首次闭眼先蓄泪，左右相隔 300ms。独立于眨眼的周期让睁眼后仍有余泪。
+      const dt = elapsed - (side < 0 ? 2500 : 2800)
+      if (dt >= 0) this.drawTeardrop(c, eyeX, eyeY, side, dt % 2400)
+    }
+  }
+
+  private drawTeardrop(c: Ctx, x: number, y: number, side: number, phase: number) {
+    // 余下 920ms 留空，不创建不可见的路径或渐变。
+    if (phase <= 0 || phase >= 1480) return
+    const scale = smoothStep(progress(phase, 400))
+    const slide = progress(phase - 400, 650)
+    const fall = progress(phase - 1050, 430)
+    // 滑动时由 +4 到 +48，脱离后保留原有纵向速度，再加速落到 +92。
+    const dy = 4 * scale + 44 * slide * slide * (2 - slide) + 44 * fall * (0.66 + 0.34 * fall)
+    const dx = side * 5 * slide * (2 - slide)
+    const fade = smoothStep(progress(phase - 1230, 250))
+    c.save()
+    c.globalAlpha *= 0.82 * (1 - fade)
+    c.translate(x + dx, y + dy)
+    // 水丝随滑动拉长，脱离后快速收回，悬空段只留下独立水滴。
+    const tail = slide * (1 - progress(phase - 1050, 120))
+    if (tail > 0) {
+      c.beginPath()
+      c.moveTo(-side * 2 * tail, -4 - 16 * tail)
+      c.quadraticCurveTo(-side * 0.4, -9, 0, -2)
+      c.strokeStyle = 'rgba(158,219,253,.55)'
+      c.lineWidth = 1.4 * tail
+      c.lineCap = 'round'
+      c.stroke()
+    }
+    c.scale(scale, scale * (1 + 0.25 * slide))
+    c.beginPath()
+    c.moveTo(0, -5.6)
+    c.bezierCurveTo(0.8, -2.4, 3.2, -0.7, 3.2, 2)
+    c.bezierCurveTo(3.2, 6.3, -3.2, 6.3, -3.2, 2)
+    c.bezierCurveTo(-3.2, -0.7, -0.8, -2.4, 0, -5.6)
+    c.closePath()
+    const g = c.createLinearGradient(0, -5, 0, 5.5)
+    g.addColorStop(0, '#E2F6FF')
+    g.addColorStop(0.55, '#9BD8FD')
+    g.addColorStop(1, '#65B5EE')
+    // Helium 需要在同一路径先铺实色，避免渐变继承拖尾的透明度。
+    fillGradient(c, '#9BD8FD', g)
+    c.strokeStyle = 'rgba(98,173,226,.75)'
+    c.lineWidth = 0.75
+    c.stroke()
+    oval(c, -0.95, -0.4, 0.86, 1.15, '#FFFFFF')
+    c.restore()
+  }
+
+  // 三层结构「时间到啦」失败弹窗：
+  // Layer 3：半透明深色蒙版 + 0.35s ease-out-back 入场本体 + 1.2s 主按钮呼吸
+  // Layer 2：5 颗独立爱心排（0.3s 后第 N 颗抖动 ±3px 0.25s -> 裂纹 -> 10 枚粉色碎片 0.5s 飞溅掉落，仅播一次）
+  // Layer 1：前爪固定的四帧布偶猫，闭眼泪光与双眼错峰滑落的水滴。
+  private drawTimeoutModal(c: Ctx, bounds: Rect, now: number) {
+    const openedAt = this.timeoutOpenedAt ?? now
+    const elapsed = Math.max(0, now - openedAt)
+    const enterP = progress(elapsed, 350)
+    const enterAlpha = enterP
+    const enterScale = 0.8 + 0.2 * easeOutBack(enterP)
+
+    // 背景半透明深色蒙版
+    c.save()
+    c.fillStyle = `rgba(42,26,38,${(0.58 * Math.min(1, enterAlpha * 1.25)).toFixed(3)})`
+    c.fillRect(bounds.x, bounds.y, bounds.w, bounds.h)
+
+    // 垂直居中到安全视口，再围绕弹窗中心执行 0.35s ease-out-back 弹入
+    c.translate(0, (this.height - 844) / 2)
+    c.globalAlpha = enterAlpha
+    c.translate(195, 422)
+    c.scale(enterScale, enterScale)
+    c.translate(-195, -422)
+
+    // ===== Layer 3：弹窗本体层 =====
+    const panel: Rect = { x: 28, y: 230, w: 334, h: 382 }
+    // 外阴影 + 立体底边 + 柔粉蜜桃外软框（1:1 还原 06-时间到啦.webp）
+    box(c, panel.x, panel.y + 8, panel.w, panel.h, 30, 'rgba(72,38,32,.26)')
+    box(c, panel.x, panel.y + 4, panel.w, panel.h, 30, '#D49F92', '#87594B', 2.2)
+    box(c, panel.x, panel.y, panel.w, panel.h, 30, '')
+    const outerGrad = enamel(c, panel.y, panel.h, '#FCE4DE', '#F6CFC6')
+    fillGradient(c, '#FCE4DE', outerGrad)
+    c.strokeStyle = '#8C5D4F'
+    c.lineWidth = 2.3
+    c.stroke()
+
+    // 内层温润奶油面板
+    const inner: Rect = { x: panel.x + 12, y: panel.y + 12, w: panel.w - 24, h: panel.h - 24 }
+    box(c, inner.x, inner.y, inner.w, inner.h, 22, '')
+    const innerGrad = enamel(c, inner.y, inner.h, '#FFF9F1', '#FCF0E1')
+    fillGradient(c, '#FFF9F1', innerGrad)
+    c.strokeStyle = '#EBCBC0'
+    c.lineWidth = 1.4
+    c.stroke()
+
+    // 四角装饰：顶部左右星光、底部左右粉嫩猫爪与星点
+    sparkle(c, inner.x + 16, inner.y + 26, 7.5, '#F9C96E')
+    sparkle(c, inner.x + inner.w - 16, inner.y + 26, 7.5, '#FFFFFF')
+    popupIcon(c, 'paw', inner.x + 18, inner.y + inner.h - 20, 18, '#F29CA8')
+    popupIcon(c, 'paw', inner.x + inner.w - 18, inner.y + inner.h - 20, 18, '#F29CA8')
+    sparkle(c, inner.x + 34, inner.y + inner.h - 12, 3.2, '#F7B3BD')
+    sparkle(c, inner.x + inner.w - 34, inner.y + inner.h - 12, 3.2, '#F7B3BD')
+
+    // 顶部粉色果冻标题胶囊「时间到啦」（双侧猫爪 + 粗白描边深可可字）
+    const titlePill: Rect = { x: 82, y: 209, w: 226, h: 46 }
+    jelly(c, titlePill, 'title', 23, 2.8)
+    popupIcon(c, 'paw', titlePill.x + 24, titlePill.y + 23, 18, '#EA8C9F')
+    popupIcon(c, 'paw', titlePill.x + titlePill.w - 24, titlePill.y + 23, 18, '#EA8C9F')
+    sparkle(c, titlePill.x + 42, titlePill.y + 12, 3.4, '#FFFFFF')
+    sparkle(c, titlePill.x + titlePill.w - 42, titlePill.y + 34, 3.4, '#FFFFFF')
+    popupText(c, '时间到啦', 195, titlePill.y + 26, 26, '#53332A', true, 148, '#FFFFFF', 0.8)
+
+    // 扣血文案（1:1 对齐参考图）
+    popupText(c, this.timeoutLoss, 195, 308, 17.5, cocoa.title, true, 296)
+
+    // ===== Layer 2：5 颗独立爱心排层（0.3s 后抖动 0.25s -> 裂纹 -> 10 粒子碎裂 0.5s，仅播一次） =====
+    const heartY = 354
+    const heartSpacing = 38
+    const brokenIdx = this.timeoutHeartBroken ? this.timeoutHeartsAfter : -1
+    const shakeStart = 300
+    const crackStart = 480
+    const shatterStart = 550
+    const shatterDur = 500
+    for (let i = 0; i < MAX_HEARTS; i++) {
+      const hx = 195 + (i - 2) * heartSpacing
+      if (i === brokenIdx) {
+        if (elapsed < shakeStart) {
+          this.drawGlossyTimeoutHeart(c, hx, heartY, 15, true, false)
+        } else if (elapsed < shatterStart) {
+          const sp = (elapsed - shakeStart) / (shatterStart - shakeStart)
+          const dx = Math.sin(sp * Math.PI * 6) * 3
+          this.drawGlossyTimeoutHeart(c, hx + dx, heartY, 15, true, elapsed >= crackStart)
+        } else {
+          // 碎裂后原位置留下灰色爱心（只播一次，不循环）
+          this.drawGlossyTimeoutHeart(c, hx, heartY, 15, false, false)
+        }
+      } else {
+        const isPink = i < this.timeoutHeartsAfter
+        this.drawGlossyTimeoutHeart(c, hx, heartY, 15, isPink, false)
+      }
+    }
+
+    // 碎裂粉色碎片粒子（10 枚，0.5s 带重力下落 + 旋转 + 淡出，仅播放一次）
+    if (brokenIdx >= 0 && elapsed >= shatterStart && elapsed < shatterStart + shatterDur) {
+      const u = (elapsed - shatterStart) / shatterDur
+      const sec = (elapsed - shatterStart) / 1000
+      const originX = 195 + (brokenIdx - 2) * heartSpacing
+      const fade = Math.max(0, Math.pow(1 - u, 1.15))
+      c.save()
+      c.globalAlpha *= fade
+      for (let i = 0; i < HEART_SHARDS.length; i++) {
+        const s = HEART_SHARDS[i]
+        const px = originX + s.vx * sec
+        const py = heartY + s.vy * sec + 0.5 * 260 * sec * sec
+        const angle = s.rot + s.spin * sec
+        const r = s.size * (1 - 0.25 * u)
+        c.save()
+        c.translate(px, py)
+        c.rotate(angle)
+        c.beginPath()
+        if (i % 2 === 0) {
+          c.moveTo(0, -r)
+          c.lineTo(r * 0.9, r * 0.55)
+          c.lineTo(-r * 0.75, r * 0.75)
+        } else {
+          c.moveTo(-r * 0.85, -r * 0.55)
+          c.lineTo(r * 0.85, -r * 0.35)
+          c.lineTo(r * 0.3, r * 0.85)
+          c.lineTo(-r * 0.65, r * 0.5)
+        }
+        c.closePath()
+        c.fillStyle = s.color
+        c.fill()
+        c.strokeStyle = '#A84757'
+        c.lineWidth = 0.85
+        c.stroke()
+        c.restore()
+      }
+      c.restore()
+    }
+
+    // 剩余续时次数或广告提示小字
+    const leftExtends = Math.max(0, MAX_EXTEND_ADS - this.extendAdsUsed)
+    const noteText = this.rewardNote || (this.canExtendByAd
+      ? `本局还可看广告续时 ${leftExtends} / ${MAX_EXTEND_ADS} 次`
+      : `本局 ${MAX_EXTEND_ADS} 次续时已用完，请重新挑战`)
+    popupText(c, noteText, 195, 394, 13, this.canExtendByAd ? cocoa.hint : '#B44B55', !this.canExtendByAd, 290)
+
+    // 主按钮「看广告续时 +1分钟」（1.2s 循环呼吸动画 scale 1 <-> 1.03；满 2 次后置灰禁用）
+    if (this.canExtendByAd) {
+      const breathe = 1 + 0.015 * (1 - Math.cos((elapsed * Math.PI * 2) / 1200))
+      const bcx = extendButton.x + extendButton.w / 2
+      const bcy = extendButton.y + extendButton.h / 2
+      c.save()
+      c.translate(bcx, bcy)
+      c.scale(breathe, breathe)
+      c.translate(-bcx, -bcy)
+      // 暖杏橘糖果质感主按钮（1:1 对齐参考图）
+      jelly(c, extendButton, 'yellow', 25, 3.6)
+      popupIcon(c, 'play', extendButton.x + 56, bcy, 21, '#B45C25')
+      popupText(c, '看广告续时 +1分钟', bcx + 12, bcy + 0.5, 19.5, '#FFFFFF', true, 198, '#8E491E')
+      sparkle(c, extendButton.x + extendButton.w - 22, extendButton.y + 12, 6, '#FFFDF5')
+      sparkle(c, extendButton.x + extendButton.w - 13, extendButton.y + 22, 3, '#FFF6DC')
+      c.restore()
+    } else {
+      popupButton(c, extendButton, { elapsed, pressure: 0 }, 'extend', `续时次数已用完（${MAX_EXTEND_ADS}/${MAX_EXTEND_ADS}）`, 'muted', { enabled: false, size: 16 })
+    }
+
+    // 次按钮「重新挑战」（暖奶油鹅黄糖果按钮，1:1 对齐参考图）
+    const rr = restartButton
+    box(c, rr.x, rr.y + 5.5, rr.w, rr.h, 23, 'rgba(122,65,42,.18)')
+    box(c, rr.x, rr.y + 3, rr.w, rr.h, 23, '#C28A3A', '#9A6526', 1.8)
+    box(c, rr.x, rr.y, rr.w, rr.h, 23, '')
+    const reGrad = enamel(c, rr.y, rr.h, '#FFF5B8', '#FFD068')
+    fillGradient(c, '#FFE48C', reGrad)
+    c.strokeStyle = '#A66F29'
+    c.lineWidth = 1.9
+    c.stroke()
+    box(c, rr.x + 2.5, rr.y + 2.2, rr.w - 5, rr.h - 5, 20.5, '', 'rgba(255,255,255,.72)', 1.2)
+    popupText(c, '重新挑战', rr.x + rr.w / 2, rr.y + rr.h / 2 + 0.5, 18.5, '#54342B', true, rr.w - 20)
+
+    // 底部「返回主页」文字链接与细下划线
+    popupText(c, '返回主页', 195, 568, 16, '#6E4A3E', true)
+    c.beginPath()
+    c.moveTo(161, 580)
+    c.lineTo(229, 580)
+    c.strokeStyle = 'rgba(110,74,62,.65)'
+    c.lineWidth = 1.3
+    c.stroke()
+
+    // 最后叠绘猫咪和泪珠，让泪珠能从脸颊滑过标题再落入卡片留白。
+    this.drawTimeoutCat(c, elapsed)
+    c.restore()
   }
 }

@@ -46,9 +46,9 @@ it('200 关二十章节编号连续且命名唯一，按画作视觉难易度评
   expect(levels.map(l => l.id)).toEqual(Array.from({ length: 200 }, (_, i) => i + 1))
   expect(new Set(levels.map(l => l.name)).size).toBe(200)
   expect(levels.some(l => l.name === '栗子烤房')).toBe(false)
-  // 第 20 章压轴两关保持 9×9、5★、300s 最高难度
-  expect(levels[197]).toMatchObject({ id: 198, name: '百猫大集合', cols: 9, rows: 9, stars: 5, timeLimitSec: 300 })
-  expect(levels[199]).toMatchObject({ id: 200, name: '喵星合唱团', cols: 9, rows: 9, stars: 5, timeLimitSec: 300 })
+  // 第 20 章压轴两关保持 9×9、5★、270s（4 分半）最高难度
+  expect(levels[197]).toMatchObject({ id: 198, name: '百猫大集合', cols: 9, rows: 9, stars: 5, timeLimitSec: 270 })
+  expect(levels[199]).toMatchObject({ id: 200, name: '喵星合唱团', cols: 9, rows: 9, stars: 5, timeLimitSec: 270 })
   const first = levels.slice(0, 10)
   // 首章前 5 关快速热身（3×3 → 4×4 → 4×4 → 5×5 → 5×5），全游统一采用 N×N 等比网格直至 9×9（81 块）。
   expect(first.map(l => [l.cols, l.rows])).toEqual([
@@ -124,16 +124,16 @@ it.each([
   }
 )
 
-// 三档限时边界：普通（1–3★）统一 3 分半（210s）；困难/超难（4–5★）中 9×9 为 5 分钟（300s），其他规格为 4 分钟（240s）。
+// 三档限时边界：普通（1–3★）统一 3 分钟（180s）；困难/超难（4–5★）中 9×9 为 4 分半（270s），其他规格为 3 分半（210s）。
 it.each([
-  [3, 3, 1, 210],
-  [6, 6, 3, 210],
-  [9, 9, 3, 210],
-  [5, 5, 4, 240],
-  [7, 7, 4, 240],
-  [8, 8, 5, 240],
-  [9, 9, 4, 300],
-  [9, 9, 5, 300]
+  [3, 3, 1, 180],
+  [6, 6, 3, 180],
+  [9, 9, 3, 180],
+  [5, 5, 4, 210],
+  [7, 7, 4, 210],
+  [8, 8, 5, 210],
+  [9, 9, 4, 270],
+  [9, 9, 5, 270]
 ] as const)('%i × %i（%i★）限时 %i 秒', (cols, rows, stars, seconds) => {
   expect(levelTimeLimitSec(cols, rows, stars)).toBe(seconds)
 })
@@ -157,11 +157,11 @@ it.each(levels)('第 $id 关具备完整配置和真实 JPEG 插画', level => {
   })
 })
 
-it.each(['lower', 'upper'])('猫屋 %s 图集为 1080×1920 的 8 位基线 4:2:0 JPEG', group => {
-  // 房间按固定像素区间采样，换图时需要同时锁住尺寸和宿主解码格式。
-  const file = new URL('../public/cats/sub/house-' + group + '.jpg', import.meta.url)
+it.each(['1f', '2f', '3f', '4f'])('猫屋固定 45° 宽幅空房底图 room-%s.jpg 为 960×1280 的 8 位基线 4:2:0 JPEG', floor => {
+  // 固定 45° 宽幅实景空房需同时锁住 3:4（960×1280）尺寸与标准 4:2:0 基线解码格式（严防鸿蒙/移动端拒解）。
+  const file = new URL('../public/cats/sub/room-' + floor + '.jpg', import.meta.url)
   expect(jpegInfo(readFileSync(file))).toEqual({
-    marker: 0xc0, width: 1080, height: 1920, precision: 8,
+    marker: 0xc0, width: 960, height: 1280, precision: 8,
     components: [[1, 2, 2], [2, 1, 1], [3, 1, 1]]
   })
 })

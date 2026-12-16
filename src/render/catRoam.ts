@@ -42,6 +42,10 @@ const clampX = (x: number, stage?: RoamStage, depth = 0.5) => {
   const { minX, maxX } = resolveXBounds(stage, depth)
   return Math.min(maxX, Math.max(minX, x))
 }
+const clampSpotX = (x: number, stage?: RoamStage) => {
+  if (stage?.roomW) return Math.min(stage.roomW - 24, Math.max(24, x))
+  return x
+}
 
 // 单步周期对应的水平位移（逻辑像素），使短萌小碎步节奏与位移严格同步、杜绝滑步。
 const STEP_RAD_PER_PX = Math.PI / 18
@@ -83,6 +87,7 @@ export interface RoamStage {
   occupiedSpots?: ReadonlySet<string>
   minX?: number
   maxX?: number
+  roomW?: number
   xBoundsAtDepth?: (depth: number) => { minX: number; maxX: number }
 }
 
@@ -195,6 +200,7 @@ export class CatRoam {
     this.to = clampX(this.to, stage, this.targetDepth)
     const span = stage.floorBottom - stage.floorTop
     let points = [{ x: this.to, depth: this.targetDepth }]
+    let activeBlocks: Array<{ u: number; v: number; radius: number }> = []
     if (map && map.obstacles.length) {
       const { diamond, box, obstacles } = map
       const iso = (x: number, depth: number) =>
@@ -205,21 +211,66 @@ export class CatRoam {
       if (!this.pendingSpot && obstacles.some(o => Math.hypot(to.u - o.u, to.v - o.v) < o.radius)) {
         to = { u: 0.5, v: 0.5 }
       }
-      points = planIsoPath(from, to, obstacles).map(pt => {
-        const pos = isoToWorld(diamond, pt.u, pt.v, box.w, box.h)
-        return { x: box.x + pos.x, depth: (box.y + pos.y - stage.floorTop) / span }
-      })
-      if (!points.length) {
+      activeBlocks = obstacles.filter(
+        o => o.radius > 0 && Math.hypot(from.u - o.u, from.v - o.v) >= o.radius && Math.hypot(to.u - o.u, to.v - o.v) >= o.radius
+      )
+      const isoPath = planIsoPath(from, to, obstacles)
+      if (!isoPath.length) {
         this.pendingSpot = undefined
-        points.push({ x: this.from, depth: this.depth })
+        points = [{ x: this.from, depth: this.depth }]
+      } else {
+        // 双线性透视映射下屏幕长直线会向障碍物内侧微弯，在等距 (u, v) 空间按 <=0.04 细分后再投影。
+        points = []
+        let prevUv = from
+        for (const nextUv of isoPath) {
+          const steps = Math.max(1, Math.ceil(Math.hypot(nextUv.u - prevUv.u, nextUv.v - prevUv.v) / 0.04))
+          for (let s = 1; s <= steps; s++) {
+            const t = s / steps
+            const u = prevUv.u + (nextUv.u - prevUv.u) * t
+            const v = prevUv.v + (nextUv.v - prevUv.v) * t
+            const pos = isoToWorld(diamond, u, v, box.w, box.h)
+            points.push({ x: box.x + pos.x, depth: (box.y + pos.y - stage.floorTop) / span })
+          }
+          prevUv = nextUv
+        }
       }
     }
     // 按实际路程分配步相，纵向行走和转弯都不再原地滑行。
     let prev = { x: this.from, depth: this.depth, length: 0 }
     this.route = [prev]
-    for (const pt of points) {
-      const depth = Math.max(0, Math.min(1, pt.depth))
-      const x = clampX(pt.x, stage, depth)
+    const walkToSpot = this.pendingSpot?.approach === 'walk'
+    for (let idx = 0; idx < points.length; idx++) {
+      const pt = points[idx]
+      let depth = Math.max(0, Math.min(1, pt.depth))
+      const isFinalSpot = walkToSpot && idx === points.length - 1
+      let x = isFinalSpot ? clampSpotX(pt.x, stage) : clampX(pt.x, stage, depth)
+      if (map && activeBlocks.length && !isFinalSpot) {
+        const { diamond, box } = map
+        const isoAt = (px: number, pd: number) =>
+          worldToIso(diamond, px - box.x, this.floorY(stage, pd) - box.y, box.w, box.h)
+        const isClear = (px: number, pd: number) => {
+          const uv = isoAt(px, pd)
+          return activeBlocks.every(o => Math.hypot(uv.u - o.u, uv.v - o.v) >= o.radius)
+        }
+        // 已通过 planIsoPath 校验的合法绕行点若被 clampX 挤回障碍物内，保持其等距投影位置。
+        if (!isClear(x, depth) && isClear(pt.x, depth)) {
+          x = clampSpotX(pt.x, stage)
+        }
+        if (!isClear(x, depth)) {
+          let uv = isoAt(x, depth)
+          for (const o of activeBlocks) {
+            const du = uv.u - o.u, dv = uv.v - o.v
+            const dist = Math.hypot(du, dv)
+            if (dist < o.radius) {
+              const scale = (o.radius + 0.002) / (dist || 1)
+              uv = { u: o.u + (dist ? du : 0.5 - o.u) * scale, v: o.v + (dist ? dv : 0.5 - o.v) * scale }
+            }
+          }
+          const pos = isoToWorld(diamond, uv.u, uv.v, box.w, box.h)
+          depth = Math.max(0, Math.min(1, (box.y + pos.y - stage.floorTop) / span))
+          x = clampSpotX(box.x + pos.x, stage)
+        }
+      }
       const length = prev.length + Math.hypot(x - prev.x, (depth - prev.depth) * span)
       prev = { x, depth, length }
       this.route.push(prev)
@@ -284,9 +335,9 @@ export class CatRoam {
       const span = Math.max(40, stage.floorBottom - stage.floorTop)
       this.depth = Math.max(0, Math.min(1, (spot.y - stage.floorTop) / span))
       this.targetDepth = this.depth
-      const clampedX = clampX(spot.x, stage, this.depth)
-      this.from = clampedX
-      this.to = clampedX
+      const spotX = clampSpotX(spot.x, stage)
+      this.from = spotX
+      this.to = spotX
     } else {
       this.from = spot.x
       this.to = spot.x
@@ -316,7 +367,7 @@ export class CatRoam {
     if (this.activeSpot && isSpotActionMode(this.mode)) {
       if (this.activeSpot.approach === 'walk') {
         const curDepth = this.depth
-        const curX = clampX(this.activeSpot.x, stage, curDepth)
+        const curX = clampSpotX(this.activeSpot.x, stage)
         this.activeSpot = undefined
         this.beginApproachSpot(spot, curX, curDepth, stage, true)
       } else {
@@ -340,11 +391,11 @@ export class CatRoam {
 
   private beginApproachSpot(spot: RoomSpot, curX: number, curDepth: number, stage: RoamStage, eager: boolean) {
     this.depth = Math.max(0, Math.min(1, curDepth))
-    this.from = clampX(curX, stage, this.depth)
+    this.from = clampSpotX(curX, stage)
     const walkUp = spot.approach === 'walk'
     const span = Math.max(40, stage.floorBottom - stage.floorTop)
     const ld = Math.max(0, Math.min(1, walkUp ? (spot.y - stage.floorTop) / span : (spot.launchDepth ?? 0.08)))
-    const lx = clampX(walkUp ? spot.x : (spot.launchX ?? spot.x), stage, ld)
+    const lx = walkUp ? clampSpotX(spot.x, stage) : clampX(spot.launchX ?? spot.x, stage, ld)
     const direct = Math.hypot(lx - this.from, (ld - this.depth) * span)
     this.pendingSpot = spot
     this.queuedSpot = undefined
@@ -632,7 +683,7 @@ export class CatRoam {
       const depth = isWalkSpot
         ? Math.max(0, Math.min(1, (this.activeSpot.y - stage.floorTop) / Math.max(40, stage.floorBottom - stage.floorTop)))
         : this.depth
-      const x = isWalkSpot ? clampX(this.activeSpot.x, stage, depth) : this.activeSpot.x
+      const x = isWalkSpot ? clampSpotX(this.activeSpot.x, stage) : this.activeSpot.x
       return {
         x,
         y: this.activeSpot.y,
@@ -697,7 +748,22 @@ export class CatRoam {
     const squash = beat > 0.76 ? Math.sin((beat - 0.76) / 0.24 * Math.PI) * 0.12 : 0
     const play = mode === 'selfPlay' ? Math.sin(p * 2 * Math.PI) ** 2 : 0
     const depth = step?.depth ?? this.depth
-    const x = clampX((step?.x ?? this.from) + this.face * play * 10, stage, depth)
+    let x = step
+      ? (stage.floorMap?.obstacles.length ? step.x : clampX(step.x, stage, depth))
+      : clampX(this.from + this.face * play * 10, stage, depth)
+    if (!step && play > 0 && stage.floorMap?.obstacles.length) {
+      const { diamond, box, obstacles } = stage.floorMap
+      const yNow = this.floorY(stage, depth)
+      const baseX = clampX(this.from, stage, depth)
+      const baseUv = worldToIso(diamond, baseX - box.x, yNow - box.y, box.w, box.h)
+      const nextUv = worldToIso(diamond, x - box.x, yNow - box.y, box.w, box.h)
+      const intrudes = obstacles.some(
+        o => o.radius > 0 &&
+          Math.hypot(baseUv.u - o.u, baseUv.v - o.v) >= o.radius &&
+          Math.hypot(nextUv.u - o.u, nextUv.v - o.v) < o.radius
+      )
+      if (intrudes) x = baseX
+    }
     const scale = depthScale(depth)
     const y = this.floorY(stage, depth)
 

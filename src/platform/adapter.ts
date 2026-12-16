@@ -26,6 +26,8 @@ export interface PlatformAdapter {
   createCanvas?(width: number, height: number): OffscreenCanvasLike | undefined
   // 两端图片加载完成后均提供原始宽高，渲染按此取景。
   loadImage(src: string): Promise<HTMLImageElement>
+  // 返回宿主实际注册的字体族，旧客户端缺少字体接口时沿用系统字体。
+  loadFont?(src: string): Promise<string | undefined>
   // 可选远端 JSON 拉取与动态资源哈希合并：用于远端热更关卡清单（离线或宿主不支持时安全降级）。
   fetchJson?(path: string): Promise<unknown>
   mergeAssetHashes?(hashes: Readonly<Record<string, string>>): void

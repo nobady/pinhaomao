@@ -11,8 +11,37 @@ import { catFace } from './catArt'
 import { box, enableCrispSampling, heart, icon, inside, label, oval, sparkle, type Ctx, type Rect } from './drawUtils'
 import { enamel, raised } from './storybook'
 import { macaron } from './theme'
+import { badge, candyCard, checkSeal, cocoa, currencyPill, gradientBox, hitBox, jelly, popupButton, popupShell, popupText } from './popupStyle'
+import { fillGradient, peekingCat, popupIcon } from './popupIcons'
+import { rewardPose, type PopupFrame, type RewardFlight } from './popupMotion'
 
 type Panel = 'stamina' | 'welfare' | 'checkIn' | 'notice' | 'settings' | 'unlockAll'
+// 活动窗给顶饰留出安全距离，设置和来信仍使用原来的关闭位置。
+function panelClose(panel: Panel, h: number): Rect {
+  if (panel === 'settings' || panel === 'notice') return { x: 306, y: h / 2 - 146, w: 44, h: 44 }
+  const cy = { checkIn: -145, unlockAll: -145, welfare: -114, stamina: -124 }[panel]
+  return { x: panel === 'stamina' ? 304 : 310, y: h / 2 + cy - 24, w: 48, h: 48 }
+}
+
+const checkInColors = [
+  ['#D7F0D1', '#BCE5AC', '#6FA972', '#77B97A'],
+  ['#FCDDE6', '#FFC5D4', '#D8859A', '#E892A7'],
+  ['#FDF0C0', '#FFDF8D', '#CFA04A', '#E5B552'],
+  ['#FFDFE6', '#FFB4C5', '#CB617C', '#F586A1']
+]
+// 以未领取时的原画中心为起点，领完后图标会略上移，为底部徽章留位。
+const checkInIconY = 56
+
+function welfareRow(kind: RewardFlight['kind'], h: number): Rect {
+  return { x: 36, y: h / 2 + (kind === 'fish' ? 1 : 86), w: 318, h: 72 }
+}
+
+function checkInCell(i: number, h: number): Rect {
+  // 末日占双列，向上下各伸展一小段，保留上排徽章与下方按钮的间距。
+  if (i === 6) return { x: 199, y: h / 2 + 58, w: 154, h: 123 }
+  return { x: 37 + (i % 4) * 81, y: h / 2 + (i < 4 ? -66 : 65), w: 73, h: 109 }
+}
+
 const navigation = ['album', 'map', 'home'] as const
 
 // 顶栏收紧至 50px 内并严格避让抖音右上角胶囊（右端 <= 250），顺序：设置钮 -> 精力(爱心) -> 金钱(小鱼干)。
@@ -127,7 +156,7 @@ function buildRandomTreeCatPlan(count: number, seed: number): (TreeCatPlacement 
   return plan
 }
 export const MAP_VIEW_TOP = 50
-export const MAP_NAV_H = 78
+export const MAP_NAV_H = 66
 export const ALBUM_VIEW_TOP = 100
 const ALBUM_BOTTOM_GAP = 16
 const ALBUM_PAGER_H = 34
@@ -258,8 +287,8 @@ const tab = (cats: boolean): Rect => ({ x: cats ? 197 : 26, y: 22, w: 167, h: 34
 const albumFilterRect = (collectedOnly: boolean): Rect => (
   collectedOnly ? { x: 314, y: 64, w: 58, h: 28 } : { x: 258, y: 64, w: 54, h: 28 }
 )
-// 「当前」可爱软萌猫掌定位钮：高悬于右下角猫屋按钮上方，零重叠误触。
-const locatePillRect = (h: number): Rect => ({ x: 304, y: h - MAP_NAV_H - 92, w: 72, h: 74 })
+// 「当前」可爱软萌猫掌定位钮：高悬于右下角猫屋猫耳与 Zz 上方，零重叠误触。
+const locatePillRect = (h: number): Rect => ({ x: 304, y: h - MAP_NAV_H - 94, w: 72, h: 74 })
 const homeMusicSwitch = (h: number): Rect => ({ x: 208, y: h / 2 - 58, w: 94, h: 40 })
 const homeSfxSwitch = (h: number): Rect => ({ x: 208, y: h / 2 + 18, w: 94, h: 40 })
 
@@ -1150,7 +1179,7 @@ function drawJunctionPawMedallion(c: Ctx, cx: number, cy: number, r: number, til
   c.translate(cx, cy)
   c.rotate(tilt)
 
-  // 柔和奶桃漫反射投影（双层半透圆替代 shadowBlur，滑屏零模糊开销）
+  // 柔和奶桃漫反射投影（双层半透圆替代模糊滤镜，滑屏零模糊开销）
   oval(c, 0, 2.2, r + 2.2, r + 2.2, 'rgba(196,134,122,.14)')
   oval(c, 0, 1.3, r + 0.8, r + 0.8, 'rgba(196,134,122,.18)')
 
@@ -1271,12 +1300,12 @@ function drawAmbientDrift(c: Ctx, h: number, now: number, scrollY: number, overP
   }
 }
 
-// 底部三按钮与猫掌图集（720×180，4×1 格：0=图鉴翻开画册、1=主页萌橘猫、2=猫屋粉顶小屋、3=软萌粉猫掌）
+// 底部三按钮与猫掌图集（720×180，4×1 格：0=图鉴翻开画册、1=主页抱粉屋枕头小橘猫、2=猫屋睡猫粉顶小屋、3=软萌粉猫掌）
 const BOTTOM_ICON_CELL = 180
 const BOTTOM_ICON_BOUNDS: readonly [number, number, number, number][] = [
-  [10, 45, 170, 134],
-  [12, 14, 168, 166],
-  [11, 24, 169, 155],
+  [10, 46, 170, 133],
+  [6, 11, 174, 168],
+  [6, 22, 174, 158],
   [8, 6, 172, 174]
 ]
 
@@ -1302,70 +1331,174 @@ function drawBottomAtlasCell(
   return true
 }
 
-// 首页底栏圆润枕形按钮（选中为暖奶油鹅黄，未选中为暖奶白，立体描边呼应手绘绘本风）
+// 首页底栏圆润枕形按钮（中间「主页」专用：选中暖奶油鹅黄，未选中温润奶白，1:1 还原示例图饱满双层描边）
 function drawPillowNavButton(c: Ctx, r: Rect, active: boolean) {
-  const radius = active ? 23 : 22
-  // 1) 底部柔和阴影
-  box(c, r.x - 1, r.y + (active ? 4.2 : 3.2), r.w + 2, r.h + 1, radius + 1, active ? 'rgba(206,136,112,.22)' : 'rgba(196,142,134,.16)')
-  // 2) 外层柔粉/暖焦糖外廓壳
-  box(c, r.x, r.y, r.w, r.h, radius, active ? '#FFEFC4' : '#FFFBF7', active ? '#B56B62' : '#B77D75', active ? 1.95 : 1.7)
-  // 3) 内层鼓鼓渐变枕面（选中=暖奶油鹅黄，未选中=温润奶白）
-  const pad = 2.6
+  const radius = Math.min(30, r.h / 2)
+  // 1) 底部柔和实体影 + 立体厚边
+  box(c, r.x - 1, r.y + (active ? 4.4 : 3.2), r.w + 2, r.h + 1, radius + 1, active ? 'rgba(176,108,92,.22)' : 'rgba(176,122,114,.16)')
+  box(c, r.x, r.y + (active ? 3.2 : 1.8), r.w, r.h, radius, active ? '#B57062' : '#CFA094')
+  // 2) 外层暖奶白包边 + 暖可可棕手绘描边
+  box(c, r.x, r.y, r.w, r.h, radius, active ? '#FFF8DB' : '#FFFDFB', active ? '#9D5E51' : '#A46D61', active ? 2.25 : 2.0)
+  // 3) 内层鼓鼓渐变枕面（先实色铺底再叠渐变，严格兼容 Helium）
+  const pad = 3.0
   const ix = r.x + pad, iy = r.y + pad, iw = r.w - pad * 2, ih = r.h - pad * 2
   const grad = c.createLinearGradient(0, iy, 0, iy + ih)
   if (active) {
     grad.addColorStop(0, '#FFFDF0')
-    grad.addColorStop(0.42, '#FFEBA9')
-    grad.addColorStop(1, '#F8D284')
+    grad.addColorStop(0.45, '#FFEA9F')
+    grad.addColorStop(1, '#FFD371')
   } else {
     grad.addColorStop(0, '#FFFFFF')
-    grad.addColorStop(0.62, '#FFFBF6')
+    grad.addColorStop(0.65, '#FFFBF6')
     grad.addColorStop(1, '#F8ECE3')
   }
-  box(c, ix, iy, iw, ih, Math.max(8, radius - pad), grad)
-  // 底部微弱 3D 立体下沿高光阴影
-  const lipGrad = c.createLinearGradient(0, iy + ih - 12, 0, iy + ih)
-  lipGrad.addColorStop(0, 'rgba(255,255,255,0)')
-  lipGrad.addColorStop(1, active ? 'rgba(226,162,92,.26)' : 'rgba(218,186,172,.26)')
-  box(c, ix, iy + ih - 12, iw, 12, Math.max(6, radius - pad), lipGrad)
-  // 顶部奶油柔光丝边
-  box(c, ix + 1.5, iy + 1.2, iw - 3, ih - 3, Math.max(7, radius - pad - 1), '', active ? 'rgba(255,255,255,.72)' : 'rgba(255,255,255,.86)', 1.2)
+  box(c, ix, iy, iw, ih, Math.max(8, radius - pad), '')
+  fillGradient(c, active ? '#FFEFA9' : '#FFFBF6', grad)
+  // 顶部柔光奶油高光丝边
+  box(c, ix + 1.4, iy + 1.2, iw - 2.8, ih - 2.8, Math.max(7, radius - pad - 1), '', active ? 'rgba(255,255,255,.76)' : 'rgba(255,255,255,.88)', 1.25)
 }
 
-// 选中按钮文字左侧的软萌小徽章（主页小粉屋 / 图鉴小书本 / 猫屋小猫爪）
-function drawSelectedMiniBadge(c: Ctx, kind: 'album' | 'map' | 'home', cx: number, cy: number) {
+// 左右猫头轮廓路径（1:1 还原示例图「图鉴」「猫屋」圆润猫脸 + 顶耳造型）
+function catHeadNavPath(c: Ctx, cx: number, bottomY: number, halfW: number, bodyH: number, earH: number, dy = 0) {
+  const by = bottomY + dy
+  const topY = by - bodyH
+  const earTipY = topY - earH
+  c.beginPath()
+  // 从两耳之间额头正中微凹处起笔，顺时针闭合
+  c.moveTo(cx, topY + 2)
+  // 右耳内侧斜升 -> 圆润右耳尖 -> 右耳外侧顺滑连入右脸颊
+  c.quadraticCurveTo(cx + halfW * 0.28, topY + 1, cx + halfW * 0.44, earTipY + 4)
+  c.quadraticCurveTo(cx + halfW * 0.68, earTipY - 4, cx + halfW * 0.80, earTipY + 11)
+  c.bezierCurveTo(cx + halfW * 0.90, topY + 8, cx + halfW * 1.03, topY + bodyH * 0.42, cx + halfW, by - bodyH * 0.34)
+  // 右下圆润脸颊 -> 饱满微平下巴 -> 左下脸颊
+  c.bezierCurveTo(cx + halfW * 0.97, by - 4, cx + halfW * 0.56, by + 1, cx, by + 1)
+  c.bezierCurveTo(cx - halfW * 0.56, by + 1, cx - halfW * 0.97, by - 4, cx - halfW, by - bodyH * 0.34)
+  // 左耳外侧 -> 圆润左耳尖 -> 回到额头正中
+  c.bezierCurveTo(cx - halfW * 1.03, topY + bodyH * 0.42, cx - halfW * 0.90, topY + 8, cx - halfW * 0.80, earTipY + 11)
+  c.quadraticCurveTo(cx - halfW * 0.68, earTipY - 4, cx - halfW * 0.44, earTipY + 4)
+  c.quadraticCurveTo(cx - halfW * 0.28, topY + 1, cx, topY + 2)
+  c.closePath()
+}
+
+// 左右猫头形底部按钮（左侧「图鉴」配奶油橘猫额头色块，右侧「猫屋」纯白猫头 + 右上淡紫 Zz，均配 4 根可可胡须）
+function drawCatHeadNavButton(
+  c: Ctx,
+  cx: number,
+  bottomY: number,
+  kind: 'album' | 'home',
+  active: boolean
+) {
+  const halfW = active ? 42 : 41
+  const bodyH = active ? 49 : 47
+  const earH = 14
+  const topY = bottomY - bodyH
+  const earTipY = topY - earH
+  const strokeCol = active ? '#9D5E51' : '#A56F63'
+
   c.save()
-  c.translate(cx, cy)
   c.lineJoin = 'round'
   c.lineCap = 'round'
-  if (kind === 'map') {
-    // 软萌小粉屋图标（还原示例图中「主页」左侧小屋）
-    c.beginPath()
-    c.moveTo(-7.5, -0.5)
-    c.lineTo(0, -7.2)
-    c.lineTo(7.5, -0.5)
-    c.lineTo(5.6, -0.5)
-    c.lineTo(5.6, 6.6)
-    c.lineTo(-5.6, 6.6)
-    c.lineTo(-5.6, -0.5)
-    c.closePath()
-    c.fillStyle = '#FBC2CE'
-    c.fill()
-    c.strokeStyle = '#9C545D'
-    c.lineWidth = 1.45
-    c.stroke()
-    box(c, -2.1, 1.4, 4.2, 5.1, 1.5, '#FFF5F0', '#9C545D', 1.1)
-  } else if (kind === 'album') {
-    box(c, -7.2, -5.5, 14.4, 11, 2.6, '#FBC2CE', '#9C545D', 1.4)
-    c.beginPath()
-    c.moveTo(0, -5.2)
-    c.lineTo(0, 5.2)
-    c.strokeStyle = '#9C545D'
-    c.lineWidth = 1.2
-    c.stroke()
+
+  // 1) 柔和底影与实体厚边
+  catHeadNavPath(c, cx, bottomY, halfW + 0.5, bodyH, earH, 3.6)
+  c.fillStyle = active ? 'rgba(176,108,92,.22)' : 'rgba(176,122,114,.16)'
+  c.fill()
+
+  catHeadNavPath(c, cx, bottomY, halfW, bodyH, earH, active ? 2.4 : 1.6)
+  c.fillStyle = active ? '#B57062' : '#CFA094'
+  c.fill()
+
+  // 2) 主猫头底色（先实色铺底再叠渐变，严格兼容 Helium）
+  catHeadNavPath(c, cx, bottomY, halfW, bodyH, earH, 0)
+  const bodyGrad = c.createLinearGradient(0, earTipY, 0, bottomY)
+  if (active) {
+    bodyGrad.addColorStop(0, '#FFFDF0')
+    bodyGrad.addColorStop(0.48, '#FFEA9F')
+    bodyGrad.addColorStop(1, '#FFD371')
   } else {
-    icon(c, 'paw', 0, 0.5, 12.5, '#F293A8')
+    bodyGrad.addColorStop(0, '#FFFFFF')
+    bodyGrad.addColorStop(0.68, '#FFFDF9')
+    bodyGrad.addColorStop(1, '#F9ECE4')
   }
+  fillGradient(c, active ? '#FFEFA9' : '#FFFDF9', bodyGrad)
+
+  // 3) 左侧「图鉴」专属奶油蜜桃橘额头猫斑（与示例图 1:1 一致，限制在猫头轮廓内）
+  if (kind === 'album') {
+    c.save()
+    catHeadNavPath(c, cx, bottomY, halfW - 1.5, bodyH - 1, earH - 1, 0)
+    c.clip()
+    c.beginPath()
+    c.moveTo(cx - halfW - 4, earTipY - 4)
+    c.lineTo(cx + halfW + 4, earTipY - 4)
+    c.lineTo(cx + halfW + 4, topY + 21)
+    c.quadraticCurveTo(cx + halfW * 0.45, topY + 14, cx, topY + 17)
+    c.quadraticCurveTo(cx - halfW * 0.45, topY + 14, cx - halfW - 4, topY + 21)
+    c.closePath()
+    const hoodGrad = c.createLinearGradient(0, earTipY, 0, topY + 21)
+    if (active) {
+      hoodGrad.addColorStop(0, '#FFE0A4')
+      hoodGrad.addColorStop(1, '#FFD18A')
+    } else {
+      hoodGrad.addColorStop(0, '#FFE8C4')
+      hoodGrad.addColorStop(1, '#FCDCB0')
+    }
+    fillGradient(c, active ? '#FFD894' : '#FDE2BA', hoodGrad)
+    c.restore()
+  }
+
+  // 4) 粉嫩软萌内耳小三角
+  for (const side of [-1, 1]) {
+    c.beginPath()
+    c.moveTo(cx + side * (halfW * 0.43), topY - 1.5)
+    c.quadraticCurveTo(cx + side * (halfW * 0.61), earTipY + 3.5, cx + side * (halfW * 0.69), earTipY + 10)
+    c.quadraticCurveTo(cx + side * (halfW * 0.72), topY + 3, cx + side * (halfW * 0.62), topY + 5.5)
+    c.quadraticCurveTo(cx + side * (halfW * 0.50), topY + 3, cx + side * (halfW * 0.43), topY - 1.5)
+    c.closePath()
+    c.fillStyle = '#FBC3CA'
+    c.fill()
+  }
+
+  // 5) 内层暖白高光描边 + 外层暖可可棕主轮廓描边
+  catHeadNavPath(c, cx, bottomY - 1.3, halfW - 2.2, bodyH - 2.8, earH - 2.2, 0)
+  c.strokeStyle = active ? 'rgba(255,255,255,.74)' : 'rgba(255,255,255,.88)'
+  c.lineWidth = 1.4
+  c.stroke()
+
+  catHeadNavPath(c, cx, bottomY, halfW, bodyH, earH, 0)
+  c.strokeStyle = strokeCol
+  c.lineWidth = active ? 2.1 : 1.9
+  c.stroke()
+
+  // 6) 两侧各两根俏皮可可棕小胡须（1:1 还原示例图脸颊胡须）
+  c.strokeStyle = strokeCol
+  c.lineWidth = 1.7
+  const wy = bottomY - 21
+  for (const side of [-1, 1]) {
+    const wx = cx + side * (halfW - 2.5)
+    c.beginPath()
+    c.moveTo(wx, wy - 2.5)
+    c.quadraticCurveTo(wx + side * 5, wy - 3.8, wx + side * 10, wy - 3.2)
+    c.moveTo(wx, wy + 2.8)
+    c.quadraticCurveTo(wx + side * 5, wy + 4.2, wx + side * 9.5, wy + 4.8)
+    c.stroke()
+  }
+
+  // 7) 右侧「猫屋」右上漂浮淡紫 Zz 睡眠小字（1:1 呼应睡猫小屋）
+  if (kind === 'home') {
+    const drawZ = (zx: number, zy: number, sz: number, col: string, lw: number) => {
+      c.beginPath()
+      c.moveTo(zx - sz * 0.5, zy - sz * 0.55)
+      c.lineTo(zx + sz * 0.5, zy - sz * 0.55)
+      c.lineTo(zx - sz * 0.5, zy + sz * 0.55)
+      c.lineTo(zx + sz * 0.5, zy + sz * 0.55)
+      c.strokeStyle = col
+      c.lineWidth = lw
+      c.stroke()
+    }
+    drawZ(cx + 9, earTipY - 1.5, 6.2, 'rgba(167,138,176,.85)', 1.7)
+    drawZ(cx + 3.5, earTipY - 10, 8.6, 'rgba(186,160,194,.62)', 1.9)
+  }
+
   c.restore()
 }
 
@@ -1490,25 +1623,6 @@ function drawSoftDockPaw(c: Ctx, x: number, y: number, scale = 1, rot = 0) {
   dot(-1.9, -4.4, 1.8, 2.4, -0.1)
   dot(1.9, -4.4, 1.8, 2.4, 0.1)
   dot(5.4, -2.0, 1.8, 2.3, 0.35)
-  c.restore()
-}
-
-function drawDockYarnBall(c: Ctx, x: number, y: number) {
-  c.save()
-  c.translate(x, y)
-  c.beginPath()
-  c.moveTo(8, 6); c.quadraticCurveTo(17, 9, 23, 5)
-  c.strokeStyle = 'rgba(222,175,148,.68)'; c.lineWidth = 1.6; c.lineCap = 'round'; c.stroke()
-  oval(c, 0, 0, 9.5, 9.5, '#FBE2CE')
-  c.beginPath(); c.arc(0, 0, 9.5, 0, Math.PI * 2)
-  c.strokeStyle = 'rgba(210,162,138,.72)'; c.lineWidth = 1.2; c.stroke()
-  c.save()
-  c.beginPath(); c.arc(0, 0, 9.2, 0, Math.PI * 2); c.clip()
-  c.strokeStyle = 'rgba(216,166,138,.55)'; c.lineWidth = 1
-  for (const dy of [-4, 0, 4]) {
-    c.beginPath(); c.ellipse(0, dy, 10, 3.2, -0.35, 0, Math.PI * 2); c.stroke()
-  }
-  c.restore()
   c.restore()
 }
 
@@ -1674,6 +1788,7 @@ export class HomeMapScene {
   private treeTileCache?: { key: string; canvas: OffscreenCanvasLike }
   private cardCache = new Map<number, { key: string; canvas: OffscreenCanvasLike }>()
   private cardCacheDpr = CACHE_DPR
+  private flight?: RewardFlight
   private topHudCache?: { key: string; canvas: OffscreenCanvasLike }
   private bottomNavCache?: { key: string; canvas: OffscreenCanvasLike }
 
@@ -1685,6 +1800,12 @@ export class HomeMapScene {
   constructor(readonly save: Save, private readonly createCanvas?: OffscreenFactory) {
     this.treeCatPlan = buildRandomTreeCatPlan(levels.length, Math.floor(Math.random() * 0x7fffffff))
     this.locate(save.unlockedLevel, this.viewportH)
+  }
+
+  // 首页可能已经缓存首帧的系统字和矢量图标，只重绘受弹窗资源影响的两层。
+  refreshPopupAssets() {
+    this.topHudCache = undefined
+    this.bottomNavCache = undefined
   }
 
   // 远端热更关卡合入后平滑扩展树干小猫排布与滚动范围，不打断当前浏览位置。
@@ -1983,46 +2104,46 @@ export class HomeMapScene {
     ] as const
   }
 
-  private panelButtons(h: number, now: number) {
-    const buttons: { action: string; title: string; r: Rect; enabled: boolean; tone: 'mint' | 'peach' | 'sky' | 'taro' }[] = []
-    const add = (action: string, title: string, y: number, enabled = true, tone: 'mint' | 'peach' | 'sky' | 'taro' = 'mint') =>
-      buttons.push({ action, title, r: { x: 52, y: h / 2 + y, w: 286, h: 40 }, enabled, tone })
+  private panelButtons(h: number, now: number, panel = this.panel) {
+    const buttons: { action: string; title: string; r: Rect; enabled: boolean }[] = []
+    const add = (action: string, title: string, y: number, enabled = true) =>
+      buttons.push({ action, title, r: { x: 52, y: h / 2 + y, w: 286, h: 40 }, enabled })
     const room = this.save.stamina.hearts < MAX_HEARTS
     const quota = this.save.daily.shopAdCount < 3
-    if (this.panel === 'settings') {
-      add('panel-close', '完成设置', 86, true, 'peach')
+    if (panel === 'settings') {
+      add('panel-close', '完成设置', 86, true)
       return buttons
     }
-    if (this.panel === 'unlockAll') {
+    if (panel === 'unlockAll') {
       const unlocked = isAllLevelsUnlocked(this.save, now)
       const lit = effectiveUnlockAllAds(this.save, now)
-      if (unlocked) {
-        buttons.push({ action: 'panel-close', title: '去畅玩全部关卡', r: { x: 48, y: h / 2 + 104, w: 294, h: 44 }, enabled: true, tone: 'mint' })
-      } else {
-        const title = lit >= UNLOCK_ALL_REQUIRED_ADS - 1
-          ? `🎬 看广告点亮第 3 只 · 立即解锁`
-          : `🎬 看广告点亮小猫 (${lit}/${UNLOCK_ALL_REQUIRED_ADS})`
-        buttons.push({ action: 'unlock-all-ad', title, r: { x: 48, y: h / 2 + 104, w: 294, h: 44 }, enabled: true, tone: 'peach' })
-      }
+      // 只有最后一次观看可立即解锁，到期后恢复第一只的提示。
+      const title = unlocked ? '去畅玩全部关卡'
+        : lit + 1 >= UNLOCK_ALL_REQUIRED_ADS ? '看广告立即解锁' : `看广告点亮第 ${lit + 1} 只`
+      buttons.push({ action: unlocked ? 'panel-close' : 'unlock-all-ad', title,
+        r: { x: 48, y: h / 2 + 104, w: 294, h: 50 }, enabled: true })
       return buttons
     }
-    if (this.panel === 'checkIn') {
+    if (panel === 'checkIn') {
       const ready = canCheckIn(this.save, todayKey(now))
       buttons.push({
         action: 'claim-checkIn',
         title: ready ? '领取今日奖励' : this.save.checkIn.claimedDays === 7 ? '七日奖励已领完' : '今日已领取',
-        r: { x: 48, y: h / 2 + 106, w: 294, h: 44 },
-        enabled: ready,
-        tone: 'peach'
+        r: { x: 83, y: h / 2 + 193, w: 224, h: 51 },
+        enabled: ready
       })
-    } else if (this.panel === 'welfare') {
-      buttons.push({ action: 'shop-ad', title: '🎬 看广告领 +30 鱼干', r: { x: 40, y: h / 2 - 46, w: 310, h: 68 }, enabled: quota, tone: 'peach' })
-      buttons.push({ action: 'heart-ad', title: '🎬 看广告恢复 +1 爱心', r: { x: 40, y: h / 2 + 34, w: 310, h: 68 }, enabled: quota && room, tone: 'mint' })
-    } else if (this.panel === 'stamina') {
-      if (this.pendingLevel && this.save.stamina.hearts > 0) add('pending-start', '进入关卡', 68, true, 'peach')
-      else add(this.pendingLevel ? 'entry-heart-ad' : 'heart-ad', '🎬 看广告恢复 +1 爱心', 68, room && (!!this.pendingLevel || quota), 'mint')
+    } else if (panel === 'welfare') {
+      buttons.push({ action: 'shop-ad', title: '看广告领 +30 鱼干', r: welfareRow('fish', h), enabled: quota })
+      buttons.push({ action: 'heart-ad', title: '看广告恢复 +1 爱心', r: welfareRow('heart', h), enabled: quota && room })
+    } else if (panel === 'stamina') {
+      // 救急恢复后直接进关；普通入口受小店的每日额度限制。
+      const enter = !!this.pendingLevel && this.save.stamina.hearts > 0
+      const action = enter ? 'pending-start' : this.pendingLevel ? 'entry-heart-ad' : 'heart-ad'
+      const title = enter ? '进入关卡' : !room ? '爱心已满' : '看广告免费 +1 爱心'
+      buttons.push({ action, title, r: { x: 63, y: h / 2 + 126, w: 264, h: 51 },
+        enabled: enter || (room && (!!this.pendingLevel || quota)) })
     } else {
-      add('panel-close', '知道啦', 68, true, 'sky')
+      add('panel-close', '知道啦', 68, true)
     }
     return buttons
   }
@@ -2030,16 +2151,12 @@ export class HomeMapScene {
   actionAt(p: Point, h: number, now: number): string | undefined {
     this.viewportH = h
     if (this.panel) {
-      const tallModal = this.panel === 'unlockAll' || this.panel === 'checkIn' || this.panel === 'welfare'
-      const closeRect: Rect = tallModal
-        ? { x: 306, y: h / 2 - 168, w: 46, h: 46 }
-        : { x: 306, y: h / 2 - 146, w: 44, h: 44 }
-      if (inside(p, closeRect)) return 'panel-close'
+      if (inside(p, panelClose(this.panel, h))) return 'panel-close'
       if (this.panel === 'settings') {
-        if (inside(p, homeMusicSwitch(h))) return 'toggle-music'
-        if (inside(p, homeSfxSwitch(h))) return 'toggle-sfx'
+        if (inside(p, hitBox(homeMusicSwitch(h)))) return 'toggle-music'
+        if (inside(p, hitBox(homeSfxSwitch(h)))) return 'toggle-sfx'
       }
-      return this.panelButtons(h, now).find(b => b.enabled && inside(p, b.r))?.action
+      return this.panelButtons(h, now).find(b => b.enabled && inside(p, hitBox(b.r)))?.action
     }
     if (this.artwork) {
       if (this.artworkFailed && inside(p, { x: 65, y: h / 2 - 42, w: 260, h: 84 })) return 'art-retry'
@@ -2070,8 +2187,8 @@ export class HomeMapScene {
     }
 
     // 首页地图顶部栏：左设置齿轮按钮 + 精力胶囊。
-    if (inside(p, settingsBtn)) return 'home-settings'
-    if (inside(p, stamina)) return 'stamina'
+    if (inside(p, hitBox(settingsBtn))) return 'home-settings'
+    if (inside(p, hitBox(stamina))) return 'stamina'
 
     // 地图模式：先检查悬浮快捷入口与定位胶囊，再在裁剪可视区内命中树枝关卡卡。
     const quick = this.shortcuts().find(q => inside(p, { x: q.x, y: q.y, w: 58, h: 52 }))
@@ -2117,34 +2234,22 @@ export class HomeMapScene {
       c.restore()
     }
 
-    // 柔和半透奶白淡粉外框 + 粉色细描边 #EBA8B8（零 shadowBlur 高斯模糊开销）
+    // 外框先铺奶白底，避免投影的透明度串入渐变。
     box(c, frame.x - 1, frame.y + 2.2, frame.w + 2, frame.h + 1, 22, 'rgba(222,150,174,.18)')
-    box(c, frame.x, frame.y, frame.w, frame.h, 22, enamel(c, frame.y, frame.h, 'rgba(255,253,255,.92)', 'rgba(253,236,243,.90)'), '#EBA8B8', 1.6)
+    gradientBox(c, frame, 22, '#FFFDFF', '#FDECF3', '#EBA8B8', 1.6)
     innerHighlight(c, frame, 22, 2.2)
 
     // 边框内隐约小猫爪装饰底纹
     icon(c, 'paw', frame.x + 169, frame.y + 10, 8.5, 'rgba(235,168,184,.28)')
     icon(c, 'paw', frame.x + 51, frame.y + 41, 8.5, 'rgba(235,168,184,.26)')
 
-    // 1) 左猫耳香芋设置齿轮按钮（热区 {x:12, y:8, w:36, h:36} 保持不变）
+    // 外观仍在 50px 顶栏内，向上下留白扩展点击高度。
     raised(c, settingsBtn, 18, '#F6EAFD', '#DFC4EC', '#B692CC', 2)
     innerHighlight(c, settingsBtn, 18, 2.2)
-    icon(c, 'gear', settingsBtn.x + settingsBtn.w / 2, settingsBtn.y + settingsBtn.h / 2, 18.5, macaron.white)
-    oval(c, settingsBtn.x + settingsBtn.w / 2, settingsBtn.y + settingsBtn.h / 2, 2.6, 2.6, '#B895CF')
-
-    // 2) 精力/爱心胶囊在前（热区 {x:54, y:9, w:112, h:34} 保持不变）
-    raised(c, stamina, 17, '#FFF9FB', '#FCE3EC', '#E59BB0', 2)
-    innerHighlight(c, stamina, 17, 2)
-    heart(c, stamina.x + 19, stamina.y + 18, 12.5, macaron.coral)
-    label(c, String(this.save.stamina.hearts), stamina.x + 19, stamina.y + 17, 13, macaron.white, true, 'center')
-    label(c, formatHeartCountdown(this.save.stamina, now), stamina.x + 71, stamina.y + 17.5, 13, macaron.ink, true, 'center', 70)
-
-    // 3) 金钱/小鱼干胶囊在后（热区 {x:172, y:9, w:78, h:34} 保持不变）
-    raised(c, coinsPill, 17, macaron.lemonLight, macaron.lemon, '#D6B768', 2)
-    innerHighlight(c, coinsPill, 17, 2)
-    oval(c, coinsPill.x + 18, coinsPill.y + 17, 10.5, 10.5, '#F5C45D')
-    icon(c, 'fish', coinsPill.x + 18, coinsPill.y + 17, 15, macaron.ink)
-    label(c, String(this.save.coins), coinsPill.x + 51, coinsPill.y + 17.5, 14, macaron.ink, true, 'center', 44)
+    icon(c, 'gear', settingsBtn.x + 18, settingsBtn.y + 18, 18.5, macaron.white)
+    oval(c, settingsBtn.x + 18, settingsBtn.y + 18, 2.6, 2.6, '#B895CF')
+    currencyPill(c, stamina, 'heart', this.save.stamina.hearts, formatHeartCountdown(this.save.stamina, now))
+    currencyPill(c, coinsPill, 'fish', this.save.coins)
 
     // 边框左下与右上精致迷你猫爪徽章点缀（右端严格 <= 258）
     const cornerPaws: readonly [number, number, number][] = [
@@ -2177,60 +2282,23 @@ export class HomeMapScene {
       const gradTop = isCheckIn ? '#F3E8FB' : isUnlockAll ? (unlockAllActive ? '#EBF9EF' : '#FFF4FB') : macaron.lemonLight
       const gradBot = isCheckIn ? '#FCDDE8' : isUnlockAll ? (unlockAllActive ? '#FFEFA8' : '#FBD6EC') : macaron.peachLight
       const rim = isCheckIn ? '#C89ED4' : isUnlockAll ? (unlockAllActive ? '#7DB88B' : '#DF8EB8') : '#E6A0B0'
-      c.fillStyle = enamel(c, cy - 16.5, 33, gradTop, gradBot)
-      c.fill()
+      fillGradient(c, gradTop, enamel(c, cy - 16.5, 33, gradTop, gradBot))
       c.strokeStyle = rim
       c.lineWidth = 1.4
       c.stroke()
-
-      if (isCheckIn) {
-        box(c, cx - 9.5, cy - 9.5, 19, 19, 4, '#FFFDFB', '#9D7B9B', 1.2)
-        box(c, cx - 9.5, cy - 9.5, 19, 6, 3, macaron.coralSoft)
-        icon(c, 'check', cx, cy + 3, 13, '#5A9B6D')
-      } else if (isUnlockAll) {
-        // 可爱猫耳小金锁 + 星光徽标
-        for (const side of [-1, 1]) {
-          c.save()
-          c.beginPath()
-          c.moveTo(cx + side * 3.5, cy - 6.5)
-          c.quadraticCurveTo(cx + side * 9, cy - 13.5, cx + side * 10, cy - 4)
-          c.closePath()
-          c.fillStyle = '#FFFDFB'
-          c.fill()
-          c.strokeStyle = '#D98CA8'
-          c.lineWidth = 1.1
-          c.stroke()
-          c.restore()
-        }
-        // 钥匙/小猫锁主体
-        c.save()
-        c.beginPath()
-        c.arc(cx, cy - 5, 5.2, Math.PI, 0)
-        c.strokeStyle = unlockAllActive ? '#5EA172' : '#D9865B'
-        c.lineWidth = 2.0
-        c.stroke()
-        c.restore()
-        box(c, cx - 8.5, cy - 4, 17, 13, 4.5, unlockAllActive ? '#FDE48B' : '#FFD99E', '#C98952', 1.25)
-        icon(c, 'paw', cx, cy + 2.6, 8.8, unlockAllActive ? '#5A9B6D' : '#D96D88')
-        sparkle(c, cx + 10.5, cy - 9.5, 3.4, '#FFD65A')
-      } else {
-        box(c, cx - 9.5, cy - 3.5, 19, 13, 3, macaron.coralSoft, '#C4645B', 1.2)
-        box(c, cx - 11.5, cy - 7, 23, 5, 2.5, macaron.coral)
-        box(c, cx - 2, cy - 7, 4, 16.5, 1, macaron.lemonLight)
-        oval(c, cx - 3.5, cy - 9.5, 4, 2.4, macaron.starGold)
-        oval(c, cx + 3.5, cy - 9.5, 4, 2.4, macaron.starGold)
-      }
+      popupIcon(c, isCheckIn ? 'calendar' : isUnlockAll ? 'lock' : 'gift', cx, cy, 23,
+        unlockAllActive && isUnlockAll ? '#5A9B6D' : undefined)
       const pillBorder = isCheckIn ? '#D4B0DB' : isUnlockAll ? (unlockAllActive ? '#7DB88B' : '#DF95B8') : '#EBA8B8'
       const pillTitle = isUnlockAll && unlockAllActive ? '全关畅玩' : q.title
       box(c, q.x, q.y + 31, 58, 18.5, 9.2, 'rgba(255,252,254,.96)', pillBorder, 1.2)
-      label(c, pillTitle, cx, q.y + 40.5, 11.2, isUnlockAll && unlockAllActive ? '#3D7850' : macaron.ink, true, 'center', 54)
+      popupText(c, pillTitle, cx, q.y + 40.5, 11.5, isUnlockAll && unlockAllActive ? '#3D7850' : cocoa.title, true, 54)
       if (isCheckIn && canCheckIn(this.save, todayKey(now))) {
         oval(c, cx + 13, cy - 12, 4.8, 4.8, macaron.white)
         oval(c, cx + 13, cy - 12, 3.4, 3.4, macaron.coral)
       }
       if (isUnlockAll && !unlockAllActive && unlockAllLit > 0) {
         box(c, cx + 4, cy - 19, 22, 13, 6.5, '#EE7D9A', macaron.white, 1.1)
-        label(c, `${unlockAllLit}/3`, cx + 15, cy - 12.2, 8.8, macaron.white, true, 'center', 20)
+        popupText(c, `${unlockAllLit}/3`, cx + 15, cy - 12.2, 10, '#FFFFFF', true, 20)
       }
     })
   }
@@ -2801,79 +2869,76 @@ export class HomeMapScene {
   }
 
   private drawBottomNavDirect(c: Ctx, h: number, bounds: Rect, bottomIcons?: HTMLImageElement) {
-    // 柔粉奶油波浪底托：顶沿在 h - 55，两侧自然微扬，底部三个枕形按钮稳稳落于 h - 10，萌猫插画探出顶沿
-    const shelfY = h - 55
+    // 柔粉奶油波浪底托：整体紧凑低矮（顶沿 h - 44），为上方地图卡片留出更多视野空间
+    const shelfY = h - 44
     const leftX = Math.min(0, bounds.x)
     const rightX = Math.max(390, bounds.x + bounds.w)
 
     c.save()
     c.beginPath()
-    c.moveTo(leftX, shelfY - 5)
+    c.moveTo(leftX, shelfY - 4)
     c.quadraticCurveTo(28, shelfY + 1, 66, shelfY)
     c.lineTo(324, shelfY)
-    c.quadraticCurveTo(362, shelfY + 1, rightX, shelfY - 5)
+    c.quadraticCurveTo(362, shelfY + 1, rightX, shelfY - 4)
     c.lineTo(rightX, bounds.y + bounds.h)
     c.lineTo(leftX, bounds.y + bounds.h)
     c.closePath()
-    const dockGrad = c.createLinearGradient(0, shelfY - 5, 0, h)
+    const dockGrad = c.createLinearGradient(0, shelfY - 4, 0, h)
     dockGrad.addColorStop(0, 'rgba(255,239,242,.95)')
     dockGrad.addColorStop(.55, 'rgba(255,227,232,.98)')
     dockGrad.addColorStop(1, 'rgba(253,217,225,.99)')
-    c.fillStyle = dockGrad
-    c.fill()
+    fillGradient(c, '#FFE9EE', dockGrad)
     // 顶部柔和白光丝边 + 玫瑰粉细边线
     c.beginPath()
-    c.moveTo(leftX, shelfY - 5)
+    c.moveTo(leftX, shelfY - 4)
     c.quadraticCurveTo(28, shelfY + 1, 66, shelfY)
     c.lineTo(324, shelfY)
-    c.quadraticCurveTo(362, shelfY + 1, rightX, shelfY - 5)
+    c.quadraticCurveTo(362, shelfY + 1, rightX, shelfY - 4)
     c.strokeStyle = 'rgba(255,255,255,.92)'
-    c.lineWidth = 2.6
+    c.lineWidth = 2.4
     c.stroke()
     c.strokeStyle = 'rgba(222,140,155,.72)'
-    c.lineWidth = 1.25
+    c.lineWidth = 1.2
     c.stroke()
     c.restore()
 
-    // 底栏周边装饰：左下暖奶毛线球 + 按钮间隙对称双淡桃猫爪
-    drawDockYarnBall(c, 12, h - 10)
-    drawSoftDockPaw(c, 124, h - 10, 0.92, -0.08)
-    drawSoftDockPaw(c, 266, h - 10, 0.92, 0.08)
+    // 底栏周边装饰：按钮间隙对称双淡桃猫爪
+    drawSoftDockPaw(c, 122, h - 10, 0.78, -0.06)
+    drawSoftDockPaw(c, 268, h - 10, 0.78, 0.06)
 
-    // 底部三枚圆润枕形按钮（选中为示例图主页奶油鹅黄色，未选中为两边按钮暖奶白色；热区保持 0..130 / 130..260 / 260..390）
-    const baseRects: readonly Rect[] = [
-      { x: 16, y: h - 59, w: 98, h: 49 },
-      { x: 132, y: h - 61, w: 126, h: 51 },
-      { x: 276, y: h - 59, w: 98, h: 49 }
-    ]
+    // 底部三按钮紧凑版（保留示例图 1:1 猫头与暖金胶囊造型，整体高度收紧约 20%）
+    const centerRect: Rect = { x: 136, y: h - 52, w: 118, h: 45 }
+    const catBottomY = h - 7
     const titles = ['图鉴', '主页', '猫屋'] as const
-    const mascotSizes: readonly [number, number][] = [
-      [56, 36], // 图鉴：纯翻开画册（无猫）
-      [60, 56], // 主页：独立探头小橘猫（无猫窝）
-      [56, 48]  // 猫屋：纯粉顶猫耳小屋（无猫）
-    ]
+
     navigation.forEach((name, i) => {
       const active = name === this.section
-      const base = baseRects[i]
-      const r: Rect = active
-        ? { x: base.x - 1, y: base.y - 3, w: base.w + 2, h: base.h + 3 }
-        : base
-      drawPillowNavButton(c, r, active)
-      const cx = r.x + r.w / 2
-      const textY = r.y + r.h - (active ? 13 : 12.5)
-      // 以文字顶部上方安全留白为底沿锚点绘制图标，确保 iPhone 17 等真机 PingFang 字体下图文绝对零重叠
-      const iconBottomY = textY - (active ? 14 : 13)
-      const [mw, mh] = mascotSizes[i]
-      const drewMascot = drawBottomAtlasCell(c, bottomIcons, i as 0 | 1 | 2, cx, iconBottomY, mw, mh, true)
-      if (!drewMascot) {
-        drawNavCatIcon(c, name, cx, iconBottomY - 18, active)
-      }
-      if (active && name !== 'map') {
-        drawSelectedMiniBadge(c, name, cx - 22, textY - 0.5)
-        label(c, titles[i], cx + 8, textY, 15, '#5C342B', true, 'center')
+      c.save()
+      if (name === 'map') {
+        const r: Rect = active
+          ? { x: centerRect.x - 1, y: centerRect.y - 3, w: centerRect.w + 2, h: centerRect.h + 3 }
+          : centerRect
+        drawPillowNavButton(c, r, active)
+        const cx = r.x + r.w / 2
+        const textY = r.y + r.h - 12.5
+        // 小橘猫枕头底沿自然落在「主页」上方，猫耳适度探出且图文零重叠
+        const iconBottomY = r.y + 24
+        const drewMascot = drawBottomAtlasCell(c, bottomIcons, 1, cx, iconBottomY, 60, 55, true)
+        if (!drewMascot) drawNavCatIcon(c, 'map', cx, iconBottomY - 15, active)
+        popupText(c, titles[i], cx, textY, active ? 15 : 14.5, cocoa.title, true)
       } else {
-        label(c, titles[i], cx, textY, active ? 15.5 : 14.5, '#5C342B', true, 'center')
+        const isAlbum = name === 'album'
+        const cx = isAlbum ? 64 : 326
+        const bottomY = active ? catBottomY - 3 : catBottomY
+        drawCatHeadNavButton(c, cx, bottomY, isAlbum ? 'album' : 'home', active)
+        const textY = bottomY - 11.5
+        const iconBottomY = bottomY - 21.5
+        const [mw, mh] = isAlbum ? [46, 30] : [52, 41]
+        const drewMascot = drawBottomAtlasCell(c, bottomIcons, isAlbum ? 0 : 2, cx, iconBottomY, mw, mh, true)
+        if (!drewMascot) drawNavCatIcon(c, name, cx, iconBottomY - 15, active)
+        popupText(c, titles[i], cx, textY, active ? 14.5 : 14, cocoa.title, true)
       }
+      c.restore()
     })
   }
 
@@ -2945,9 +3010,8 @@ export class HomeMapScene {
           c.restore()
         }
         c.save()
-        c.shadowColor = 'rgba(130,84,102,.24)'
-        c.shadowBlur = 18
-        c.shadowOffsetY = 7
+        // 画册展开时也用偏移色层兼容小游戏画布。
+        box(c, r.x - 6, r.y + 2, w + 12, height + 10, 16, 'rgba(130,84,102,.24)')
         box(c, r.x - 5, r.y - 5, w + 10, height + 10, 16, '#FFFDFB', '#E2AEBF', 2.0)
         c.restore()
         c.save()
@@ -2978,7 +3042,7 @@ export class HomeMapScene {
     }
   }
 
-  // 统一绘本猫耳弹窗底框（圆润粉嫩猫耳 + 暖奶粉桃纸纹 + 探头小猫/小爪 + 丝带标题胶囊 + 柔圆关闭钮）。
+  // 设置与小猫来信保留原有猫耳外框。
   private drawStorybookModalShell(
     c: Ctx,
     cardRect: Rect,
@@ -3001,8 +3065,7 @@ export class HomeMapScene {
       c.restore()
     }
     c.save()
-    c.shadowColor = 'rgba(84,54,82,.25)'
-    c.shadowBlur = 20; c.shadowOffsetY = 8
+    box(c, cardRect.x - 2, cardRect.y + 7, cardRect.w + 4, cardRect.h + 1, 26, 'rgba(84,54,82,.25)')
     box(c, cardRect.x, cardRect.y, cardRect.w, cardRect.h, 26, '#FFF9F7')
     c.restore()
 
@@ -3041,6 +3104,7 @@ export class HomeMapScene {
     pillGrad.addColorStop(0, '#FCE0EA')
     pillGrad.addColorStop(0.5, '#FFF5EA')
     pillGrad.addColorStop(1, '#F3E5FA')
+    box(c, titlePill.x, titlePill.y, titlePill.w, titlePill.h, 17.5, '#FCE0EA')
     box(c, titlePill.x, titlePill.y, titlePill.w, titlePill.h, 17.5, pillGrad, '#DF9DB4', 1.4)
     icon(c, 'paw', titlePill.x + 19, titlePill.y + 17.5, 13, '#EA7C9A')
     label(c, title, 195 + 7, titlePill.y + 18, 17.5, macaron.ink, true, 'center', pillW - 34)
@@ -3052,95 +3116,9 @@ export class HomeMapScene {
     icon(c, 'close', closeCenter.x, closeCenter.y, 14.5, '#9A6F7E')
   }
 
-  // 手绘迷你奖励图标（鱼干 / 粉奶猫条 / 提示灯泡 / 珊瑚爱心），用于七日签到卡。
-  private drawCheckInRewardIcon(c: Ctx, reward: (typeof checkInRewards)[number], cx: number, cy: number, claimed: boolean) {
-    c.save()
-    if (claimed) c.globalAlpha = 0.72
-    if ('coins' in reward && reward.coins) {
-      oval(c, cx, cy, 13.5, 13.5, '#FFF2C9')
-      box(c, cx - 13.5, cy - 13.5, 27, 27, 13.5, '', '#E9B95B', 1.2)
-      icon(c, 'fish', cx, cy, 15.5, '#C9842A')
-    } else if ('snack' in reward && reward.snack) {
-      // 可爱粉白条纹猫条小袋
-      oval(c, cx, cy, 13.5, 13.5, '#FFE8F0')
-      box(c, cx - 13.5, cy - 13.5, 27, 27, 13.5, '', '#E89EB6', 1.2)
-      c.save()
-      c.translate(cx, cy)
-      c.rotate(-0.35)
-      box(c, -9.5, -4.5, 19, 9, 3.2, '#FF9CB5', '#C86882', 1.2)
-      box(c, -4.5, -4.5, 6.5, 9, 0, '#FFF8FA')
-      heart(c, -1.2, 0.2, 2.8, '#EC6E8D')
-      c.restore()
-    } else if ('hints' in reward && reward.hints) {
-      oval(c, cx, cy, 13.5, 13.5, '#FFF5D4')
-      box(c, cx - 13.5, cy - 13.5, 27, 27, 13.5, '', '#E6BA62', 1.2)
-      icon(c, 'bulb', cx, cy + 0.5, 15.5, '#C9892C')
-      sparkle(c, cx + 10, cy - 9, 3.2, '#FFD24C')
-    } else {
-      oval(c, cx, cy, 13.5, 13.5, '#FFE8EE')
-      box(c, cx - 13.5, cy - 13.5, 27, 27, 13.5, '', '#EA9BB0', 1.2)
-      heart(c, cx, cy + 1, 8.5, macaron.coral)
-      oval(c, cx - 2.6, cy - 1.8, 1.8, 1.3, 'rgba(255,255,255,.78)')
-    }
-    c.restore()
-  }
-
-  // 福利礼包专属绘本插画卡片按钮（温暖蜂蜜鱼干卡 / 草莓奶油爱心卡，零生硬灰条）。
-  private drawWelfareGiftCard(
-    c: Ctx,
-    b: { action: string; title: string; r: Rect; enabled: boolean; tone: 'mint' | 'peach' | 'sky' | 'taro' },
-    subtitle: string,
-    pillText: string,
-    kind: 'fish' | 'heart'
-  ) {
-    const r = b.r
-    const isFish = kind === 'fish'
-    const topCol = b.enabled ? (isFish ? '#FFFDF6' : '#FFFDF9') : '#FCF5F3'
-    const botCol = b.enabled ? (isFish ? '#FFECC2' : '#FDE2EC') : '#F3E7EA'
-    const rimCol = b.enabled ? (isFish ? '#E5B263' : '#E59CB4') : '#DAC2CA'
-
-    if (b.enabled) {
-      box(c, r.x + 1, r.y + 3, r.w - 2, r.h, 18, isFish ? 'rgba(229,178,99,.20)' : 'rgba(229,156,180,.20)')
-    }
-    raised(c, r, 18, topCol, botCol, rimCol, 2.0)
-    innerHighlight(c, r, 18, 2.5)
-
-    // 左侧圆润绘本徽章图标
-    const ix = r.x + 34
-    const iy = r.y + r.h / 2
-    oval(c, ix, iy, 21, 21, b.enabled ? '#FFFDFB' : 'rgba(255,252,250,.72)')
-    box(c, ix - 21, iy - 21, 42, 42, 21, '', b.enabled ? (isFish ? '#EDBE70' : '#EEAEC2') : '#DFC9D0', 1.4)
-    if (isFish) {
-      icon(c, 'fish', ix, iy, 21, b.enabled ? '#D18B2E' : '#B59B8F')
-      if (b.enabled) sparkle(c, ix + 14, iy - 13, 3.6, '#FFD24C')
-    } else {
-      heart(c, ix, iy + 1.5, 11.5, b.enabled ? macaron.coral : '#D9A9B5')
-      oval(c, ix - 3.6, iy - 2.2, 2.2, 1.6, 'rgba(255,255,255,.78)')
-      if (b.enabled) sparkle(c, ix + 14, iy - 13, 3.4, '#FF9CB5')
-    }
-
-    // 中部主标题（严格保持完整文案与按钮内坐标，兼容点击与单测）+ 温暖副说明
-    const textCx = r.x + 150
-    label(c, b.title, textCx, r.y + 24, 14.5, b.enabled ? macaron.ink : '#9B808A', true, 'center', 176)
-    label(c, subtitle, textCx, r.y + 46.5, 11.5, b.enabled ? '#9A707E' : '#B29BA4', false, 'center', 176)
-
-    // 右侧小糖果状态胶囊
-    const pill: Rect = { x: r.x + r.w - 64, y: r.y + r.h / 2 - 14, w: 54, h: 28 }
-    if (b.enabled) {
-      raised(c, pill, 14, isFish ? '#FFF6D8' : '#EBF9EF', isFish ? '#F7C278' : '#9FD8AE', isFish ? '#D99345' : '#6EB07F', 1.5)
-      label(c, pillText, pill.x + pill.w / 2, pill.y + 14.5, 12.5, isFish ? '#6F3E28' : '#2E6340', true, 'center', 48)
-    } else {
-      box(c, pill.x, pill.y, pill.w, pill.h, 14, 'rgba(255,252,253,.72)', '#DBC5CD', 1.2)
-      label(c, pillText, pill.x + pill.w / 2, pill.y + 14.5, 11.5, '#A68D97', true, 'center', 48)
-    }
-  }
-
-  drawPanel(c: Ctx, h: number, bounds: Rect, now: number) {
+  drawPanel(c: Ctx, h: number, now: number, frame: PopupFrame, panel: Panel) {
     const y = h / 2
     const s = this.save
-    const panel = this.panel
-    c.fillStyle = 'rgba(76,56,88,.54)'
-    c.fillRect(bounds.x, bounds.y, bounds.w, bounds.h)
 
     if (panel === 'settings') {
       const cardRect: Rect = { x: 27, y: y - 148, w: 336, h: 300 }
@@ -3166,230 +3144,202 @@ export class HomeMapScene {
       label(c, '音效', 148, sSw.y + 20.5, 19, macaron.ink, true, 'center')
       drawPawSwitch(c, sSw, !s.sfxMuted)
 
-      this.panelButtons(h, now).forEach(b => macaronButton(c, b.r, b.title, b.enabled, b.tone))
+      this.panelButtons(h, now, panel).forEach(b => macaronButton(c, b.r, b.title, b.enabled, 'peach'))
       return
     }
 
+    if (panel === 'notice') {
+      this.drawStorybookModalShell(c, { x: 27, y: y - 148, w: 336, h: 300 }, '小猫来信', { x: 328, y: y - 124 }, now,
+        { breedIndex: 1, titleW: 158, bloomColor: '#FCDCE6' })
+      label(c, this.message, 195, y + 6, 14.5, macaron.ink, true, 'center', 288)
+      this.panelButtons(h, now, panel).forEach(b => macaronButton(c, b.r, b.title, b.enabled, 'sky'))
+      return
+    }
+
+    // 面板向下错开，为最高的礼盒、入场位移及回弹预留离屏画布上沿。
+    const layouts = {
+      checkIn: { x: 18, y: y - 180, w: 354, h: 440 },
+      unlockAll: { x: 20, y: y - 174, w: 350, h: 376 },
+      welfare: { x: 19, y: y - 141, w: 352, h: 350 },
+      stamina: { x: 36, y: y - 156, w: 318, h: 356 }
+    }
+    const r = layouts[panel]
+    const title = {
+      checkIn: '七日签到', welfare: '福利礼包', unlockAll: '解锁全部关卡',
+      stamina: this.pendingLevel && !s.stamina.hearts ? '爱心不足' : '爱心补充'
+    }
+    const prop = { checkIn: 'calendar', welfare: 'gift', unlockAll: 'key', stamina: 'heart' } as const
+    popupShell(c, r, title[panel], panelClose(panel, h), frame, panel)
+    peekingCat(c, 195, r.y, prop[panel], frame.elapsed)
+    // 绘制与点击共用同一份按钮定义，广告次数、是否满血和关卡入口仍由原有规则决定。
+    const buttons = this.panelButtons(h, now, panel)
+    const main = buttons[0]
     if (panel === 'unlockAll') {
-      const cardRect: Rect = { x: 22, y: y - 172, w: 346, h: 344 }
-      this.drawStorybookModalShell(c, cardRect, '解锁全部关卡', { x: 330, y: y - 146 }, now, {
-        titleW: 186,
-        bloomColor: '#FDE9B6'
-      })
-
       const unlocked = isAllLevelsUnlocked(s, now)
-      const litCount = effectiveUnlockAllAds(s, now)
-      const countdown = formatUnlockAllCountdown(s, now)
-
-      // 副标题说明 / 24 小时倒计时
-      if (unlocked) {
-        const timerPill: Rect = { x: 64, y: cardRect.y + 64, w: 262, h: 28 }
-        raised(c, timerPill, 14, '#F1FBF4', '#DCF4E3', '#84BE92', 1.5)
-        label(c, `✨ 全部 ${levels.length} 关已解锁 · 剩余 ${countdown}`, 195, timerPill.y + 14.5, 13, '#387049', true, 'center', 246)
-      } else {
-        label(c, `看广告依次点亮 3 只小猫，畅玩全部 ${levels.length} 关`, 195, cardRect.y + 74, 13.5, '#7A5463', true, 'center', 312)
-        label(c, '集齐后有效期 24 小时，到期可再次点亮', 195, cardRect.y + 94, 12, '#A27B8B', false, 'center', 300)
-      }
-
-      // 三只小猫点亮展台（橘猫团团 / 布偶雪球 / 三花花花）+ 展台间小爪印虚线连接
-      const trio = [breeds[0], breeds[1], breeds[2]]
-      const centers = [88, 195, 302] as const
-      const stageY = y - 48
-      const stageW = 92
-      const stageH = 114
-      for (const midX of [141.5, 248.5]) {
-        const activeLink = (midX < 195 && litCount >= 2) || (midX > 195 && litCount >= 3)
-        oval(c, midX - 5, stageY + 52, 2.2, 2.2, activeLink ? '#F0A44B' : 'rgba(205,180,196,.55)')
-        oval(c, midX + 5, stageY + 52, 2.2, 2.2, activeLink ? '#F0A44B' : 'rgba(205,180,196,.55)')
-      }
-
-      trio.forEach((breed, idx) => {
-        const cx = centers[idx]
-        const lit = idx < litCount
-        const ped: Rect = { x: cx - stageW / 2, y: stageY, w: stageW, h: stageH }
-        if (lit) {
-          // 点亮状态：暖金奶油光晕 + 闪烁星星 + 活泼呼吸小猫
-          box(c, ped.x - 2, ped.y - 2, ped.w + 4, ped.h + 4, 19, 'rgba(255,214,102,.28)')
-          raised(c, ped, 17, '#FFFDFB', '#FFEBB8', '#E7AE4F', 2.1)
-          innerHighlight(c, ped, 17, 2.2)
-          oval(c, cx, ped.y + 46, 30, 30, 'rgba(255,253,245,.92)')
-          const bob = Math.sin(now / 420 + idx * 1.4) * 1.8
-          catFace(c, breed, cx, ped.y + 49 + bob, 0.36, now)
-          sparkle(c, cx - 30, ped.y + 15, 4.6, '#FFD24C')
-          sparkle(c, cx + 30, ped.y + 18, 3.8, '#FF9CB5')
-          box(c, cx - 32, ped.y + ped.h - 24, 64, 18, 9, '#72B585')
-          label(c, '已点亮', cx, ped.y + ped.h - 14.5, 11, macaron.white, true, 'center', 58)
-        } else {
-          // 未点亮状态：柔雾香芋展台 + 淡淡半透明待唤醒小猫 + zZ
-          raised(c, ped, 17, '#FAF6FC', '#EFE7F4', '#D4C3DE', 1.8)
-          oval(c, cx, ped.y + 46, 28, 28, 'rgba(255,252,255,.72)')
-          c.save()
-          c.globalAlpha = 0.42
-          catFace(c, breed, cx, ped.y + 49, 0.35, 0)
-          c.restore()
-          label(c, 'zZ', cx + 24, ped.y + 18, 10.5, '#B29CC0', true, 'center')
-          box(c, cx - 32, ped.y + ped.h - 24, 64, 18, 9, '#C3B2CE')
-          label(c, `第 ${idx + 1} 只`, cx, ped.y + ped.h - 14.5, 11, macaron.white, true, 'center', 58)
-        }
+      const lit = effectiveUnlockAllAds(s, now)
+      candyCard(c, { x: 38, y: y - 94, w: 314, h: 157 }, '#FFF4D4', '#FFE2A9', '#C48D48', 21)
+      // 关卡数随热更变化；只承诺实际有效期，未集齐时显示还需点亮的猫咪。
+      const benefits = [`点亮 ${UNLOCK_ALL_REQUIRED_ADS} 只小猫，解锁全部 ${levels.length} 关`, '任意关卡都可畅玩 24 小时']
+      benefits.forEach((line, i) => {
+        const cy = y - 72 + 26 * i
+        checkSeal(c, 63, cy, 17)
+        popupText(c, line, 211, cy, 16.5, cocoa.title, true, 253)
       })
-
-      // 进度提示 / 观看反馈
-      const tipText = this.message || (
-        unlocked
-          ? '🎉 三只小猫已集齐，任意关卡可直接进入畅玩！'
-          : `已点亮 ${litCount} / ${UNLOCK_ALL_REQUIRED_ADS} 只小猫，还差 ${UNLOCK_ALL_REQUIRED_ADS - litCount} 次广告`
-      )
-      label(c, tipText, 195, y + 84, 13.5, unlocked ? '#3E7A50' : '#7B5463', true, 'center', 310)
-      this.panelButtons(h, now).forEach(b => macaronButton(c, b.r, b.title, b.enabled, b.tone))
+      for (let i = 0; i < UNLOCK_ALL_REQUIRED_ADS; i++) {
+        const cx = 96 + 99 * i
+        const done = i < lit
+        const ped = { x: cx - 43, y: y - 26, w: 86, h: 80 }
+        if (done) candyCard(c, ped, '#FFFDF0', '#FFE7A1', '#DFA445')
+        else candyCard(c, ped, '#F8F0FF', '#E6D4FA', '#AF8ECD')
+        const bob = done ? Math.sin(now / 420 + i) * 1.6 : 0
+        catFace(c, breeds[i], cx, ped.y + 29 + bob, .44, now, undefined, done ? 'happy' : i === lit ? 'sleepy' : 'sparkle')
+        if (done) {
+          sparkle(c, cx - 29, ped.y + 15, 5, '#FFB338')
+          sparkle(c, cx + 28, ped.y + 23, 3.8, '#EFA04B')
+        }
+        badge(c, cx, ped.y + 65, 65, done ? '已点亮' : `第 ${i + 1} 只`, done ? 'green' : 'lilac')
+      }
+      const tip = unlocked ? `全部 ${levels.length} 关已解锁 · 剩余 ${formatUnlockAllCountdown(s, now)}`
+        : `已点亮 ${lit} / ${UNLOCK_ALL_REQUIRED_ADS} 只小猫，还差 ${UNLOCK_ALL_REQUIRED_ADS - lit} 次广告`
+      popupText(c, tip, 195, y + 83, 16, cocoa.title, true, 310)
+      popupButton(c, main.r, frame, main.action, main.title, 'green', { icon: unlocked ? undefined : 'play' })
+      popupText(c, this.message || '集齐后有效期 24 小时，到期可再次点亮', 195, y + 178, 13, cocoa.hint, true, 308)
       return
     }
 
     if (panel === 'checkIn') {
-      const cardRect: Rect = { x: 22, y: y - 172, w: 346, h: 344 }
-      this.drawStorybookModalShell(c, cardRect, '七日签到', { x: 330, y: y - 146 }, now, {
-        breedIndex: 0,
-        titleW: 162,
-        bloomColor: '#FDE7BC'
-      })
-
-      const readyToday = canCheckIn(s, todayKey(now))
-      const subText = s.checkIn.claimedDays >= checkInRewards.length
-        ? '七日猫咪好礼已全部收入囊中啦～'
-        : readyToday
-          ? `今日可领第 ${s.checkIn.claimedDays + 1} 天好礼，累计已签 ${s.checkIn.claimedDays} / 7 天`
-          : `今日已签到（已签 ${s.checkIn.claimedDays} / 7 天），明天再来领好礼～`
-      label(c, subText, 195, cardRect.y + 72, 12.5, '#8A6373', true, 'center', 312)
-
-      // 对称 7 日绘本奖励卡：上排第 1~4 天（4 张等宽），下排第 5~6 天 + 第 7 天终极大奖宽卡（零空洞！）
+      const ready = canCheckIn(s, todayKey(now))
+      const days = s.checkIn.claimedDays
+      const subText = days >= checkInRewards.length ? '七日猫咪好礼已全部收入囊中啦～'
+        : ready ? `今日可领第 ${days + 1} 天好礼，累计已签 ${days} / 7 天`
+          : `今日已签到（已签 ${days} / 7 天），明天再来领好礼～`
+      popupText(c, this.message || subText, 195, y - 91, 15, cocoa.title, true, 318)
       checkInRewards.forEach((reward, i) => {
-        const isDay7 = i === 6
-        const rx = i < 4 ? 39 + i * 80 : i === 4 ? 39 : i === 5 ? 119 : 199
-        const ry = i < 4 ? y - 82 : y
-        const rw = isDay7 ? 152 : 72
-        const rh = 74
-        const cell: Rect = { x: rx, y: ry, w: rw, h: rh }
-        const claimed = i < s.checkIn.claimedDays
-        const isToday = readyToday && i === s.checkIn.claimedDays
-
-        if (isToday) {
-          box(c, cell.x - 2, cell.y - 2, cell.w + 4, cell.h + 4, 16, 'rgba(255,212,102,.32)')
-          raised(c, cell, 14, '#FFFDF7', '#FFEAB9', '#E6A74F', 2.0)
-          sparkle(c, cell.x + cell.w - 11, cell.y + 11, 3.8, '#FFD24C')
-        } else if (claimed) {
-          raised(c, cell, 14, '#F4FCF6', '#DEF4E4', '#86BE94', 1.6)
-        } else if (isDay7) {
-          raised(c, cell, 14, '#FFFDF7', '#FDEFD9', '#E5B47D', 1.7)
-          sparkle(c, cell.x + cell.w - 14, cell.y + 14, 3.8, '#F5BD58')
-        } else {
-          raised(c, cell, 14, '#FFFDFB', '#FAF0F5', '#E2C3D1', 1.5)
+        const cell = checkInCell(i, h)
+        const claimed = i < days, current = ready && i === days
+        const large = i === 6
+        const cx = cell.x + cell.w / 2
+        const [top, bottom, edge, cap] = checkInColors[i % 4]
+        // 只叠加状态标记，不降低整卡透明度，未领的后几天仍展示完整原色。
+        if (current) {
+          box(c, cell.x - 5, cell.y - 5, cell.w + 10, cell.h + 11, 21, '#FFADBC')
+          box(c, cell.x - 3, cell.y - 3, cell.w + 6, cell.h + 7, 19, '#FFE783')
         }
-        innerHighlight(c, cell, 14, 2)
-
-        if (isDay7) {
-          // 第 7 天宽卡横向排版：左大图标 + 右丝带天数与终极大奖文字
-          this.drawCheckInRewardIcon(c, reward, cell.x + 34, cell.y + 39, claimed)
-          label(c, (claimed ? '✓ ' : '') + '第7天', cell.x + 98, cell.y + 23, 12.5, claimed ? '#3B724B' : isToday ? '#B86A1E' : '#8E5869', true, 'center', 88)
-          label(c, reward.label, cell.x + 98, cell.y + 44, 15, macaron.ink, true, 'center', 88)
-          box(c, cell.x + 68, cell.y + 54, 60, 14, 7, claimed ? '#75B687' : '#F4A683')
-          label(c, claimed ? '已领取' : '终极大礼', cell.x + 98, cell.y + 61.5, 9.5, macaron.white, true, 'center', 54)
+        candyCard(c, cell, top, bottom, edge)
+        // 猫条两档使用猫脸和长条两种插画，奖励类型和数量始终来自签到表。
+        const kind = reward.coins ? 'fish' : reward.hearts ? 'heart' : reward.snack ? (reward.snack === 1 ? 'snackCat' : 'snack') : 'hint'
+        if (large) {
+          popupIcon(c, kind, cx, cell.y + 30, 39)
+          sparkle(c, cx - 48, cell.y + 27, 7.5, '#E4942F')
+          sparkle(c, cx + 48, cell.y + 42, 5, '#FFFFFF')
+          popupText(c, '第7天', cx, cell.y + 64, 18.5, cocoa.title, true)
+          popupText(c, reward.label, cx, cell.y + 85, 16, cocoa.title, true)
+          badge(c, cx, cell.y + 106, 78, claimed ? '已领取' : '终极大礼', claimed ? 'green' : 'yellow')
         } else {
-          label(c, (claimed ? '✓ ' : '') + '第' + (i + 1) + '天', cell.x + cell.w / 2, cell.y + 13, 11, claimed ? '#3B724B' : isToday ? '#B86A1E' : '#8F6A7A', true, 'center', 64)
-          this.drawCheckInRewardIcon(c, reward, cell.x + cell.w / 2, cell.y + 38, claimed)
-          label(c, reward.label, cell.x + cell.w / 2, cell.y + 62, 11.5, claimed ? '#487456' : macaron.ink, true, 'center', 64)
+          const labelY = cell.y + (current ? 23 : 17)
+          box(c, cx - 24, labelY - 9.5, 48, 19, 9.5, cap)
+          popupText(c, `第${i + 1}天`, cx, labelY, 13.5, cocoa.title, true)
+          const iconW = kind === 'fish' ? 46 : kind === 'hint' ? 31 : 38
+          popupIcon(c, kind, cx, cell.y + (claimed ? 50 : checkInIconY), iconW)
+          popupText(c, reward.label, cx, cell.y + (claimed ? 77 : 89), 14.5, cocoa.title, true, 66)
+          if (claimed) badge(c, cx, cell.y + 96, 53, '已领取', 'green')
         }
-        if (isToday && !isDay7) {
-          box(c, cell.x + cell.w - 28, cell.y - 6, 30, 14, 7, '#F07C92')
-          label(c, '可领', cell.x + cell.w - 13, cell.y + 1.5, 9, macaron.white, true, 'center', 26)
+        if (claimed) checkSeal(c, cell.x + cell.w - 5, cell.y + 5, 16)
+        if (current) {
+          // 用路径绘制星标，避免依赖字体子集之外的符号。
+          const bx = cell.x + cell.w - 23
+          badge(c, bx, cell.y, 56, '可领', 'pink')
+          for (const d of [-1, 1]) drawFivePointStar(c, bx + d * 19, cell.y, 4.3, 2.3, '#FFEF88')
         }
       })
-
-      if (this.message) {
-        label(c, this.message, 195, y + 90, 13.5, '#3E7A50', true, 'center', 304)
-      }
-      this.panelButtons(h, now).forEach(b => macaronButton(c, b.r, b.title, b.enabled, b.tone))
+      popupButton(c, main.r, frame, main.action, main.title, 'yellow', { enabled: main.enabled })
       return
     }
 
     if (panel === 'welfare') {
-      const cardRect: Rect = { x: 22, y: y - 172, w: 346, h: 344 }
-      this.drawStorybookModalShell(c, cardRect, '福利礼包', { x: 330, y: y - 146 }, now, {
-        breedIndex: 2,
-        titleW: 162,
-        bloomColor: '#FDE7BC'
-      })
-
       const remain = Math.max(0, 3 - s.daily.shopAdCount)
-      const quotaPill: Rect = { x: 64, y: cardRect.y + 65, w: 262, h: 30 }
-      raised(
-        c,
-        quotaPill,
-        15,
-        remain > 0 ? '#F2FCF5' : '#FDF3F6',
-        remain > 0 ? '#DDF4E4' : '#F6E2E8',
-        remain > 0 ? '#84BE93' : '#DFB2C0',
-        1.5
-      )
-      label(c, `今日可领 ${remain} / 3 次`, 176, quotaPill.y + 15.5, 14.5, remain > 0 ? '#366E47' : '#966374', true, 'center', 152)
-      // 右侧 3 枚可爱小猫爪剩余次数圆点
+      const full = s.stamina.hearts >= MAX_HEARTS
+      const pill = { x: 59, y: y - 58, w: 272, h: 32 }
+      jelly(c, pill, remain ? 'green' : 'muted', 16, 2.5)
+      popupText(c, `今日可领 ${remain} / 3 次`, 156, pill.y + 16, 17, cocoa.title, true)
       for (let i = 0; i < 3; i++) {
-        const dx = quotaPill.x + quotaPill.w - 58 + i * 18
-        const dy = quotaPill.y + 15
-        const activeDot = i < remain
-        oval(c, dx, dy, 6.2, 6.2, activeDot ? '#7AC18D' : 'rgba(205,176,188,.45)')
-        if (activeDot) icon(c, 'paw', dx, dy + 0.3, 8.2, '#FFFDFB')
+        const cx = 264 + i * 22
+        if (i < remain) checkSeal(c, cx, pill.y + 16, 16)
+        else oval(c, cx, pill.y + 16, 8, 8, '#FFF5E7')
       }
-      label(c, '与猫屋小店共享每日次数', 195, cardRect.y + 109, 12.5, '#997282', false, 'center', 280)
-
-      const buttons = this.panelButtons(h, now)
-      const fishBtn = buttons[0]
-      const heartBtn = buttons[1]
-      if (fishBtn) {
-        this.drawWelfareGiftCard(
-          c,
-          fishBtn,
-          remain > 0 ? '领小鱼干去猫屋给猫咪买零食' : '今日福利次数已全部领完啦',
-          remain > 0 ? '去领取' : '已领完',
-          'fish'
-        )
-      }
-      if (heartBtn) {
-        const heartFull = s.stamina.hearts >= MAX_HEARTS
-        this.drawWelfareGiftCard(
-          c,
-          heartBtn,
-          heartFull ? '当前爱心已满，消耗后再来领哦' : remain > 0 ? '立即恢复活力，继续拼猫咪' : '今日福利次数已全部领完啦',
-          heartBtn.enabled ? '去领取' : heartFull ? '已满' : '已领完',
-          'heart'
-        )
-      }
-
-      const footText = this.message || '每天 00:00 重置次数，记得常来领免费小鱼干～'
-      label(c, footText, 195, y + 132, 12.5, this.message ? '#3E7A50' : '#9B7686', !!this.message, 'center', 306)
+      popupText(c, '与猫屋小店共享每日次数', 195, y - 11, 13.5, cocoa.body, true)
+      buttons.forEach(b => {
+        const fish = b.action === 'shop-ad'
+        const sub = !fish && full ? '当前爱心已满，消耗后再来领哦' : !remain ? '今日福利次数已全部领完啦'
+          : fish ? '领小鱼干去猫屋给猫咪买零食' : '立即恢复活力，继续拼猫咪'
+        const status = b.enabled ? '去领取' : !fish && full ? '已满' : '已领完'
+        // 右侧按钮与整行共用一个动作，广告额度受限时整行都不响应。
+        const row = b.r
+        candyCard(c, row, fish ? '#FDE9A8' : '#FDD4DF', fish ? '#F7D170' : '#F7AFC3', '#926044', 21)
+        oval(c, 68, row.y + 36, 23.5, 23.5, fish ? '#DB994C' : '#D37784')
+        oval(c, 68, row.y + 36, 22, 22, '#FFFAF2')
+        popupIcon(c, fish ? 'fish' : 'heart', 68, row.y + 36, 36)
+        popupText(c, b.title, 179, row.y + 25, 17.5, cocoa.title, true, 163, '#FFFDF6')
+        popupText(c, sub, 179, row.y + 50, 12, cocoa.body, true, 165)
+        popupButton(c, { x: 267, y: row.y + 15, w: 78, h: 39 }, frame, b.action, status, fish ? 'yellow' : 'pink',
+          { enabled: b.enabled, size: 17 })
+      })
+      popupText(c, this.message || '每天 00:00 重置次数，记得常来领免费小鱼干～', 195, y + 183, 13,
+        cocoa.body, true, 312)
       return
     }
 
-    const cardRect: Rect = { x: 27, y: y - 148, w: 336, h: 300 }
-    const title = panel === 'notice'
-      ? '小猫来信'
-      : this.pendingLevel && !s.stamina.hearts
-        ? '爱心不足'
-        : '爱心补充'
-    this.drawStorybookModalShell(c, cardRect, title, { x: 328, y: y - 124 }, now, {
-      breedIndex: 1,
-      titleW: 158,
-      bloomColor: '#FCDCE6'
+    // 爱心数与倒计时直接读原体力模型；救急入口充满后保留进入关卡的动作。
+    popupIcon(c, 'heart', 195, y - 12, 124)
+    sparkle(c, 120, y - 43, 8, '#FFCA6C')
+    sparkle(c, 272, y + 15, 6, '#FFBB52')
+    sparkle(c, 268, y - 49, 4, '#F5A797')
+    popupText(c, String(s.stamina.hearts), 195, y - 15, 48, '#FFFFFF', true, 58, '#9A3B48')
+    popupText(c, `当前爱心：${s.stamina.hearts}/${MAX_HEARTS}`, 195, y + 57, 19, cocoa.title, true)
+    popupText(c, '每 2 小时恢复 1 颗，上限 5 颗', 195, y + 81, 15.5, cocoa.body, true)
+    // 次数耗尽或广告被取消时仍保留倒计时，零血玩家需知道何时可再次进入。
+    const message = this.message || (!this.pendingLevel && s.daily.shopAdCount >= 3 ? '今日广告次数已用完' : '')
+    popupText(c, '恢复计时 · ' + formatHeartCountdown(s.stamina, now), 195, y + 104, 14, cocoa.hint, true, 288)
+    if (message) popupText(c, message, 195, y + 190, 12, cocoa.body, true, 266)
+    popupButton(c, main.r, frame, main.action, main.title, 'pink', {
+      enabled: main.enabled, icon: main.action === 'pending-start' ? undefined : 'play'
     })
+  }
 
-    if (panel === 'stamina') {
-      oval(c, 195, y - 48, 30, 30, '#FFF1F5')
-      box(c, 165, y - 78, 60, 60, 30, '', '#EEB2C4', 1.5)
-      heart(c, 195, y - 47, 22, macaron.coral)
-      label(c, String(s.stamina.hearts), 195, y - 48, 18.5, macaron.white, true, 'center')
-      label(c, '每 2 小时恢复 1 颗，上限 5 颗', 195, y - 2, 15, macaron.ink, true, 'center')
-      label(c, '恢复计时 · ' + formatHeartCountdown(s.stamina, now), 195, y + 25, 14, macaron.inkSoft, false, 'center')
+  flyReward(kind: RewardFlight['kind'], amount: number, now: number) {
+    if (amount <= 0) return
+    if (this.panel === 'checkIn') {
+      // 存档已提交，领取天数减一才是刚才那张卡的下标。
+      const cell = checkInCell(this.save.checkIn.claimedDays - 1, 0)
+      this.flight = { kind, amount, start: now, x: cell.x + cell.w / 2, offsetY: cell.y + checkInIconY }
+    } else if (this.panel === 'welfare') {
+      const row = welfareRow(kind, 0)
+      this.flight = { kind, amount, start: now, x: 68, offsetY: row.y + row.h / 2 }
     }
-    const message = this.message || (panel === 'stamina' && !this.pendingLevel && s.daily.shopAdCount >= 3 ? '今日广告次数已用完' : '')
-    if (message) label(c, message, 195, panel === 'notice' ? y + 6 : y + 48, 14.5, macaron.ink, true, 'center', 288)
-    this.panelButtons(h, now).forEach(b => macaronButton(c, b.r, b.title, b.enabled, b.tone))
+  }
+
+  drawReward(c: Ctx, h: number, now: number): boolean {
+    const f = this.flight
+    if (!f) return false
+    const hp = f.kind === 'heart'
+    const target = hp ? stamina : coinsPill
+    const pos = rewardPose(f, h, now, target.x + (hp ? 19 : 15), target.y + 17)
+    if (pos.done || this.section !== 'map') {
+      this.flight = undefined
+      return false
+    }
+    // 奖励在遮罩之上。到达时只重画目标胶囊，不让放大状态污染静态顶栏缓存。
+    if (pos.flying) {
+      oval(c, pos.x, pos.y, 19, 19, '#FFFCED')
+      popupIcon(c, f.kind, pos.x, pos.y, 31)
+      sparkle(c, pos.x + 17, pos.y - 12, 6, '#FFD05B')
+    } else {
+      currencyPill(c, target, f.kind, hp ? this.save.stamina.hearts : this.save.coins, hp ? formatHeartCountdown(this.save.stamina, now) : '', pos.jump)
+      c.save()
+      c.globalAlpha = 1 - pos.pulse
+      popupText(c, '+' + f.amount, pos.x, 62 - 10 * pos.pulse, 16, '#FFFFFF', true, 58, hp ? '#D96A8A' : '#B87228')
+      c.restore()
+    }
+    return true
   }
 }
